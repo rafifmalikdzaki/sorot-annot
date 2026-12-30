@@ -1,0 +1,6 @@
+[build]
+  command = "pnpm --filter @sorot/web build"
+  publish = "apps/web/dist"
+
+[functions]
+  directory = "apps/server/src"
