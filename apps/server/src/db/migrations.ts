@@ -8,6 +8,21 @@ interface Migration {
   sql: (dialect: "sqlite" | "postgres") => string[];
 }
 
+type Dialect = "sqlite" | "postgres";
+
+function dropGuard(table: string, dialect: Dialect): string[] {
+  const on = dialect === "postgres" ? ` ON ${table}` : "";
+  return ["update", "delete"].map((op) => `DROP TRIGGER IF EXISTS trg_${table}_no_${op}${on}`);
+}
+
+function createGuard(table: string, dialect: Dialect): string[] {
+  return ["update", "delete"].map((op) =>
+    dialect === "sqlite"
+      ? `CREATE TRIGGER trg_${table}_no_${op} BEFORE ${op.toUpperCase()} ON ${table} BEGIN SELECT RAISE(ABORT, '${table} is append-only'); END`
+      : `CREATE TRIGGER trg_${table}_no_${op} BEFORE ${op.toUpperCase()} ON ${table} FOR EACH ROW EXECUTE FUNCTION sorot_forbid_mutation()`
+  );
+}
+
 const ALL_TABLES = [
   "schema_migrations",
   "workspaces",
@@ -251,25 +266,13 @@ const MIGRATIONS: Migration[] = [
 
       // Append-only triggers protecting revisions, decisions, and activity_events in BOTH dialects
       const immutableTables = ["annotation_revisions", "decisions", "activity_events"];
-      if (dialect === "sqlite") {
-        for (const tbl of immutableTables) {
-          stmts.push(
-            `CREATE TRIGGER IF NOT EXISTS trg_${tbl}_no_update BEFORE UPDATE ON ${tbl} BEGIN SELECT RAISE(ABORT, '${tbl} is append-only'); END`,
-            `CREATE TRIGGER IF NOT EXISTS trg_${tbl}_no_delete BEFORE DELETE ON ${tbl} BEGIN SELECT RAISE(ABORT, '${tbl} is append-only'); END`
-          );
-        }
-      } else {
+      if (dialect === "postgres") {
         stmts.push(
           `CREATE OR REPLACE FUNCTION sorot_forbid_mutation() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql`
         );
-        for (const tbl of immutableTables) {
-          stmts.push(
-            `DROP TRIGGER IF EXISTS trg_${tbl}_no_update ON ${tbl}`,
-            `CREATE TRIGGER trg_${tbl}_no_update BEFORE UPDATE ON ${tbl} FOR EACH ROW EXECUTE FUNCTION sorot_forbid_mutation()`,
-            `DROP TRIGGER IF EXISTS trg_${tbl}_no_delete ON ${tbl}`,
-            `CREATE TRIGGER trg_${tbl}_no_delete BEFORE DELETE ON ${tbl} FOR EACH ROW EXECUTE FUNCTION sorot_forbid_mutation()`
-          );
-        }
+      }
+      for (const tbl of immutableTables) {
+        stmts.push(...dropGuard(tbl, dialect), ...createGuard(tbl, dialect));
       }
 
       return stmts;
@@ -289,6 +292,13 @@ const MIGRATIONS: Migration[] = [
         "ALTER TABLE annotation_revisions ADD COLUMN outcome TEXT",
         "ALTER TABLE annotation_revisions ADD COLUMN answer_key TEXT",
         "ALTER TABLE decisions ADD COLUMN action TEXT",
+        // Backfill the new column on existing history; the append-only guard is restored right after.
+        ...dropGuard("annotation_revisions", dialect),
+        `UPDATE annotation_revisions SET submitted = 1 WHERE data_json NOT LIKE '%"submittedAt":null%'`,
+        ...createGuard("annotation_revisions", dialect),
+        dialect === "sqlite"
+          ? "UPDATE assignments SET item_id = json_extract(data_json, '$.itemId'), annotator_id = json_extract(data_json, '$.annotatorId')"
+          : "UPDATE assignments SET item_id = data_json::jsonb->>'itemId', annotator_id = data_json::jsonb->>'annotatorId'",
         "CREATE UNIQUE INDEX idx_items_external ON items (project_id, external_id)",
         "CREATE INDEX idx_items_position ON items (project_id, position)",
         "CREATE UNIQUE INDEX idx_assignments_item ON assignments (item_id, annotator_id)",

@@ -3,20 +3,24 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { Hono, type Context } from "hono";
 import {
+  createId,
   RevisionConflictError,
   SelfReviewError,
   type Actor,
   type AnnotationRevision,
+  type Assignment,
   type Decision,
   type Item,
   type Member,
   type PolicyAction,
   type PolicyResource,
   type Project,
-  type Role
+  type Role,
+  type Thread
 } from "@sorot/core";
 import { forBrowser, plant } from "@sorot/quality";
-import type { DbPort } from "./db/port.js";
+import { validateTemplate } from "@sorot/template";
+import type { AsyncTxQuery, DbPort, SqlParam } from "./db/port.js";
 import type { FileStorePort } from "./files/port.js";
 import {
   createAuthService,
@@ -127,6 +131,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     await next();
 
     const pathname = new URL(c.req.url).pathname;
+    if (pathname.startsWith("/api/")) c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
     c.header(
       "Referrer-Policy",
@@ -1025,6 +1030,66 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   // ---- StorePort REST endpoints (used by @sorot/store-server; guarded by session + need())
+
+  class WrongProjectError extends Error {}
+
+  type ProjectRow = { id: string; projectId: string | null };
+
+  /** Upsert that refuses to move or overwrite a row belonging to another project. */
+  function* upsertInProject(q: AsyncTxQuery, table: string, row: ProjectRow, extra: Record<string, SqlParam> = {}) {
+    const cols = { id: row.id, project_id: row.projectId, ...extra, data_json: JSON.stringify(row) };
+    const names = Object.keys(cols);
+    const updates = names.filter((n) => n !== "id" && n !== "project_id").map((n) => `${n} = excluded.${n}`);
+    const res = (yield q.run(
+      `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
+       ON CONFLICT(id) DO UPDATE SET ${updates.join(", ")}
+       WHERE COALESCE(${table}.project_id, '') = COALESCE(excluded.project_id, '')`,
+      Object.values(cols)
+    )) as { changes: number };
+    if (res.changes !== 1) throw new WrongProjectError();
+  }
+
+  async function saveInProject(c: Context, table: string, rows: ProjectRow[], extra?: Record<string, SqlParam>) {
+    try {
+      await db.tx(function* (q) {
+        for (const row of rows) yield* upsertInProject(q, table, row, extra);
+      });
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof WrongProjectError) return c.json({ error: "belongs_to_other_project" }, 409);
+      throw err;
+    }
+  }
+
+  async function itemInProject(itemId: string, projectId: string): Promise<boolean> {
+    return Boolean(await db.get("SELECT id FROM items WHERE id = ? AND project_id = ?", [itemId, projectId]));
+  }
+
+  /**
+   * Which items' answers from other people this person may see.
+   * Annotators must submit first; anyone assigned an item must submit it first.
+   */
+  async function othersVisible(actor: Actor | null, projectId: string): Promise<(itemId: string) => boolean> {
+    if (!actor) return () => true;
+    const submitted = new Set(
+      (
+        await db.all<{ item_id: string }>(
+          "SELECT DISTINCT item_id FROM annotation_revisions WHERE project_id = ? AND actor_id = ? AND submitted = 1",
+          [projectId, actor.id]
+        )
+      ).map((r) => r.item_id)
+    );
+    if (actor.role === "annotator") return (id) => submitted.has(id);
+    const assigned = new Set(
+      (
+        await db.all<{ item_id: string }>(
+          "SELECT item_id FROM assignments WHERE project_id = ? AND annotator_id = ?",
+          [projectId, actor.id]
+        )
+      ).map((r) => r.item_id)
+    );
+    return (id) => submitted.has(id) || !assigned.has(id);
+  }
   app.put("/api/store/workspaces/:id", async (c) => {
     const guard = await enforceNeed(c, "project.create", { kind: "workspace" });
     if (!guard.ok) return guard.response;
@@ -1056,13 +1121,43 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/projects/:id", async (c) => {
-    const guard = await enforceNeed(c, "project.create", { kind: "workspace" });
-    if (!guard.ok) return guard.response;
     const body = (await c.req.json()) as Project;
-    await db.run(
-      "INSERT INTO projects (id, workspace_id, data_json, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.workspaceId, JSON.stringify(body), body.createdAt]
-    );
+    const projectId = c.req.param("id");
+    if (body.id !== projectId) return c.json({ error: "id_mismatch" }, 400);
+    const existing = await db.get<{ workspace_id: string }>("SELECT workspace_id FROM projects WHERE id = ?", [
+      projectId
+    ]);
+    const guard = existing
+      ? await enforceNeed(c, "project.manage", { kind: "project", projectId })
+      : await enforceNeed(c, "project.create", { kind: "workspace" });
+    if (!guard.ok) return guard.response;
+    if (body.template !== undefined) {
+      const checked = validateTemplate(body.template);
+      if (!checked.ok) return c.json({ error: "invalid_template", details: checked.errors }, 400);
+      body.template = checked.value;
+    }
+    await db.tx(function* (q) {
+      const created = (yield q.run(
+        "INSERT INTO projects (id, workspace_id, data_json, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+        [projectId, body.workspaceId, JSON.stringify(body), body.createdAt]
+      )) as { changes: number };
+      if (created.changes === 0) {
+        yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [JSON.stringify(body), projectId]);
+      } else if (guard.user) {
+        // Without this row an organizer would be locked out of the project they just made.
+        yield* upsertInProject(q, "members", {
+          id: createId(),
+          projectId,
+          workspaceId: body.workspaceId,
+          userId: guard.user.id,
+          displayName: guard.user.username ?? guard.user.id,
+          email: guard.user.email,
+          role: guard.user.role,
+          active: true,
+          createdAt: new Date().toISOString()
+        } as ProjectRow);
+      }
+    });
     return c.json({ ok: true });
   });
 
@@ -1096,11 +1191,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ? await enforceNeed(c, "project.manage", { kind: "project", projectId: body.projectId })
       : await enforceNeed(c, "user.manage", { kind: "workspace" });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "members", [body]);
   });
 
   app.get("/api/store/projects/:id/members", async (c) => {
@@ -1120,11 +1211,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "label_set_versions", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/label-sets", async (c) => {
@@ -1145,11 +1232,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO guideline_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "guideline_versions", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/guidelines", async (c) => {
@@ -1164,21 +1247,12 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/items/bulk", async (c) => {
-    const items = (await c.req.json()) as Item[];
-    const firstProj = items[0]?.projectId;
-    if (firstProj) {
-      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId: firstProj });
+    const rows = (await c.req.json()) as ProjectRow[];
+    for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
+      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    await db.tx(function* (q) {
-      for (const it of items) {
-        yield q.run(
-          "INSERT INTO items (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-          [it.id, it.projectId, JSON.stringify(it)]
-        );
-      }
-    });
-    return c.json({ ok: true });
+    return saveInProject(c, "items", rows);
   });
 
   app.get("/api/store/items/:id", async (c) => {
@@ -1206,14 +1280,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/assignments/:id", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string };
+    const body = (await c.req.json()) as Assignment;
     const guard = await enforceNeed(c, "item.assign", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO assignments (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "assignments", [body], { item_id: body.itemId, annotator_id: body.annotatorId });
   });
 
   app.get("/api/store/projects/:id/assignments", async (c) => {
@@ -1234,6 +1304,14 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: rev.projectId
     });
     if (!guard.ok) return guard.response;
+    if (guard.actor) {
+      rev.actorId = guard.actor.id;
+      if (!(await itemInProject(rev.itemId, rev.projectId))) return c.json({ error: "not_found" }, 404);
+      const row = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [rev.projectId]);
+      if (row && (JSON.parse(row.data_json) as Project).workflow === "pii_verify") {
+        return c.json({ error: "use_verify_api" }, 409);
+      }
+    }
     try {
       await db.tx(function* (q) {
         const sameId = (yield q.get<{ id: string }>(
@@ -1255,8 +1333,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         }
 
         yield q.run(
-          "INSERT INTO annotation_revisions (id, project_id, item_id, actor_id, parent_id, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [rev.id, rev.projectId, rev.itemId, rev.actorId, rev.parentId, rev.createdAt, JSON.stringify(rev)]
+          "INSERT INTO annotation_revisions (id, project_id, item_id, actor_id, parent_id, created_at, submitted, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          [
+            rev.id,
+            rev.projectId,
+            rev.itemId,
+            rev.actorId,
+            rev.parentId,
+            rev.createdAt,
+            rev.submittedAt ? 1 : 0,
+            JSON.stringify(rev)
+          ]
         );
       });
       if (guard.user) {
@@ -1311,7 +1398,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (guard.actor && guard.actor.role === "annotator") {
       return c.json(all.filter((r) => r.actorId === guard.actor!.id));
     }
-    return c.json(all);
+    const visible = await othersVisible(guard.actor, projectId);
+    return c.json(all.filter((r) => r.actorId === guard.actor?.id || visible(r.itemId)));
   });
 
   app.get("/api/store/projects/:id/revisions/visible", async (c) => {
@@ -1337,7 +1425,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const submitted = all.some((r) => r.actorId === actorId && r.submittedAt !== null);
       return c.json(submitted ? all : all.filter((r) => r.actorId === actorId));
     }
-    return c.json(all);
+    const visible = await othersVisible(guard.actor, projectId);
+    return c.json(all.filter((r) => r.actorId === actorId || visible(r.itemId)));
   });
 
   app.post("/api/store/decisions", async (c) => {
@@ -1347,6 +1436,14 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: dec.projectId
     });
     if (!guard.ok) return guard.response;
+    if (guard.actor) {
+      dec.reviewerId = guard.actor.id;
+      if (!(await itemInProject(dec.itemId, dec.projectId))) return c.json({ error: "not_found" }, 404);
+      const row = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [dec.projectId]);
+      if (row && (JSON.parse(row.data_json) as Project).workflow === "pii_verify") {
+        return c.json({ error: "use_verify_api" }, 409);
+      }
+    }
     try {
       await db.tx(function* (q) {
         const same = (yield q.get<{ id: string }>("SELECT id FROM decisions WHERE id = ?", [dec.id])) as
@@ -1361,8 +1458,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           throw new SelfReviewError(dec.itemId, dec.reviewerId);
         }
         yield q.run(
-          "INSERT INTO decisions (id, project_id, item_id, reviewer_id, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)",
-          [dec.id, dec.projectId, dec.itemId, dec.reviewerId, dec.createdAt, JSON.stringify(dec)]
+          "INSERT INTO decisions (id, project_id, item_id, reviewer_id, created_at, action, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [dec.id, dec.projectId, dec.itemId, dec.reviewerId, dec.createdAt, dec.action, JSON.stringify(dec)]
         );
       });
       return c.json({ ok: true });
@@ -1388,13 +1485,22 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           "SELECT data_json FROM decisions WHERE project_id = ? ORDER BY created_at ASC",
           [projectId]
         );
-    return c.json(rows.map((r) => JSON.parse(r.data_json)));
+    const visible = await othersVisible(guard.actor, projectId);
+    const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });
+    return c.json(all.filter((r) => visible(r.itemId)));
   });
 
   app.post("/api/store/sample-field-revisions", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string; itemId: string; createdAt: string };
+    const body = (await c.req.json()) as {
+      id: string;
+      projectId: string;
+      itemId: string;
+      actorId: string;
+      createdAt: string;
+    };
     const guard = await enforceNeed(c, "tag.manage", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
+    if (guard.actor) body.actorId = guard.actor.id;
     await db.run(
       "INSERT INTO sample_field_revisions (id, project_id, item_id, created_at, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
       [body.id, body.projectId, body.itemId, body.createdAt, JSON.stringify(body)]
@@ -1420,17 +1526,37 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/threads/:id", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string; itemId: string };
+    const body = (await c.req.json()) as Thread;
     const guard = await enforceNeed(c, "comment.create", {
       kind: "item",
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO threads (id, project_id, item_id, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.itemId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    const { actor } = guard;
+    try {
+      await db.tx(function* (q) {
+        const row = (yield q.get<{ data_json: string }>("SELECT data_json FROM threads WHERE id = ?", [body.id])) as
+          | { data_json: string }
+          | undefined;
+        const existing = row ? (JSON.parse(row.data_json) as Thread) : null;
+        if (existing && existing.itemId !== body.itemId) throw new WrongProjectError();
+        let next = body;
+        if (actor) {
+          // Comments are append-only: keep what is stored and add new ones under the signed-in author.
+          const kept = existing?.comments ?? [];
+          const seen = new Set(kept.map((m) => m.id));
+          const added = (body.comments ?? [])
+            .filter((m) => !seen.has(m.id))
+            .map((m) => ({ ...m, authorId: actor.id }));
+          next = { ...body, comments: [...kept, ...added] };
+        }
+        yield* upsertInProject(q, "threads", next, { item_id: next.itemId });
+      });
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof WrongProjectError) return c.json({ error: "belongs_to_other_project" }, 409);
+      throw err;
+    }
   });
 
   app.get("/api/store/projects/:id/threads", async (c) => {
@@ -1446,18 +1572,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       : await db.all<{ data_json: string }>("SELECT data_json FROM threads WHERE project_id = ?", [
           projectId
         ]);
-    return c.json(rows.map((r) => JSON.parse(r.data_json)));
+    const visible = await othersVisible(guard.actor, projectId);
+    const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });
+    return c.json(all.filter((r) => visible(r.itemId)));
   });
 
   app.put("/api/store/recipes/:id", async (c) => {
     const body = (await c.req.json()) as { id: string; projectId: string; version: number };
     const guard = await enforceNeed(c, "schema.manage", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO import_recipes (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "import_recipes", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/recipes", async (c) => {
@@ -1472,21 +1596,12 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/quarantine/bulk", async (c) => {
-    const rows = (await c.req.json()) as Array<{ id: string; projectId: string }>;
-    const firstProj = rows[0]?.projectId;
-    if (firstProj) {
-      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId: firstProj });
+    const rows = (await c.req.json()) as ProjectRow[];
+    for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
+      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    await db.tx(function* (q) {
-      for (const r of rows) {
-        yield q.run(
-          "INSERT INTO quarantine_rows (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-          [r.id, r.projectId, JSON.stringify(r)]
-        );
-      }
-    });
-    return c.json({ ok: true });
+    return saveInProject(c, "quarantine_rows", rows);
   });
 
   app.get("/api/store/projects/:id/quarantine", async (c) => {

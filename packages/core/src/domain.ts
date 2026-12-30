@@ -26,6 +26,9 @@ export const ProjectSchema = z.object({
   activeLabelSetVersion: z.number().int().min(1).default(1),
   activeGuidelineVersion: z.number().int().min(1).default(1),
   templateVersion: z.number().int().min(1).default(1),
+  /** Project template, stored here so every member gets the same screen. Validated by @sorot/template. */
+  template: z.unknown().optional(),
+  workflow: z.enum(["standard", "pii_verify"]).optional(),
   createdAt: IsoTimestampSchema,
   archivedAt: IsoTimestampSchema.nullable().default(null)
 });
@@ -35,6 +38,7 @@ export const MemberSchema = z.object({
   id: UlidSchema,
   workspaceId: UlidSchema,
   projectId: UlidSchema.nullable(),
+  userId: z.string().min(1).optional(),
   displayName: z.string().min(1),
   email: z.string().email().nullable().default(null),
   role: RoleSchema,
