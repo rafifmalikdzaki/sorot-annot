@@ -109,6 +109,16 @@ function* itemState(q: AsyncTxQuery, projectId: string, minReviewers: number, it
   return row.state;
 }
 
+/** "LABEL LABEL" for each stretch both people marked, and "-" where only one of them did. */
+function pairLabels(a: PiiAnswer, b: PiiAnswer): string[] {
+  const rest = [...b.entities];
+  const out = a.entities.map((x) => {
+    const at = rest.findIndex((y) => y.start < x.end && x.start < y.end);
+    return `${x.label} ${at < 0 ? "-" : rest.splice(at, 1)[0]!.label}`;
+  });
+  return [...out, ...rest.map((y) => `- ${y.label}`)];
+}
+
 /** The start of a long row, with the marks that fit in it. */
 function excerpt(item: Item, entities: readonly PiiEntity[]) {
   const chars = Array.from(String(item.content.text ?? ""));
@@ -386,6 +396,14 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
         at: r.createdAt,
         answer: fromPiiPayload(r.payload)
       })),
+      history: [
+        ...revisions.map((r) => parse<AnnotationRevision>(r)).map((r) => ({ id: r.id, who: r.actorId, at: r.createdAt, answer: fromPiiPayload(r.payload) })),
+        ...decisions.map((d) => parse<Decision>(d)).flatMap((d) =>
+          d.payload ? [{ id: d.id, who: d.reviewerId, at: d.createdAt, answer: fromPiiPayload(d.payload) }] : []
+        )
+      ]
+        .sort((x, y) => (x.at < y.at ? -1 : 1))
+        .map((v) => ({ ...v, who: names.get(v.who) ?? v.who })),
       decision: decision
         ? {
             who: names.get(decision.reviewerId) ?? decision.reviewerId,
@@ -847,7 +865,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   });
 
   route("get", "/agreement", "report.read_summary", async (c, ctx) => {
-    const pairs = [...(await firstAnswers(ctx)).values()].map((r) => r.answers.map((a) => a.answer)).filter((l) => l.length >= 2);
+    // The same person always comes first in a pair, so the label table does not mix up its rows and columns.
+    const pairs = [...(await firstAnswers(ctx)).values()]
+      .map((r) => [...r.answers].sort((x, y) => (x.actorId < y.actorId ? -1 : 1)).map((a) => a.answer))
+      .filter((l) => l.length >= 2);
+    const labelPairs = new Map<string, number>();
     let exact = 0;
     let shared = 0;
     let spans = 0;
@@ -855,6 +877,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     const sentence = { yes: 0, no: 0, split: 0 };
     for (const [a, b] of pairs as Array<[PiiAnswer, PiiAnswer]>) {
       if (entitiesKey(a.entities) === entitiesKey(b.entities)) exact += 1;
+      for (const key of pairLabels(a, b)) labelPairs.set(key, (labelPairs.get(key) ?? 0) + 1);
       const inA = new Set(a.entities.map((e) => entitiesKey([e])));
       shared += b.entities.filter((e) => inA.has(entitiesKey([e]))).length;
       spans += a.entities.length + b.entities.length;
@@ -868,7 +891,8 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       exactSpans: pairs.length ? exact / pairs.length : null,
       spanF1: spans ? (2 * shared) / spans : null,
       mask,
-      sentence
+      sentence,
+      labels: [...labelPairs].map(([key, n]) => ({ a: key.split(" ")[0]!, b: key.split(" ")[1]!, n }))
     });
   });
 

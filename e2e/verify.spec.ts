@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "playwright";
+import { fits, problems } from "./layout.ts";
 import { dragOver, expect, inventedRow, shot, startVerification } from "./verify-helpers.ts";
 
 /** Two reviewers and an admin check invented rows on a real server, through to the export. */
@@ -80,6 +81,12 @@ async function run() {
     await admin.getByRole("button", { name: "Disagreement map" }).click();
     await admin.getByRole("heading", { name: "1 of 21 shared rows differ" }).waitFor();
     await shot(admin, "map");
+    await admin.getByRole("button", { name: "See the ink" }).click();
+    await admin.getByText("Marked by only some").waitFor();
+    await admin.locator('.sorot-ink[data-kind="some"]').first().waitFor();
+    await admin.getByRole("button", { name: /Version 1/ }).click();
+    await shot(admin, "ink");
+    await fits(admin, "ink");
     await admin.getByRole("button", { name: /Needs a decision/ }).click();
     await admin.getByRole("button", { name: /R1/ }).waitFor();
     await shot(admin, "decision");
@@ -97,6 +104,22 @@ async function run() {
     // 20 of 21 pairs marked identical spans.
     await admin.getByText("0.95").first().waitFor();
     await shot(admin, "results");
+    await admin.getByRole("button", { name: "Calculator" }).click();
+    await admin.getByRole("columnheader", { name: "CUSTOMER_ID" }).waitFor();
+    await shot(admin, "calculator-project");
+    await admin.getByRole("button", { name: "Example: balanced" }).click();
+    // Same numbers as the design: 88% and 0.81.
+    await admin.getByText("88%").waitFor();
+    await admin.getByText("0.81").first().waitFor();
+    await shot(admin, "calculator");
+    await fits(admin, "calculator");
+    await admin.getByRole("button", { name: "Which metric?" }).click();
+    await admin.getByRole("button", { name: "Category", exact: true }).click();
+    await admin.locator(".sorot-answer .sorot-brand-mark", { hasText: "Cohen's kappa" }).waitFor();
+    await shot(admin, "picker");
+    await fits(admin, "picker");
+    expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);
+    await admin.getByRole("button", { name: "Agreement and download" }).click();
     const [download] = await Promise.all([
       admin.waitForEvent("download"),
       admin.getByRole("link", { name: "Download JSONL" }).click()

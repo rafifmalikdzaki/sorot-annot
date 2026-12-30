@@ -1,50 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createId, type PiiAnswer } from "@sorot/core";
-import { useAppStore } from "../../app/store";
-import { Tabs } from "../../ui/Tabs";
 import { Button, Card } from "../../ui/primitives";
-import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask, type Summary } from "./api";
+import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask } from "./api";
 import { Diff } from "./RowPanel";
-import { VerifyFeed } from "./VerifyFeed";
-import { useLoaded } from "./useLoaded";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
-import { VerifyMap } from "./VerifyMap";
 
-export type ReviewTab = "feed" | "queue" | "map";
-let startTab: ReviewTab = "feed";
-/** Choose which section Review opens with next time. */
-export function openReviewAt(tab: ReviewTab) {
-  startTab = tab;
-}
-
-export function VerifyReview() {
-  const { t } = useTranslation();
-  const role = useAppStore((s) => s.role);
-  const [tab, setTab] = useState<ReviewTab>(startTab);
-  const { data } = useLoaded<Summary>("/summary", 20_000);
-  if (role !== "admin" && role !== "organizer") return <VerifyDecisions />;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-      <Tabs
-        label={t("nav:review")}
-        value={tab}
-        onChange={(next) => {
-          openReviewAt(next);
-          setTab(next);
-        }}
-        tabs={[
-          { key: "feed", name: t("verify:feedTitle") },
-          { key: "queue", name: t("verify:decisionsTitle"), count: data?.decision ?? 0 },
-          { key: "map", name: t("verify:mapTab") }
-        ]}
-      />
-      {tab === "feed" ? <VerifyFeed /> : tab === "queue" ? <VerifyDecisions /> : <VerifyMap />}
-    </div>
-  );
-}
-
-function VerifyDecisions() {
+export function VerifyDecisions() {
   const { t } = useTranslation();
   const [tasks, setTasks] = useState<DecisionTask[] | null>(null);
   const [next, setNext] = useState<number | null>(null);

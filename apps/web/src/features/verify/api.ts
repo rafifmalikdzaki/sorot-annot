@@ -44,6 +44,8 @@ export interface Agreement {
   spanF1: number | null;
   mask: Votes;
   sentence: Votes;
+  /** How often one person used label a where the other used b; "-" means not marked. */
+  labels: Array<{ a: string; b: string; n: number }>;
 }
 
 export interface MapPair {
@@ -100,6 +102,8 @@ export interface RowDetail {
   /** This row is mine to check and I have not answered yet, so others' answers are hidden. */
   blind: boolean;
   answers: Array<{ id: string; who: string; at: string; answer: PiiAnswer }>;
+  /** Every version in order, decisions included. */
+  history: Array<{ id: string; who: string; at: string; answer: PiiAnswer }>;
   decision: { who: string; at: string; action: string; reason: string; answer: PiiAnswer | null } | null;
 }
 

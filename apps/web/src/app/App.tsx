@@ -3,12 +3,13 @@ import { useTranslation } from "react-i18next";
 import { Shell } from "./Shell";
 import { useAppStore, useIsVerifyProject } from "./store";
 import { WelcomeScreen } from "../features/auth/WelcomeScreen";
-import { VerifyReview } from "../features/verify/VerifyDecisions";
 import { ResetInbox } from "../features/settings/PeoplePanel";
-import { VerifyHome, VerifyResults } from "../features/verify/VerifyOverview";
+import { VerifyHome } from "../features/verify/VerifyOverview";
 import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
 
 // Loaded when first opened: most people only ever check rows, and these bring the import and export tools along.
+const VerifyResults = lazy(() => import("../features/verify/VerifyResults").then((m) => ({ default: m.VerifyResults })));
+const VerifyReview = lazy(() => import("../features/verify/VerifyReview").then((m) => ({ default: m.VerifyReview })));
 const VerifyData = lazy(() => import("../features/verify/VerifyData").then((m) => ({ default: m.VerifyData })));
 const HomeScreen = lazy(() => import("../features/home/HomeScreen").then((m) => ({ default: m.HomeScreen })));
 const DataScreen = lazy(() => import("../features/data/DataScreen").then((m) => ({ default: m.DataScreen })));

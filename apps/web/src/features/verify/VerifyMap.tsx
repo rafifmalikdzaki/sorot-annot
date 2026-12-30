@@ -19,7 +19,7 @@ interface Cell {
 }
 
 /** One square per row that several people checked, in the order the checks were finished. */
-export function VerifyMap() {
+export function VerifyMap({ onInk }: { onInk: (id: string) => void }) {
   const { t } = useTranslation();
   const labelSets = useAppStore((s) => s.labelSets);
   const { data, failed, reload } = useLoaded<DisagreementMap>("/map", 30_000);
@@ -136,7 +136,7 @@ export function VerifyMap() {
           </ul>
         </Card>
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-          {current && <RowDetail key={current.id} cell={current} people={data.people} />}
+          {current && <RowDetail key={current.id} cell={current} people={data.people} onInk={() => onInk(current.id)} />}
           <Confusions cells={differing} colors={colors} />
         </div>
       </div>
@@ -179,7 +179,7 @@ function MapCell(props: { cell: Cell; colors: Map<string, string>; selected: boo
   );
 }
 
-function RowDetail({ cell, people }: { cell: Cell; people: string[] }) {
+function RowDetail({ cell, people, onInk }: { cell: Cell; people: string[]; onInk: () => void }) {
   const { t } = useTranslation();
   const [row, setRow] = useState<{ externalId: string | null; text: string } | null>(null);
   useEffect(() => {
@@ -214,6 +214,9 @@ function RowDetail({ cell, people }: { cell: Cell; people: string[] }) {
             {p.differences.length === 0 && <p>{t("verify:mapVerdicts", { a: people[p.a], b: people[p.b] })}</p>}
           </div>
         ))}
+      <Button variant="ink" onClick={onInk}>
+        {t("verify:seeInk")}
+      </Button>
     </Card>
   );
 }

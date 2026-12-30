@@ -186,5 +186,23 @@
   "batchFlagged": "Diubah atau dipertanyakan, menunggu keputusan",
   "batchTotal": "Total baris yang kamu dapat",
   "seeProgress": "Lihat progres",
-  "paceDone": "Semua baris sudah dicek."
+  "paceDone": "Semua baris sudah dicek.",
+  "inkTab": "Tinta dan versi",
+  "ink": {
+    "all": "Semua sepakat",
+    "some": "Hanya ditandai sebagian orang",
+    "label": "Label berbeda"
+  },
+  "inkMatch": "Seberapa menyatu tintanya",
+  "inkMatchHint": "F1 per tanda: 1 berarti tanda dan labelnya sama persis.",
+  "inkEmpty": "Baris muncul di sini setelah dicek dua orang.",
+  "inkPick": "Pilih baris",
+  "inkDiffers": "Baris {number}: berbeda",
+  "inkSame": "Baris {number}: sama",
+  "seeInk": "Lihat tintanya",
+  "finalResult": "Hasil final",
+  "versions": "Riwayat baris ini",
+  "version": "Versi {number}",
+  "dataset": "Dataset",
+  "versionSame": "Tandanya sama seperti sebelumnya."
 }

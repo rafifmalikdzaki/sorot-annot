@@ -186,5 +186,23 @@
   "batchFlagged": "Changed or questioned, waiting for a decision",
   "batchTotal": "Rows you've been given in total",
   "seeProgress": "See progress",
-  "paceDone": "Every row has been checked."
+  "paceDone": "Every row has been checked.",
+  "inkTab": "Ink and versions",
+  "ink": {
+    "all": "Everyone agrees",
+    "some": "Marked by only some",
+    "label": "Different labels"
+  },
+  "inkMatch": "How well the ink matches",
+  "inkMatchHint": "F1 per mark: 1 means identical marks and labels.",
+  "inkEmpty": "Rows appear here once two people have checked them.",
+  "inkPick": "Choose a row",
+  "inkDiffers": "Row {number}: differs",
+  "inkSame": "Row {number}: same",
+  "seeInk": "See the ink",
+  "finalResult": "Final result",
+  "versions": "Versions of this row",
+  "version": "Version {number}",
+  "dataset": "Dataset",
+  "versionSame": "Same marks as before."
 }
