@@ -20,3 +20,4 @@ __pycache__/
 .vercel/
 .mcp.json
 .env.local
+*.crt
