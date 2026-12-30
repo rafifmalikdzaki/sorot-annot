@@ -459,6 +459,9 @@ function evalAggregate(
     const v = Number(evalScalar(arg0, rows[0] ?? {}, ctx));
     return v <= 0 ? { defined: false, reason: "log_non_positive" } : { defined: true, value: Math.log(v) };
   }
+  if (fn === "EXP" && arg0) {
+    return { defined: true, value: Math.exp(Number(evalScalar(arg0, rows[0] ?? {}, ctx))) };
+  }
   if (fn === "ABS" && arg0) {
     return { defined: true, value: Math.abs(Number(evalScalar(arg0, rows[0] ?? {}, ctx))) };
   }

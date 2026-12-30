@@ -47,5 +47,6 @@
   "dismiss": "Abaikan",
   "copyLink": "Salin link",
   "copied": "Link tersalin.",
-  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual."
+  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual.",
+  "guidelineStale": "Belum tersimpan. Mungkin ada guideline yang lebih baru. Salin teksmu, muat ulang, lalu tambahkan ke versi terbaru."
 }

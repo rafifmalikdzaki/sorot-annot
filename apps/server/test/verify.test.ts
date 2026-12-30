@@ -416,6 +416,27 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect((await budi.call("GET", `${base}/threads?show=done`)).body.threads).toHaveLength(1);
   });
 
+  it("numbers reviewers the same way in every list", async () => {
+    await setup(1, 1);
+    for (const u of [ani, budi]) await submit(u, (await next(u))[0]);
+    const { id } = (await admin.call("GET", `${base}/items`)).body.items[0];
+    const cici = await srv.member(pid, "reviewer", "cici");
+    await srv.db.run("INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES (?, ?, ?, ?, ?)", [createId(), pid, id, cici.id, JSON.stringify({ createdAt: "2026-01-01" })]);
+    const [task] = (await cici.call("GET", `${base}/tasks?ids=${id}`)).body.tasks;
+    expect((await submit(cici, task)).status).toBe(200);
+    const [fromAni, fromBudi] = [comment("dari ani"), comment("dari budi")];
+    await ani.call("POST", `${base}/items/${id}/threads`, fromAni);
+    await budi.call("POST", `${base}/items/${id}/threads`, fromBudi);
+    await ani.call("POST", `${base}/threads/${fromAni.id}/done`, { done: true });
+    const numbers = async (path: string) =>
+      Object.fromEntries((await cici.call("GET", `${base}${path}`)).body.threads.map((th: any) => [th.comments[0].body, th.comments[0].number]));
+    const all = { "dari ani": 1, "dari budi": 2 };
+    expect(await numbers("/threads?show=open")).toEqual({ "dari budi": 2 });
+    expect(await numbers("/threads?show=done")).toEqual({ "dari ani": 1 });
+    expect(await numbers("/threads?show=all")).toEqual(all);
+    expect(await numbers(`/items/${id}/threads`)).toEqual(all);
+  });
+
   it("changes the guideline only when an organizer publishes the picked rules", async () => {
     await setup(0, 1);
     const [task] = await next(ani);
@@ -468,6 +489,32 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect(res.status).toBe(200);
     const found = async (value: string) => (await admin.call("GET", `${base}/items?tag=${encodeURIComponent(`${tag.id}|${value}`)}`)).body.total;
     expect([await found(tag.options[1]!.id), await found(tag.options[0]!.id)]).toEqual([1, 0]);
+  });
+
+  it("keeps tags, labels, formulas and settings when an older Settings page saves", async () => {
+    await setup(0, 1);
+    const store = `/api/store/projects/${pid}`;
+    const old = { project: (await admin.call("GET", "/api/store/projects")).body.find((p: any) => p.id === pid), labels: (await admin.call("GET", `${store}/label-sets`)).body.at(-1), guide: (await admin.call("GET", `${store}/guidelines`)).body };
+    const tag = field();
+    await admin.call("POST", `${base}/fields`, { field: tag });
+    await ani.call("POST", `${base}/labels`, { name: "nama panggilan" });
+    await admin.call("POST", `${base}/formulas`, { formula: { id: createId(), name: "Selisih", language: "lod", source: "AVG([beda])" } });
+    await admin.call("POST", `${base}/settings`, { minReviewers: 3 });
+
+    const id = createId();
+    const labels = old.labels.labels.map((l: any) => ({ ...l, color: "#123456" }));
+    expect((await admin.call("PUT", `/api/store/label-sets/${id}`, { ...old.labels, id, version: old.labels.version + 1, labels, sampleFields: [] })).status).toBe(200);
+    expect((await admin.call("PUT", store, { ...old.project, activeLabelSetVersion: old.labels.version + 1 })).status).toBe(200);
+    const now = (await admin.call("GET", `${store}/label-sets`)).body.at(-1);
+    expect(now).toMatchObject({ version: old.labels.version + 3, sampleFields: [{ id: tag.id }] });
+    expect(now.labels[0].color).toBe("#123456");
+    expect(now.labels.map((l: any) => l.name)).toContain("NAMA_PANGGILAN");
+    expect((await admin.call("GET", "/api/store/projects")).body.find((p: any) => p.id === pid)).toMatchObject({ annotatorsPerItem: 3, formulas: [{ name: "Selisih" }] });
+
+    const version = old.guide.at(-1)?.version ?? 0;
+    const guide = (v: number) => admin.call("PUT", `/api/store/guidelines/${createId()}`, { id: createId(), projectId: pid, version: v, markdown: "baru", createdAt: new Date().toISOString() });
+    expect((await guide(version + 1)).status).toBe(200);
+    expect((await guide(version + 1)).status).toBe(409);
   });
 
   it("fills tags from the dataset and by organizers, archives choices, and exports readable columns", async () => {

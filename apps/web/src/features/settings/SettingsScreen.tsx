@@ -28,6 +28,7 @@ export function SettingsScreen() {
     saveNewGuideline,
     saveTemplate
   } = useAppStore();
+  const [stale, setStale] = useState(false);
 
   const [tab, setTab] = useState<"labels" | "signoff" | "guideline" | "tags" | "template" | "team" | "webhooks" | "agents">("labels");
   const isVerify = useIsVerifyProject();
@@ -221,9 +222,10 @@ export function SettingsScreen() {
             onChange={(e) => setGuidelineText(e.target.value)}
           />
           <div style={{ marginTop: "10px" }}>
-            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText)}>
+            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText).then(() => setStale(false), () => setStale(true))}>
               {t("settings:saveNewVersion")}
             </Button>
+            {stale && <p role="alert" style={{ marginTop: "8px", fontWeight: 600 }}>{t("settings:guidelineStale")}</p>}
           </div>
         </Card>
       )}

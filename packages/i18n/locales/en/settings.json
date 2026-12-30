@@ -47,5 +47,6 @@
   "dismiss": "Dismiss",
   "copyLink": "Copy link",
   "copied": "Link copied.",
-  "copyFailed": "Couldn't copy. Select the link and copy it."
+  "copyFailed": "Couldn't copy. Select the link and copy it.",
+  "guidelineStale": "Not saved. Someone may have published a newer guideline. Copy your text, reload, and add it to the newest version."
 }

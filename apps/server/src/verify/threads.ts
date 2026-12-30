@@ -52,15 +52,16 @@ export function registerThreadRoutes({ db, route, audit, canManage, stillBlind }
   }
 
   /** Organizers see names. Everyone else sees "organizer" or a number, so nobody learns who checked a row. */
-  async function present(ctx: Entered, threads: Thread[]) {
+  /** `known` is everything this person may read on the same rows, so a number means the same reviewer in every list. */
+  async function present(ctx: Entered, threads: Thread[], known: Thread[] = threads) {
     const manager = canManage(ctx);
     const names = manager ? await memberNames(db) : null;
     const roles = new Map((await db.all<{ id: string; role: string }>("SELECT id, role FROM users")).map((u) => [u.id, u.role]));
     const numbers = new Map<string, string[]>();
-    for (const m of threads.flatMap((th) => th.comments.map((c) => ({ ...c, itemId: th.itemId }))).sort((a, b) => (a.id < b.id ? -1 : 1))) {
-      const known = numbers.get(m.itemId) ?? [];
-      if (!known.includes(m.authorId)) known.push(m.authorId);
-      numbers.set(m.itemId, known);
+    for (const m of known.flatMap((th) => th.comments.map((c) => ({ ...c, itemId: th.itemId }))).sort((a, b) => (`${a.createdAt} ${a.id}` < `${b.createdAt} ${b.id}` ? -1 : 1))) {
+      const authors = numbers.get(m.itemId) ?? [];
+      if (!authors.includes(m.authorId)) authors.push(m.authorId);
+      numbers.set(m.itemId, authors);
     }
     return threads.map((th) => ({
       id: th.id,
@@ -128,7 +129,7 @@ export function registerThreadRoutes({ db, route, audit, canManage, stillBlind }
     const text = new Map(items.map((r) => parse<Item>(r)).map((i) => [i.id, String(i.content.text ?? "")]));
     return c.json({
       open: seen.filter((th) => !th.doneAt).length,
-      threads: (await present(ctx, listed)).map((th) => ({ ...th, text: text.get(th.itemId) ?? "" }))
+      threads: (await present(ctx, listed, seen)).map((th) => ({ ...th, text: text.get(th.itemId) ?? "" }))
     });
   });
 

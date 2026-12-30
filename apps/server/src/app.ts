@@ -14,6 +14,7 @@ import {
   type Member,
   type PolicyAction,
   type PolicyResource,
+  type LabelSetVersion,
   type Project,
   type Role,
   type Thread
@@ -1294,7 +1295,21 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         [projectId, body.workspaceId, JSON.stringify(body), body.createdAt]
       )) as { changes: number };
       if (created.changes === 0) {
-        yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [JSON.stringify(body), projectId]);
+        const row = (yield q.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [projectId])) as { data_json: string };
+        const now = JSON.parse(row.data_json) as Project;
+        // Verification settings have their own routes. An older page must not put back what it loaded earlier.
+        const next: Project =
+          now.workflow === "pii_verify"
+            ? {
+                ...body,
+                workflow: now.workflow,
+                annotatorsPerItem: now.annotatorsPerItem,
+                activeLabelSetVersion: Math.max(now.activeLabelSetVersion, body.activeLabelSetVersion),
+                activeGuidelineVersion: Math.max(now.activeGuidelineVersion, body.activeGuidelineVersion),
+                ...(now.formulas ? { formulas: now.formulas } : {})
+              }
+            : body;
+        yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [JSON.stringify(next), projectId]);
       } else if (guard.user) {
         // Without this row an organizer would be locked out of the project they just made.
         yield* upsertInProject(q, "members", {
@@ -1363,6 +1378,23 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
+    if (await isVerification(body.projectId)) {
+      // Reviewers add labels and organizers add tags meanwhile, so build on the newest version whatever the page had.
+      await db.tx(function* (q) {
+        const same = (yield q.get("SELECT id FROM label_set_versions WHERE id = ?", [body.id])) as unknown;
+        if (same) return;
+        const row = (yield q.get<{ data_json: string }>(
+          "SELECT data_json FROM label_set_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
+          [body.projectId]
+        )) as { data_json: string };
+        const now = JSON.parse(row.data_json) as LabelSetVersion;
+        const wanted = (body as unknown as LabelSetVersion).labels;
+        const labels = [...wanted, ...now.labels.filter((l) => !wanted.some((x) => x.id === l.id))];
+        const next = { ...body, version: now.version + 1, labels, sampleFields: now.sampleFields ?? [] };
+        yield q.run("INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?)", [body.id, body.projectId, next.version, JSON.stringify(next)]);
+      });
+      return c.json({ ok: true });
+    }
     return saveInProject(c, "label_set_versions", [body], { version: body.version });
   });
 
@@ -1384,6 +1416,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
+    if (await isVerification(body.projectId)) {
+      const last = await db.get<{ v: number | null }>("SELECT MAX(version) AS v FROM guideline_versions WHERE project_id = ?", [body.projectId]);
+      if (body.version !== Number(last?.v ?? 0) + 1) return c.json({ error: "changed_elsewhere" }, 409);
+    }
     return saveInProject(c, "guideline_versions", [body], { version: body.version });
   });
 

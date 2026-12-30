@@ -10,6 +10,7 @@ import {
   cohenKappa,
   cuboidIoU3D,
   dawidSkene,
+  FORMULA_FUNCTIONS,
   compileFormula,
   evaluateByGroup,
   evaluateFormula,
@@ -169,6 +170,15 @@ describe("formulas on groups", () => {
     expect(alpha.defined).toBe(true);
     expect(compileFormula("\\alpha", cols, "latex")(rows)).toEqual(alpha);
     expect(compileFormula("FLEISS([A], [B])", cols)(rows).value).toBeLessThan(1);
+  });
+
+  it("runs every function it offers", () => {
+    for (const fn of FORMULA_FUNCTIONS) {
+      const two = ["KAPPA", "AC1", "PABAK", "AGREE", "ALPHA", "FLEISS"].includes(fn);
+      const wrapped = ["SQRT", "LOG", "EXP", "ABS"].includes(fn);
+      const source = two ? `${fn}([A], [B])` : wrapped ? `${fn}(AVG([beda]))` : `${fn}([beda])`;
+      expect(compileFormula(source, cols)(rows).defined, fn).toBe(true);
+    }
   });
 
   it("names a wrong column or function before running, and refuses what it cannot do", () => {
