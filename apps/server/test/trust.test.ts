@@ -63,6 +63,28 @@ describe.each(TEST_DIALECTS)("server trust rules (%s)", (dialect) => {
     expect(threads[0].comments).toMatchObject([{ authorId: ani.id, body: "asli" }]);
   });
 
+  it("lets only organizers pick rules, keeps the place in the text, and hides messages until a row is answered", async () => {
+    const id = createId();
+    const url = `/api/store/threads/${id}`;
+    const now = new Date().toISOString();
+    const base = { id, projectId: pid, itemId: item.id, segment: { start: 0, end: 3 }, createdAt: now };
+    const say = (body: string) => ({ id: createId(), threadId: id, authorId: "x", kind: "tanya", body, createdAt: now });
+    const first = say("dari ani");
+    const read = async (who: typeof ani) => (await who.call("GET", `/api/store/projects/${pid}/threads`)).body.filter((th: { id: string }) => th.id === id);
+    await ani.call("PUT", url, { ...base, comments: [first], rule: { version: 4 } });
+    // Nobody has answered the row: ani sees her own message, budi sees nothing.
+    expect((await read(ani))[0]).toMatchObject({ rule: null, comments: [{ body: "dari ani" }] });
+    expect(await read(budi)).toEqual([]);
+    await budi.call("PUT", url, { ...base, segment: null, comments: [first], doneAt: now, rule: { version: null } });
+    expect((await read(admin))[0]).toMatchObject({ segment: { start: 0, end: 3 }, doneAt: null, rule: null });
+    await ani.call("PUT", url, { ...base, comments: [first], doneAt: now });
+    await admin.call("PUT", url, { ...base, comments: [first], doneAt: now, rule: { version: 2 } });
+    expect((await read(admin))[0]).toMatchObject({ doneAt: now, rule: { version: 2 } });
+    // A reply opens the thread again, and a published rule stays published.
+    await admin.call("PUT", url, { ...base, comments: [first, say("balasan")], doneAt: now, rule: null });
+    expect((await read(admin))[0]).toMatchObject({ doneAt: null, rule: { version: 2 }, comments: [{}, {}] });
+  });
+
   it("keeps organizers out of projects they do not belong to", async () => {
     const other = createId();
     await admin.call("PUT", `/api/store/projects/${other}`, projectBody(other));

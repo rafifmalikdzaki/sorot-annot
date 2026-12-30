@@ -15,11 +15,6 @@
   "archiveInUseWarn": "Label ini sudah dipakai di revisi lama; data lama tetap utuh.",
   "guidelineVersion": "Versi guideline {version}",
   "saveNewVersion": "Simpan sebagai versi baru",
-  "tagName": "Nama tag",
-  "tagKind": "Jenis",
-  "tagBy": "Diisi oleh",
-  "tagVisible": "Tampil ke annotator",
-  "tagInAgreement": "Ikut kesepakatan",
   "templateValid": "Rancangan valid",
   "templateInvalid": "Ada kesalahan pada rancangan",
   "duplicateTemplate": "Duplikat",
@@ -47,5 +42,6 @@
   "dismiss": "Abaikan",
   "copyLink": "Salin link",
   "copied": "Link tersalin.",
-  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual."
+  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual.",
+  "guidelineStale": "Belum tersimpan. Mungkin ada guideline yang lebih baru. Salin teksmu, muat ulang, lalu tambahkan ke versi terbaru."
 }

@@ -5,48 +5,41 @@ import {
   createId,
   latestSubmitted,
   segmentSpans,
-  type AnnotationRevision,
-  type CommentKind,
-  type Thread
+  type AnnotationRevision
 } from "@sorot/core";
 import { cer, wer } from "@sorot/metrics";
 import { formatNumber } from "@sorot/i18n";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { useRows } from "../overview/hooks";
+import { RowThreads } from "../discuss/Discussion";
+import { useLabels, useNames, useRows } from "../overview/hooks";
 
 export function ReviewQueue({ startId }: { startId: string | null }) {
   const { t } = useTranslation();
   const {
     activeProjectId,
     revisions,
-    threads,
-    guidelines,
     templates,
     actorId,
     role,
     locale,
-    appendDecision,
-    saveThread,
-    saveNewGuideline
+    appendDecision
   } = useAppStore();
 
   const [selectedItemId, setSelectedItemId] = useState(startId ?? "");
   const [reason, setReason] = useState("");
-  const [commentBody, setCommentBody] = useState("");
-  const [commentKind, setCommentKind] = useState<CommentKind>("tanya");
-  const [ruleNotice, setRuleNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checks, setChecks] = useState({ visible: true, important: true, clear: true });
 
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
-  const activeGuideline = guidelines[guidelines.length - 1];
   const isFreeText = ["write", "caption", "correction", "qa", "transcribe"].includes(
     activeTemplate?.answers[0]?.type ?? ""
   );
 
   // Rows that need a decision first, then rows still waiting for another person.
   const rows = useRows();
+  const labels = useLabels();
+  const nameOf = useNames();
   const queue = [...rows.filter((r) => r.state === "decision"), ...rows.filter((r) => r.state === "partial")];
   const at = Math.max(0, queue.findIndex((r) => r.item.id === selectedItemId));
   const currentItem = queue[at]?.item ?? null;
@@ -85,8 +78,6 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
     })
     .filter((x): x is { actorId: string; text: string } => x !== null);
 
-  const itemThreads = threads.filter((th) => th.itemId === currentItem.id);
-
   const handleDecide = async (action: "approve" | "request_revision", chosen: AnnotationRevision | null) => {
     setErrorMsg(null);
     if (!decisionPerm.allowed) {
@@ -112,39 +103,6 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
     }
   };
 
-  const handleComment = async () => {
-    if (!commentBody.trim()) return;
-    const existing = itemThreads[0];
-    const now = new Date().toISOString();
-    const tid = existing?.id ?? createId();
-    const nextThread: Thread = {
-      id: tid,
-      projectId: activeProjectId,
-      itemId: currentItem.id,
-      segment: null,
-      comments: [
-        ...(existing?.comments ?? []),
-        {
-          id: createId(),
-          threadId: tid,
-          authorId: actorId,
-          kind: commentKind,
-          body: commentBody.trim(),
-          createdAt: now
-        }
-      ],
-      createdAt: existing?.createdAt ?? now
-    };
-    await saveThread(nextThread);
-    setCommentBody("");
-  };
-
-  const handleTurnIntoRule = async (body: string) => {
-    const nextMd = `${activeGuideline?.markdown ?? ""}\n\n- ${body}`.trim();
-    await saveNewGuideline(nextMd);
-    setRuleNotice(t("review:ruleAdded"));
-  };
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <h1 style={{ fontSize: "26px" }}>{t("review:title")}</h1>
@@ -157,7 +115,6 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
           {errorMsg}
         </Card>
       )}
-      {ruleNotice && <Card style={{ background: "var(--sorot-label-1)" }}>{ruleNotice}</Card>}
 
       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
         <Button disabled={at === 0} onClick={() => setSelectedItemId(queue[at - 1]!.item.id)}>
@@ -209,7 +166,7 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
               <span
                 key={`${seg.start}-${i}`}
                 className={cls}
-                title={seg.votes.map((v) => `${v.annotatorId}: ${v.label}`).join(" | ")}
+                title={seg.votes.map((v) => `${nameOf(v.annotatorId)}: ${labels.name(v.label)}`).join(" | ")}
                 style={{ padding: "2px 1px", borderRadius: "3px" }}
               >
                 {seg.text}
@@ -224,7 +181,7 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
               <li key={r.id}>
                 <strong>{`A${i + 1}`}</strong>{" "}
                 {r.payload
-                  .flatMap((p) => (p.type === "span" ? [`${p.quote}: ${p.label}`] : p.type === "class" ? [p.label] : []))
+                  .flatMap((p) => (p.type === "span" ? [`${p.quote}: ${labels.name(p.label)}`] : p.type === "class" ? [labels.name(p.label)] : []))
                   .join(" · ")}
               </li>
             ))}
@@ -311,48 +268,13 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "13px" }}>
           {itemRevs.map((r, i) => (
             <div key={r.id} style={{ borderBottom: "1px solid var(--sorot-border)", paddingBottom: "4px" }}>
-              <strong>{`v${i + 1}`}</strong> ({r.kind}) · {r.actorId} · L{r.labelSetVersion}/G{r.guidelineVersion}
+              <strong>{`v${i + 1}`}</strong> ({r.kind}) · {nameOf(r.actorId)} · L{r.labelSetVersion}/G{r.guidelineVersion}
             </div>
           ))}
         </div>
       </Card>
 
-      <Card>
-        <h2 style={{ fontSize: "17px", marginBottom: "8px" }}>{t("review:comments")}</h2>
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "10px" }}>
-          {itemThreads.flatMap((th) => th.comments).map((c) => (
-            <div key={c.id} style={{ background: "var(--sorot-paper)", padding: "8px 10px", borderRadius: "8px", display: "flex", justifyContent: "space-between", gap: "8px" }}>
-              <div>
-                <Badge>{t(`review:commentKind.${c.kind}`)}</Badge>{" "}
-                <span>{c.body}</span>
-              </div>
-              <Button onClick={() => void handleTurnIntoRule(c.body)}>{t("review:turnIntoRule")}</Button>
-            </div>
-          ))}
-        </div>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <select
-            className="sorot-input"
-            style={{ width: "auto" }}
-            value={commentKind}
-            onChange={(e) => setCommentKind(e.target.value as CommentKind)}
-          >
-            <option value="tanya">{t("review:commentKind.tanya")}</option>
-            <option value="alasan">{t("review:commentKind.alasan")}</option>
-            <option value="usul_aturan">{t("review:commentKind.usul_aturan")}</option>
-          </select>
-          <input
-            className="sorot-input"
-            style={{ flex: 1, minWidth: "200px" }}
-            placeholder={t("review:commentPlaceholder")}
-            value={commentBody}
-            onChange={(e) => setCommentBody(e.target.value)}
-          />
-          <Button variant="primary" onClick={() => void handleComment()}>
-            {t("common:add")}
-          </Button>
-        </div>
-      </Card>
+      <RowThreads key={currentItem.id} itemId={currentItem.id} text={itemText} />
     </div>
   );
 }

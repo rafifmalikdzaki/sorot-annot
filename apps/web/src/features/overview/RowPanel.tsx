@@ -1,9 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { toCodePoints, type AnswerPayload } from "@sorot/core";
-import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { formatTime } from "../auth/LoginAndActivity";
-import { useLabels, useNames } from "./hooks";
+import { RowThreads } from "../discuss/Discussion";
+import { useLabels, useNames, useTags } from "./hooks";
 import type { Row, RowState } from "./rows";
 
 export const STATE_COLOR: Record<RowState, string> = {
@@ -71,13 +71,8 @@ function AnswerSummary({ answer }: { answer: readonly AnswerPayload[] }) {
 /** Everything known about one row: the text, what each person answered, the decisions and the comments. */
 export function RowPanel({ row, onClose, onReview }: { row: Row; onClose: () => void; onReview: (itemId: string) => void }) {
   const { t } = useTranslation();
-  const { threads, sampleFieldRevisions, labelSets } = useAppStore();
   const nameOf = useNames();
-  const comments = threads.filter((th) => th.itemId === row.item.id).flatMap((th) => th.comments);
-  const fields = labelSets[labelSets.length - 1]?.sampleFields ?? [];
-  // Tags set in Sorot replace the ones that came with the data; the newest wins.
-  const added = sampleFieldRevisions.filter((r) => r.itemId === row.item.id).map((r) => [fields.find((f) => f.id === r.fieldId)?.name ?? r.fieldId, r.value] as const);
-  const tags = Object.entries({ ...row.item.datasetTags, ...Object.fromEntries(added) }).filter(([, v]) => v !== null && v !== "");
+  const tags = Object.entries(useTags()(row));
   return (
     <Card className="sorot-row-panel">
       <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
@@ -113,14 +108,7 @@ export function RowPanel({ row, onClose, onReview }: { row: Row; onClose: () => 
             {d.reason && d.reason !== d.action && <p>“{d.reason}”</p>}
           </div>
         ))}
-        {comments.map((c) => (
-          <div key={c.id} className="sorot-row-answer">
-            <p>
-              <strong>{nameOf(c.authorId)}</strong> · {t(`review:commentKind.${c.kind}`)}
-            </p>
-            <p>{c.body}</p>
-          </div>
-        ))}
+        <RowThreads itemId={row.item.id} text={row.text} />
         {(row.state === "decision" || row.state === "partial") && (
           <Button variant="ink" onClick={() => onReview(row.item.id)}>
             {t("overview:decideRow")}

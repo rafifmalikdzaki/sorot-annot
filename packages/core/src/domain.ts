@@ -15,6 +15,16 @@ export const WorkspaceSchema = z.object({
 });
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
+export const MetricDefinitionSchema = z.object({
+  id: UlidSchema,
+  projectId: UlidSchema,
+  name: z.string().min(1),
+  language: z.enum(["lod", "latex", "python"]),
+  source: z.string().min(1),
+  view: z.record(z.string(), z.unknown()).default({})
+});
+export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
+
 export const ProjectSchema = z.object({
   id: UlidSchema,
   workspaceId: UlidSchema,
@@ -28,6 +38,8 @@ export const ProjectSchema = z.object({
   templateVersion: z.number().int().min(1).default(1),
   /** Project template, stored here so every member gets the same screen. Validated by @sorot/template. */
   template: z.unknown().optional(),
+  /** Formulas organizers saved for this project. */
+  formulas: z.array(MetricDefinitionSchema).optional(),
   createdAt: IsoTimestampSchema,
   archivedAt: IsoTimestampSchema.nullable().default(null)
 });
@@ -257,19 +269,12 @@ export const ThreadSchema = z.object({
     .nullable()
     .default(null),
   comments: z.array(CommentSchema).default([]),
+  doneAt: IsoTimestampSchema.nullable().optional(),
+  /** Picked for the guideline; `version` is set once it is published there. */
+  rule: z.object({ version: z.number().int().min(1).nullable() }).nullable().optional(),
   createdAt: IsoTimestampSchema
 });
 export type Thread = z.infer<typeof ThreadSchema>;
-
-export const MetricDefinitionSchema = z.object({
-  id: UlidSchema,
-  projectId: UlidSchema,
-  name: z.string().min(1),
-  language: z.enum(["lod", "latex", "python"]),
-  source: z.string().min(1),
-  view: z.record(z.string(), z.unknown()).default({})
-});
-export type MetricDefinition = z.infer<typeof MetricDefinitionSchema>;
 
 export const MetricRunSchema = z.object({
   id: UlidSchema,

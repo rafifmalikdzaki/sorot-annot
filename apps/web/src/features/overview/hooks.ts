@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { AnnotationRevision, Decision, Item } from "@sorot/core";
+import { answerTags, itemTags, type AnnotationRevision, type Decision, type Item, type SampleFieldRevision, type TagValue } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { buildActivity, buildRows, type Activity, type Row } from "./rows";
 
@@ -37,21 +37,38 @@ export function useLabels(): { name: (id: string) => string; color: (id: string)
   }, [labelSets]);
 }
 
+/** All tags of a row by name: from the data, set by organizers, and from its answer. */
+export function useTags(): (row: Row) => Record<string, TagValue> {
+  const { labelSets, sampleFieldRevisions } = useAppStore();
+  return useMemo(() => {
+    const fields = labelSets.at(-1)?.sampleFields ?? [];
+    const byItem = new Map<string, SampleFieldRevision[]>();
+    for (const r of sampleFieldRevisions) {
+      const list = byItem.get(r.itemId);
+      if (list) list.push(r);
+      else byItem.set(r.itemId, [r]);
+    }
+    return (row) => ({ ...itemTags(row.item, fields, byItem.get(row.item.id) ?? []), ...answerTags(row.answer, fields) });
+  }, [labelSets, sampleFieldRevisions]);
+}
+
 /** Names for display. In a blind project a reviewer sees numbers instead, so names cannot sway a decision. */
 export function useNames(): (actorId: string) => string {
   const { t } = useTranslation();
   const { people, members, actorId, actorName, revisions, role, projects, activeProjectId } = useAppStore();
-  const blind = role === "reviewer" && projects.find((p) => p.id === activeProjectId)?.blindMode !== false;
+  const blind = role !== "admin" && role !== "organizer" && projects.find((p) => p.id === activeProjectId)?.blindMode !== false;
   const names = useMemo(() => {
     const map = new Map<string, string>();
-    if (blind) [...new Set(revisions.map((r) => r.actorId))].sort().forEach((id, i) => map.set(id, t("overview:personNumber", { number: i + 1 })));
+    // What a labeller can see of others grows as they submit, so numbers would shift; they just see "another person".
+    if (role === "annotator" && blind) map.clear();
+    else if (blind) [...new Set(revisions.map((r) => r.actorId))].sort().forEach((id, i) => map.set(id, t("overview:personNumber", { number: i + 1 })));
     else {
       for (const m of members) map.set(m.userId ?? m.id, m.displayName);
       for (const p of people) map.set(p.id, p.name);
     }
     map.set(actorId, actorName);
     return map;
-  }, [blind, people, members, actorId, actorName, revisions, t]);
+  }, [blind, role, people, members, actorId, actorName, revisions, t]);
   return useCallback((id: string) => names.get(id) ?? (blind || id.startsWith("usr_") ? t("overview:otherPerson") : id.replace(/^local-/, "").replaceAll("-", " ")), [names, blind, t]);
 }
 

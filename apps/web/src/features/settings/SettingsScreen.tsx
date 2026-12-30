@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Label, Role, SampleField } from "@sorot/core";
+import type { Label, Role } from "@sorot/core";
 import { createAuthClient } from "@sorot/store-server";
 import { validateTemplate } from "@sorot/template";
 import { useAppStore } from "../../app/store";
@@ -8,6 +8,7 @@ import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
 import { Tabs } from "../../ui/Tabs";
+import { TagSettings } from "../tags/Tags";
 import { PeoplePanel } from "./PeoplePanel";
 
 const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
@@ -43,7 +44,7 @@ export function SettingsScreen() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [draftLabels, setDraftLabels] = useState<Label[]>(activeLabelSet?.labels ?? []);
-  const [draftFields, setDraftFields] = useState<SampleField[]>(activeLabelSet?.sampleFields ?? []);
+  const [stale, setStale] = useState(false);
   const [guidelineText, setGuidelineText] = useState(activeGuideline?.markdown ?? "");
   const [tplJson, setTplJson] = useState(() =>
     activeTemplate ? JSON.stringify(activeTemplate, null, 2) : ""
@@ -197,7 +198,7 @@ export function SettingsScreen() {
             })}
             <div style={{ display: "flex", gap: "8px" }}>
               <Button onClick={handleAddLabel}>{t("common:add")}</Button>
-              <Button variant="primary" onClick={() => void saveNewLabelSet(draftLabels, draftFields)}>
+              <Button variant="primary" onClick={() => void saveNewLabelSet(draftLabels)}>
                 {t("settings:saveNewVersion")}
               </Button>
             </div>
@@ -217,50 +218,15 @@ export function SettingsScreen() {
             onChange={(e) => setGuidelineText(e.target.value)}
           />
           <div style={{ marginTop: "10px" }}>
-            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText)}>
+            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText, activeGuideline?.version ?? 0).then(() => setStale(false), () => setStale(true))}>
               {t("settings:saveNewVersion")}
             </Button>
+            {stale && <p role="alert" style={{ marginTop: "8px", fontWeight: 600 }}>{t("settings:guidelineStale")}</p>}
           </div>
         </Card>
       )}
 
-      {tab === "tags" && (
-        <Card>
-          {draftFields.map((f, idx) => (
-            <div key={f.id} style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
-              <input
-                className="sorot-input"
-                style={{ maxWidth: "180px" }}
-                value={f.name}
-                onChange={(e) =>
-                  setDraftFields(
-                    draftFields.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
-                  )
-                }
-              />
-              <Badge>{f.kind}</Badge>
-              <Badge>{f.filledBy}</Badge>
-              <label style={{ fontSize: "13px", display: "flex", alignItems: "center", gap: "4px" }}>
-                <input
-                  type="checkbox"
-                  checked={f.visibleToAnnotator}
-                  onChange={(e) =>
-                    setDraftFields(
-                      draftFields.map((x, i) =>
-                        i === idx ? { ...x, visibleToAnnotator: e.target.checked } : x
-                      )
-                    )
-                  }
-                />
-                {t("settings:tagVisible")}
-              </label>
-            </div>
-          ))}
-          <Button variant="primary" onClick={() => void saveNewLabelSet(draftLabels, draftFields)}>
-            {t("settings:saveNewVersion")}
-          </Button>
-        </Card>
-      )}
+      {tab === "tags" && <TagSettings key={activeProjectId} />}
 
       {tab === "template" && (
         <Card>

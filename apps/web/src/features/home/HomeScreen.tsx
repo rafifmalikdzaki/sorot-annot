@@ -4,6 +4,7 @@ import { isSubmitted } from "@sorot/core";
 import { BUILTIN_TEMPLATE_IDS, instantiateTemplate, type BuiltinTemplateId } from "@sorot/template";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { DiscussionList } from "../discuss/Discussion";
 import { Dashboard } from "../overview/Dashboard";
 import { useRows } from "../overview/hooks";
 
@@ -286,6 +287,7 @@ export function HomeScreen() {
           </Card>
         </>
       ) : null}
+      {role === "annotator" && activeProject && <DiscussionList mine />}
     </div>
   );
 }

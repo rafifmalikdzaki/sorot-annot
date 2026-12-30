@@ -1,3 +1,4 @@
+import { answerTags, itemTags, type SampleFieldRevision } from "@sorot/core";
 import type { SorotBundle } from "./sorot-json.js";
 
 export type TabularFormat = "csv" | "csv_excel" | "tsv" | "json" | "jsonl";
@@ -82,13 +83,16 @@ export function buildExport(
     return alias;
   };
 
-  // Collect all dataset tag keys
-  const tagKeys = new Set<string>();
-  for (const item of bundle.items) {
-    for (const k of Object.keys(item.datasetTags)) {
-      tagKeys.add(k);
-    }
+  // Tags from the data, from organizers and from each person's answer
+  const fields = bundle.labelSetVersions.at(-1)?.sampleFields ?? [];
+  const setByOrganizers = new Map<string, SampleFieldRevision[]>();
+  for (const r of bundle.sampleFieldRevisions) {
+    setByOrganizers.set(r.itemId, [...(setByOrganizers.get(r.itemId) ?? []), r]);
   }
+  const tagsOf = new Map(bundle.items.map((item) => [item.id, itemTags(item, fields, setByOrganizers.get(item.id) ?? [])]));
+  const tagKeys = new Set<string>();
+  for (const tags of tagsOf.values()) for (const k of Object.keys(tags)) tagKeys.add(k);
+  for (const rev of bundle.revisions) for (const k of Object.keys(answerTags(rev.payload, fields))) tagKeys.add(k);
   const sortedTagKeys = [...tagKeys].sort();
 
   const revisionsByItem = new Map<string, typeof bundle.revisions>();
@@ -128,7 +132,7 @@ export function buildExport(
         label_version: String(bundle.project.activeLabelSetVersion),
         guideline_version: String(bundle.project.activeGuidelineVersion),
         notes: "",
-        tags: item.datasetTags
+        tags: tagsOf.get(item.id)!
       };
       if (options.scope === "annotations") {
         emptyRow.annotator = "";
@@ -152,7 +156,7 @@ export function buildExport(
           label_version: String(rev.labelSetVersion),
           guideline_version: String(rev.guidelineVersion),
           notes: "",
-          tags: item.datasetTags
+          tags: { ...tagsOf.get(item.id), ...answerTags(rev.payload, fields) }
         };
         if (options.scope === "annotations") {
           emptyRow.annotator = maskActor(rev.actorId);
@@ -172,7 +176,7 @@ export function buildExport(
           label_version: String(rev.labelSetVersion),
           guideline_version: String(rev.guidelineVersion),
           notes: "",
-          tags: item.datasetTags
+          tags: { ...tagsOf.get(item.id), ...answerTags(rev.payload, fields) }
         };
         if (options.scope === "annotations") {
           row.annotator = maskActor(rev.actorId);

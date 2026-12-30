@@ -9,15 +9,11 @@
   "decideApprove": "Approve",
   "decideRevision": "Request revision",
   "decisionReason": "Decision reason",
-  "comments": "Comments",
-  "commentPlaceholder": "Write a question, rationale, or rule proposal…",
   "commentKind": {
     "tanya": "Question",
     "alasan": "Reason",
     "usul_aturan": "Rule proposal"
   },
-  "turnIntoRule": "Turn into rule",
-  "ruleAdded": "Added to guideline draft.",
   "history": "Revision history",
   "freeTextTitle": "Free-text review (no Kappa)",
   "checklist": {

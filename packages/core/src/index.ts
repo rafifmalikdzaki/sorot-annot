@@ -2,6 +2,7 @@ export * from "./ids.js";
 export * from "./unicode.js";
 export * from "./payloads.js";
 export * from "./domain.js";
+export * from "./tags.js";
 export * from "./state-machine.js";
 export * from "./submissions.js";
 export * from "./commands.js";

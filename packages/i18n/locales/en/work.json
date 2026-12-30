@@ -13,7 +13,7 @@
   "answers": "Answers",
   "blindNotice": "Blind mode is on: others' labels and comments stay hidden until you submit.",
   "highlighters": "Highlighters",
-  "selectWordsHint": "Click the first word then last word (or press 1-9 for labels).",
+  "selectWordsHint": "Drag across the words, or click the first word and then the last.",
   "pairLeft": "Text A",
   "pairRight": "Text B",
   "similarity": "Similarity (1-5)",

@@ -6,3 +6,4 @@ export * from "./advanced.js";
 export * from "./formula/ast.js";
 export * from "./formula/latex.js";
 export * from "./formula/evaluator.js";
+export * from "./formula/groups.js";

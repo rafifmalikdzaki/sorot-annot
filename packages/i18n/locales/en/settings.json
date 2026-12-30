@@ -15,11 +15,6 @@
   "archiveInUseWarn": "This label is already used in past revisions; old data stays intact.",
   "guidelineVersion": "Guideline version {version}",
   "saveNewVersion": "Save as new version",
-  "tagName": "Tag name",
-  "tagKind": "Kind",
-  "tagBy": "Filled by",
-  "tagVisible": "Visible to annotator",
-  "tagInAgreement": "Include in agreement",
   "templateValid": "Template is valid",
   "templateInvalid": "Template has validation errors",
   "duplicateTemplate": "Duplicate",
@@ -47,5 +42,6 @@
   "dismiss": "Dismiss",
   "copyLink": "Copy link",
   "copied": "Link copied.",
-  "copyFailed": "Couldn't copy. Select the link and copy it."
+  "copyFailed": "Couldn't copy. Select the link and copy it.",
+  "guidelineStale": "Not saved. Someone may have published a newer guideline. Copy your text, reload, and add it to the newest version."
 }

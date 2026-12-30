@@ -8,9 +8,6 @@
   "postDiscussionFlag": "Kesepakatan setelah diskusi (tidak masuk laporan utama)",
   "metricUndefined": "Tidak terdefinisi: {reason}",
   "diffMap": "Peta beda pendapat",
-  "customFormula": "Rumus sendiri (LoD / LaTeX)",
-  "formulaInput": "Tulis rumus",
-  "formulaEval": "Hitung",
   "exportTitle": "Unduh hasil",
   "exportStepScope": "1. Pilih isi",
   "exportStepFormat": "2. Pilih format",
@@ -26,6 +23,5 @@
   "deliveryRepo": "Nama repo / tujuan",
   "deliveryPrivate": "Privat (bawaan)",
   "deliveryCheck": "Cek rencana kirim",
-  "deliveryNotice": "Tidak ada data yang terkirim sebelum kamu menekan tombol kirim. Repo baru selalu privat.",
-  "pythonNotice": "Kode Python jalan di iframe sandbox tanpa akses jaringan dan otomatis berhenti setelah 5 detik."
+  "deliveryNotice": "Tidak ada data yang terkirim sebelum kamu menekan tombol kirim. Repo baru selalu privat."
 }

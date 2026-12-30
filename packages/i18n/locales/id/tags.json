@@ -1,0 +1,49 @@
+{
+  "title": "Tag sampel",
+  "about": "Info tentang sampelnya, bukan jawaban yang dinilai.",
+  "add": "Tambah tag",
+  "none": "Belum ada tag. Tambahkan untuk mencatat hal lain tentang tiap baris, misalnya topik atau tingkat kesulitan.",
+  "pick": "Pilih tag untuk mengubahnya, atau tambah yang baru.",
+  "off": "Dimatikan",
+  "name": "Nama",
+  "form": "Bentuk isian",
+  "kind": {
+    "one": "Pilih satu",
+    "many": "Pilih beberapa",
+    "text": "Teks pendek",
+    "number": "Angka",
+    "date": "Tanggal"
+  },
+  "options": "Pilihan",
+  "newOption": "Tulis pilihan baru",
+  "addOption": "Tambah",
+  "removeOption": "Hapus pilihan {name}",
+  "whoFills": "Siapa yang mengisi",
+  "filler": {
+    "organizer": "Organizer",
+    "annotator": "Annotator"
+  },
+  "by": {
+    "dataset": "dari dataset",
+    "organizer": "diisi organizer",
+    "annotator": "diisi annotator"
+  },
+  "fixed": "Pengisi dan bentuk isian tidak bisa diubah setelah disimpan, supaya arti jawaban lama tetap sama.",
+  "required": "wajib",
+  "mustFill": "Wajib diisi",
+  "mustFillHint": "Baris tidak bisa dikirim kalau ini kosong.",
+  "visible": "Terlihat oleh annotator saat melabeli",
+  "save": "Simpan tag",
+  "saved": "Tersimpan.",
+  "turnOff": "Matikan",
+  "turnOn": "Nyalakan lagi",
+  "preview": "Yang dilihat annotator",
+  "previewEmpty": "Belum ada.",
+  "locked": "terlihat, tidak bisa diubah",
+  "uses": "Tag bisa dipakai untuk",
+  "useFilter": "Menyaring baris di layar Data.",
+  "useSplit": "Memecah rumus sendiri di Hasil.",
+  "useExport": "Kolom tambahan tag_ di unduhan.",
+  "anyTag": "Semua tag",
+  "nameTaken": "Sudah ada tag dengan nama ini."
+}

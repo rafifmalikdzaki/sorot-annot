@@ -1,0 +1,33 @@
+{
+  "tab": "Diskusi",
+  "title": "Diskusikan baris ini",
+  "blind": "Tulisan orang lain muncul setelah kamu mengirim baris ini.",
+  "about": "Tentang",
+  "wholeRow": "seluruh baris",
+  "placeholder": "Kenapa kamu ragu, atau aturan apa yang kurang?",
+  "sendAs": "Kirim sebagai:",
+  "unsent": "Ada pesan yang belum dikirim. Kirim atau kosongkan dulu.",
+  "you": "Kamu",
+  "reply": "Tulis balasan",
+  "send": "Balas",
+  "finish": "Tandai selesai",
+  "reopen": "Buka lagi",
+  "done": "Selesai",
+  "makeRule": "Jadikan aturan",
+  "dropRule": "Keluarkan dari draf",
+  "inGuideline": "Sudah di guideline",
+  "draftTitle": "Draf guideline versi berikutnya",
+  "draftBody": "Rapikan dulu kalimatnya. Annotator belum melihat apa pun sampai kamu terbitkan.",
+  "ruleText": "Teks aturan",
+  "publish": "Terbitkan guideline baru",
+  "published": "Sudah terbit. Annotator mendapatkannya saat membuka Sorot lagi.",
+  "show": {
+    "open": "Terbuka",
+    "done": "Selesai",
+    "all": "Semua"
+  },
+  "none": "Belum ada diskusi. Annotator bisa memulainya sambil melabeli.",
+  "noneDone": "Belum ada yang ditandai selesai.",
+  "mine": "Diskusi kamu",
+  "pickPart": "Tekan salah satu sorotan di bawah untuk mendiskusikan bagian itu saja."
+}

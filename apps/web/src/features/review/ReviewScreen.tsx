@@ -4,6 +4,7 @@ import { Tabs } from "../../ui/Tabs";
 import { ActivityFeed } from "../overview/ActivityFeed";
 import { useLiveRefresh, useRows } from "../overview/hooks";
 import { openReviewAt, reviewStart, type ReviewTab } from "../overview/reviewStart";
+import { DiscussionList } from "../discuss/Discussion";
 import { ReviewQueue } from "./ReviewQueue";
 
 export function ReviewScreen() {
@@ -23,10 +24,13 @@ export function ReviewScreen() {
         onChange={(next) => open(next)}
         tabs={[
           { key: "queue" as const, name: t("overview:decisionRows"), count: waiting },
-          { key: "feed" as const, name: t("overview:latest") }
+          { key: "feed" as const, name: t("overview:latest") },
+          { key: "discuss" as const, name: t("discuss:tab") }
         ]}
       />
-      {tab === "queue" ? <ReviewQueue startId={reviewStart.itemId} /> : <ActivityFeed onReview={(id) => open("queue", id)} />}
+      {tab === "queue" && <ReviewQueue startId={reviewStart.itemId} />}
+      {tab === "feed" && <ActivityFeed onReview={(id) => open("queue", id)} />}
+      {tab === "discuss" && <DiscussionList />}
     </div>
   );
 }

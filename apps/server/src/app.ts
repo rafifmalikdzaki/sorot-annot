@@ -1687,7 +1687,14 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           const added = (body.comments ?? [])
             .filter((m) => !seen.has(m.id))
             .map((m) => ({ ...m, authorId: actor.id }));
-          next = { ...body, comments: [...kept, ...added] };
+          const manager = actor.role === "admin" || actor.role === "organizer";
+          const starter = kept[0]?.authorId ?? actor.id;
+          // The place in the text never moves. Only whoever started it or an organizer can finish it, and only organizers pick rules.
+          next = { ...(existing ?? body), comments: [...kept, ...added] };
+          const mayFinish = manager || starter === actor.id;
+          next.doneAt = added.length > 0 ? null : mayFinish && body.doneAt !== undefined ? body.doneAt : (existing?.doneAt ?? null);
+          const published = existing?.rule?.version != null;
+          next.rule = manager && !published && body.rule !== undefined ? body.rule : (existing?.rule ?? null);
         }
         yield* upsertInProject(q, "threads", next, { item_id: next.itemId });
       });
@@ -1712,8 +1719,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           projectId
         ]);
     const visible = await othersVisible(guard.actor, projectId);
-    const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });
-    return c.json(all.filter((r) => visible(r.itemId)));
+    // Before answering a row, people still see what they wrote on it themselves.
+    const mine = guard.actor?.id;
+    const readable = rows
+      .map((r) => JSON.parse(r.data_json) as Thread)
+      .map((th) => (visible(th.itemId) ? th : { ...th, comments: th.comments.filter((m) => m.authorId === mine) }))
+      .filter((th) => th.comments.length > 0);
+    return c.json(readable);
   });
 
   app.put("/api/store/recipes/:id", async (c) => {

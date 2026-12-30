@@ -5,16 +5,23 @@ import {
   createAppendRevision,
   createId,
   extractQuote,
+  isEmptyTag,
+  labellerFields,
+  missingTags,
   removeSpanCommand,
   toCodePoints,
   type AnswerPayload,
   type AnnotationCommand,
-  type RevisionFlag
+  type RevisionFlag,
+  type TagValues
 } from "@sorot/core";
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { RowNav, useLastSeen } from "../../ui/RowNav";
+import { RowThreads } from "../discuss/Discussion";
+import { useTags, useRows } from "../overview/hooks";
+import { TagInput } from "../tags/Tags";
 import { ImageCanvas } from "../image/ImageCanvas";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
@@ -106,7 +113,9 @@ export function TextWorkbench() {
   const [treeSearch, setTreeSearch] = useState("");
   const [saveStatus, setSaveStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [submitting, setSubmitting] = useState(false);
-  const [tagValues, setTagValues] = useState<Record<string, string>>({});
+  const [tagValues, setTagValues] = useState<TagValues>({});
+  const [unsent, setUnsent] = useState(false);
+  const dragFrom = useRef<number | null>(null);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
 
   // Saves run one at a time, so each revision follows the one before it.
@@ -115,8 +124,11 @@ export function TextWorkbench() {
   const shownItem = useRef<string | null>(null);
   const openedAt = useRef(Date.now());
 
+  const fields = activeLabelSet?.sampleFields ?? [];
   const labels = (activeLabelSet?.labels ?? []).filter((l) => !l.archived);
   const item = items[itemIndex] ?? null;
+  const rows = useRows();
+  const tagsOf = useTags();
   const itemIds = useMemo(() => items.map((i) => i.id), [items]);
   const lastSeen = useLastSeen(`${activeProjectId}:${actorId}`, itemIds, itemIndex);
   const itemText = typeof item?.content.text === "string" ? item.content.text : "";
@@ -160,11 +172,7 @@ export function TextWorkbench() {
     setQaAnswer(qa?.type === "qa" ? qa.answer : "");
     setQaUnanswerable(qa?.type === "qa" ? qa.unanswerable : false);
     const tags = saved.find((p) => p.type === "sample_tags");
-    setTagValues(
-      tags?.type === "sample_tags"
-        ? Object.fromEntries(Object.entries(tags.values).map(([k, v]) => [k, String(v ?? "")]))
-        : {}
-    );
+    setTagValues(tags?.type === "sample_tags" ? tags.values : {});
     const scale = saved.find((p) => p.type === "scale");
     setScaleVal(scale?.type === "scale" ? scale.value : 3);
     setSaveStatus("idle");
@@ -206,7 +214,7 @@ export function TextWorkbench() {
         unanswerable: qaUnanswerable
       });
     }
-    if (Object.values(tagValues).some((v) => v.trim())) out.push({ type: "sample_tags", values: tagValues });
+    if (Object.values(tagValues).some((v) => !isEmptyTag(v))) out.push({ type: "sample_tags", values: tagValues });
     return out;
   };
 
@@ -271,6 +279,7 @@ export function TextWorkbench() {
   };
 
   const goTo = (index: number) => {
+    if (unsent) return setWarningMsg(t("discuss:unsent"));
     if (saveStatus === "dirty" || saveStatus === "error") saveDraft();
     setItemIndex(index);
   };
@@ -286,8 +295,13 @@ export function TextWorkbench() {
       setAnchorWordIdx(wordIdx);
       return;
     }
-    const lo = Math.min(anchorWordIdx, wordIdx);
-    const hi = Math.max(anchorWordIdx, wordIdx);
+    markWords(anchorWordIdx, wordIdx);
+  };
+
+  const markWords = (from: number, to: number) => {
+    if (!activeLabelId) return;
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
     const start = tokens[lo]!.start;
     const end = tokens[hi]!.end;
     const quote = extractQuote(itemText, start, end);
@@ -317,16 +331,9 @@ export function TextWorkbench() {
 
   const handleSubmit = async (skipped = false) => {
     if (!item || !project || submitting) return;
-    // Validate required annotator-filled tags
-    const reqTags = (activeLabelSet?.sampleFields ?? []).filter(
-      (f) => f.filledBy === "annotator" && f.required && !f.archived
-    );
-    for (const f of reqTags) {
-      if (!tagValues[f.id]?.trim()) {
-        setWarningMsg(t("work:missingRequiredTag"));
-        return;
-      }
-    }
+    if (unsent) return setWarningMsg(t("discuss:unsent"));
+    // A skipped row has no answer, so its tags may stay empty.
+    if (!skipped && missingTags(fields, tagValues).length > 0) return setWarningMsg(t("work:missingRequiredTag"));
 
     setSubmitting(true);
     try {
@@ -405,6 +412,11 @@ export function TextWorkbench() {
   }
 
   const spans = draftPayloads.filter((p) => p.type === "span");
+  const picked = spans.find((s) => s.id === selectedSpanIds.at(-1));
+  const hidden = new Set(fields.filter((f) => f.filledBy !== "annotator" && !f.visibleToAnnotator).flatMap((f) => [f.id, f.name]));
+  const others = new Set(labellerFields(fields).map((f) => f.name));
+  const row = rows[itemIndex];
+  const shownTags = row ? Object.entries(tagsOf(row)).filter(([k]) => !hidden.has(k) && !others.has(k)) : [];
   const missingNums = draftSource || itemText ? detectMissingNumbersAndNames(itemText, writeText) : [];
   const wordCount = writeText.trim() ? writeText.trim().split(/\s+/).length : 0;
 
@@ -433,7 +445,7 @@ export function TextWorkbench() {
         </Card>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(260px, 1fr)", gap: "16px" }}>
+      <div className="sorot-two-columns">
         <Card>
           {(activeTemplate?.content.includes("image") ||
             primaryType === "box" ||
@@ -562,6 +574,14 @@ export function TextWorkbench() {
                       key={`${tok.start}-${tok.end}`}
                       type="button"
                       onClick={() => handleWordClick(idx)}
+                      onPointerDown={(e) => {
+                        dragFrom.current = e.pointerType === "mouse" ? idx : null;
+                      }}
+                      onPointerUp={() => {
+                        // Dragging across words marks them at once; a plain click still picks the first and last word.
+                        if (dragFrom.current !== null && dragFrom.current !== idx) markWords(dragFrom.current, idx);
+                        dragFrom.current = null;
+                      }}
                       style={{
                         border: isAnchor ? "2px solid var(--sorot-ink)" : "1px solid transparent",
                         borderRadius: "6px",
@@ -642,6 +662,7 @@ export function TextWorkbench() {
 
               {spans.length > 0 && (
                 <div style={{ borderTop: "1px solid var(--sorot-border)", paddingTop: "10px" }}>
+                  <p className="sorot-muted" style={{ marginBottom: "6px" }}>{t("discuss:pickPart")}</p>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                     {spans.map((s) => (
                       <span
@@ -668,7 +689,7 @@ export function TextWorkbench() {
                           }
                           style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}
                         >
-                          {s.label}: {s.quote}
+                          {labels.find((l) => l.id === s.label)?.name ?? s.label}: {s.quote}
                         </button>
                         <button
                           type="button"
@@ -789,27 +810,26 @@ export function TextWorkbench() {
 
           <Card>
             <h2 style={{ fontSize: "15px", marginBottom: "6px" }}>{t("work:aboutSample")}</h2>
-            {Object.entries(item.datasetTags).map(([k, v]) => (
+            {shownTags.map(([k, v]) => (
               <div key={k} style={{ fontSize: "13px" }}>
-                <strong>{k}</strong>: {String(v ?? "")}
+                <strong>{k}</strong>: {String(v)}
               </div>
             ))}
-            {(activeLabelSet?.sampleFields ?? [])
-              .filter((f) => f.filledBy === "annotator" && f.visibleToAnnotator && !f.archived)
-              .map((f) => (
-                <label key={f.id} style={{ display: "block", fontSize: "13px", marginTop: "6px" }}>
-                  {f.name}
-                  <input
-                    className="sorot-input"
-                    value={tagValues[f.id] ?? ""}
-                    onChange={(e) => {
-                      setTagValues({ ...tagValues, [f.id]: e.target.value });
-                      touch();
-                    }}
-                  />
-                </label>
-              ))}
+            {labellerFields(fields).map((f) => (
+              <div key={f.id} style={{ marginTop: "10px" }}>
+                <TagInput
+                  field={f}
+                  value={tagValues[f.id]}
+                  onChange={(value) => {
+                    setTagValues({ ...tagValues, [f.id]: value });
+                    touch();
+                  }}
+                />
+              </div>
+            ))}
           </Card>
+
+          <RowThreads key={item.id} itemId={item.id} text={itemText} range={picked ? { start: picked.start, end: picked.end } : null} onUnsent={setUnsent} />
 
           <Card>
             <h2 style={{ fontSize: "15px", marginBottom: "6px" }}>{t("work:guideline")}</h2>

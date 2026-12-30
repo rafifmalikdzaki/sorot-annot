@@ -1,0 +1,54 @@
+{
+  "title": "Rumus sendiri",
+  "language": {
+    "lod": "Rumus",
+    "latex": "LaTeX"
+  },
+  "startFrom": "Mulai dari contoh:",
+  "example": {
+    "gap": "Selisih dari rata-rata project",
+    "share": "Porsi baris yang beda",
+    "slow": "Waktu baris yang beda",
+    "kappa": "Kappa",
+    "alpha": "Alpha",
+    "perSecond": "Beda per detik"
+  },
+  "name": "Nama metrik",
+  "formula": "Rumus",
+  "problem": "Rumus ini belum jalan:",
+  "save": "Simpan",
+  "saveAgain": "Simpan perubahan",
+  "fixedHint": "FIXED melihat seluruh project, walaupun grafiknya dipecah.",
+  "insert": "Sisipkan",
+  "columnsTitle": "Arti tiap kolom",
+  "column": {
+    "differs": "1 kalau dua orang berbeda, 0 kalau sama",
+    "seconds": "Rata-rata detik yang dipakai dua orang",
+    "A": "Label dari orang pertama",
+    "B": "Label dari orang kedua",
+    "guideline": "Versi guideline yang dipakai",
+    "part": "Bagian dataset, misalnya train atau test"
+  },
+  "projectData": "Project ini",
+  "sampleData": "Data contoh",
+  "usingProject": "Baris yang dijawab dua orang: {count}",
+  "usingSample": "Ini baris karangan, bukan project kamu.",
+  "notEnough": "Baris yang dijawab dua orang: {count}. Butuh {min}, jadi sementara ini yang tampil baris karangan.",
+  "splitBy": "Pecah per",
+  "by": {
+    "all": "Semua",
+    "guideline": "Guideline",
+    "part": "Bagian"
+  },
+  "rows": "Baris: {count}",
+  "fewRows": "Cuma {count} baris, belum bisa dipercaya",
+  "between": "Kemungkinan antara {low} dan {high}",
+  "noValue": "Tanda strip berarti tidak ada yang bisa dihitung untuk kelompok itu.",
+  "legend": "Titik: hasil. Kuning: rentang 95% dari 200 kali pengambilan ulang baris.",
+  "noTag": "Tanpa tag",
+  "saved": "Metrik tersimpan",
+  "savedNone": "Belum ada yang disimpan.",
+  "remove": "Hapus {name}",
+  "removed": "Dihapus: {name}.",
+  "undo": "Kembalikan"
+}

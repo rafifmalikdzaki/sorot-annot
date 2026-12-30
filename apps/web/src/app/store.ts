@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   createId,
   type AnnotationRevision,
+  type CommentKind,
   type Decision,
   type GuidelineVersion,
   type ImportRecipe,
@@ -9,6 +10,7 @@ import {
   type Label,
   type LabelSetVersion,
   type Member,
+  type MetricDefinition,
   type Project,
   type QuarantineRow,
   type Role,
@@ -91,9 +93,17 @@ export interface AppState {
   appendItems: (newItems: Item[], newQuarantine?: QuarantineRow[], recipe?: ImportRecipe) => Promise<void>;
   appendRevision: (rev: AnnotationRevision) => Promise<void>;
   appendDecision: (dec: Decision) => Promise<void>;
-  saveThread: (thread: Thread) => Promise<void>;
-  saveNewLabelSet: (labels: Label[], sampleFields: SampleField[]) => Promise<void>;
-  saveNewGuideline: (markdown: string) => Promise<void>;
+  /** Adds a message: to a thread, or as the start of a new one about a row or part of its text. */
+  addComment: (input: { itemId: string; threadId?: string; segment?: Thread["segment"]; kind: CommentKind; body: string }) => Promise<void>;
+  changeThread: (threadId: string, change: Partial<Pick<Thread, "doneAt" | "rule">>) => Promise<void>;
+  loadThreads: () => Promise<void>;
+  /** Adds rules picked from comments to a new guideline version. */
+  publishRules: (rules: Array<{ threadId: string; text: string }>) => Promise<void>;
+  saveNewLabelSet: (labels: Label[]) => Promise<void>;
+  saveField: (field: SampleField) => Promise<void>;
+  saveFormulas: (change: (formulas: MetricDefinition[]) => MetricDefinition[]) => Promise<void>;
+  /** Refuses with an error when a newer guideline than `basedOn` exists. */
+  saveNewGuideline: (markdown: string, basedOn: number) => Promise<void>;
   saveTemplate: (tpl: ProjectTemplate) => Promise<void>;
   appendSampleFieldRevision: (rev: SampleFieldRevision) => Promise<void>;
   mergeBundleData: (data: {
@@ -168,6 +178,30 @@ const SIGNED_OUT = {
 function startRoute(role: Role): RouteKey {
   if (role === "admin" || role === "organizer") return "home";
   return role === "annotator" ? "work" : "review";
+}
+
+type Get = () => AppState;
+type Set = (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void;
+
+/** Changes the project as it is stored now, not as this page loaded it, so nobody else's change is lost. */
+async function changeProject(get: Get, set: Set, change: (now: Project) => Project) {
+  const { store, activeProjectId } = get();
+  const now = activeProjectId ? ((await store.getProject(activeProjectId)) ?? get().projects.find((p) => p.id === activeProjectId)) : undefined;
+  if (!now) return;
+  const next = change(now);
+  await store.putProject(next);
+  set((s) => ({ projects: s.projects.map((p) => (p.id === next.id ? next : p)) }));
+}
+
+/** Adds a label set version built on the newest stored one. */
+async function addLabelSet(get: Get, set: Set, change: (now: LabelSetVersion | undefined) => Pick<LabelSetVersion, "labels" | "sampleFields">) {
+  const { store, activeProjectId } = get();
+  if (!activeProjectId) return;
+  const now = (await store.listLabelSetVersions(activeProjectId)).at(-1);
+  const version = (now?.version ?? 0) + 1;
+  await store.putLabelSetVersion({ id: createId(), projectId: activeProjectId, version, createdAt: new Date().toISOString(), ...change(now) });
+  await changeProject(get, set, (p) => ({ ...p, activeLabelSetVersion: version }));
+  set({ labelSets: await store.listLabelSetVersions(activeProjectId) });
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -390,11 +424,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       const fresh = next.filter((x) => !ids.has(x.id));
       return fresh.length > 0 ? [...known, ...fresh] : known;
     };
+    const state = (threads: Thread[]) => threads.map((th) => `${th.id}${th.comments.length}${th.doneAt ?? ""}${th.rule ? th.rule.version : "-"}`).sort().join();
     const comments = (threads: Thread[]) => threads.reduce((n, th) => n + th.comments.length, 0);
     set((now) => ({
       revisions: added(now.revisions, loaded[0]),
       decisions: added(now.decisions, loaded[1]),
-      threads: comments(loaded[2]) > comments(now.threads) ? loaded[2] : now.threads
+      threads: state(loaded[2]) !== state(now.threads) && comments(loaded[2]) >= comments(now.threads) ? loaded[2] : now.threads
     }));
     // Someone who joined after this page was opened has no name here yet.
     const named = new Set([...get().people.map((p) => p.id), ...get().members.map((m) => m.userId), get().actorId]);
@@ -577,68 +612,76 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ decisions });
   },
 
-  async saveThread(thread) {
+  async loadThreads() {
     const { store, activeProjectId } = get();
     if (!activeProjectId) return;
-    await store.putThread(thread);
     const threads = await store.listThreads(activeProjectId);
-    set({ threads });
+    if (get().activeProjectId === activeProjectId) set({ threads });
   },
 
-  async saveNewLabelSet(labels, sampleFields) {
-    const { store, activeProjectId, labelSets, projects } = get();
-    if (!activeProjectId) return;
-    const nextVersion = (labelSets[labelSets.length - 1]?.version ?? 0) + 1;
-    await store.putLabelSetVersion({
-      id: createId(),
-      projectId: activeProjectId,
-      version: nextVersion,
-      labels,
-      sampleFields,
-      createdAt: new Date().toISOString()
-    });
-    const proj = projects.find((p) => p.id === activeProjectId);
-    if (proj) {
-      const updated = { ...proj, activeLabelSetVersion: nextVersion };
-      await store.putProject(updated);
-      set({
-        projects: projects.map((p) => (p.id === activeProjectId ? updated : p))
-      });
-    }
-    set({ labelSets: await store.listLabelSetVersions(activeProjectId) });
+  async addComment({ itemId, threadId, segment = null, kind, body }) {
+    const { store, activeProjectId, actorId } = get();
+    if (!activeProjectId || !body.trim()) return;
+    const known = threadId ? (await store.listThreads(activeProjectId)).find((th) => th.id === threadId) : undefined;
+    const now = new Date().toISOString();
+    const id = known?.id ?? createId();
+    const thread: Thread = known ?? { id, projectId: activeProjectId, itemId, segment, comments: [], createdAt: now };
+    const comment = { id: createId(), threadId: id, authorId: actorId, kind, body: body.trim(), createdAt: now };
+    // An answer means the talk goes on, so a finished thread opens again.
+    await store.putThread({ ...thread, comments: [...thread.comments, comment], doneAt: null });
+    await get().loadThreads();
   },
 
-  async saveNewGuideline(markdown) {
-    const { store, activeProjectId, guidelines, projects } = get();
+  async changeThread(threadId, change) {
+    const { store, activeProjectId } = get();
     if (!activeProjectId) return;
-    const nextVersion = (guidelines[guidelines.length - 1]?.version ?? 0) + 1;
-    await store.putGuidelineVersion({
-      id: createId(),
-      projectId: activeProjectId,
-      version: nextVersion,
-      markdown,
-      createdAt: new Date().toISOString()
+    const known = (await store.listThreads(activeProjectId)).find((th) => th.id === threadId);
+    if (known) await store.putThread({ ...known, ...change });
+    await get().loadThreads();
+  },
+
+  async publishRules(rules) {
+    const { store, activeProjectId } = get();
+    if (!activeProjectId || rules.length === 0) return;
+    const last = (await store.listGuidelineVersions(activeProjectId)).at(-1);
+    const added = rules.map((r) => `- ${r.text.trim().replace(/\s*\n\s*/g, " ")}`).join("\n");
+    await get().saveNewGuideline(`${last?.markdown ?? ""}\n\n${added}`.trim(), last?.version ?? 0);
+    const version = (last?.version ?? 0) + 1;
+    for (const r of rules) await get().changeThread(r.threadId, { rule: { version } });
+  },
+
+  async saveNewLabelSet(labels) {
+    await addLabelSet(get, set, (now) => ({ labels, sampleFields: now?.sampleFields ?? [] }));
+  },
+
+  async saveField(field) {
+    await addLabelSet(get, set, (now) => {
+      const fields = now?.sampleFields ?? [];
+      const known = fields.some((f) => f.id === field.id);
+      const sampleFields = known ? fields.map((f) => (f.id === field.id ? field : f)) : [...fields, { ...field, order: fields.length }];
+      return { labels: now?.labels ?? [], sampleFields };
     });
-    const proj = projects.find((p) => p.id === activeProjectId);
-    if (proj) {
-      const updated = { ...proj, activeGuidelineVersion: nextVersion };
-      await store.putProject(updated);
-      set({
-        projects: projects.map((p) => (p.id === activeProjectId ? updated : p))
-      });
-    }
+  },
+
+  async saveFormulas(change) {
+    await changeProject(get, set, (now) => ({ ...now, formulas: change(now.formulas ?? []) }));
+  },
+
+  async saveNewGuideline(markdown, basedOn) {
+    const { store, activeProjectId } = get();
+    if (!activeProjectId) return;
+    const last = (await store.listGuidelineVersions(activeProjectId)).at(-1)?.version ?? 0;
+    if (last !== basedOn) throw new Error("changed_elsewhere");
+    const version = last + 1;
+    await store.putGuidelineVersion({ id: createId(), projectId: activeProjectId, version, markdown, createdAt: new Date().toISOString() });
+    await changeProject(get, set, (now) => ({ ...now, activeGuidelineVersion: version }));
     set({ guidelines: await store.listGuidelineVersions(activeProjectId) });
   },
 
   async saveTemplate(tpl) {
-    const { store, projects, activeProjectId, templates } = get();
+    const { activeProjectId, templates } = get();
     if (!activeProjectId) return;
-    const proj = projects.find((p) => p.id === activeProjectId);
-    if (proj) {
-      const updated = { ...proj, template: tpl };
-      await store.putProject(updated);
-      set({ projects: projects.map((p) => (p.id === activeProjectId ? updated : p)) });
-    }
+    await changeProject(get, set, (now) => ({ ...now, template: tpl }));
     const next = { ...templates, [activeProjectId]: tpl };
     writeStorage(TPL_KEY, JSON.stringify(next));
     set({ templates: next });
@@ -678,8 +721,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
+    const knownThreads = new Map((await store.listThreads(activeProjectId)).map((th) => [th.id, th]));
     for (const t of data.threads) {
-      await store.putThread({ ...t, projectId: activeProjectId });
+      // Keep what was said here as well as what the file adds.
+      const known = knownThreads.get(t.id);
+      const ids = new Set(known?.comments.map((m) => m.id));
+      const comments = [...(known?.comments ?? []), ...t.comments.filter((m) => !ids.has(m.id))].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      await store.putThread({ ...t, ...known, comments, projectId: activeProjectId });
     }
 
     await get().selectProject(activeProjectId);

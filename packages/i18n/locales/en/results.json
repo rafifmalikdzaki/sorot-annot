@@ -8,9 +8,6 @@
   "postDiscussionFlag": "Post-discussion agreement (excluded from main report)",
   "metricUndefined": "Undefined: {reason}",
   "diffMap": "Disagreement map",
-  "customFormula": "Custom formula (LoD / LaTeX)",
-  "formulaInput": "Write formula",
-  "formulaEval": "Evaluate",
   "exportTitle": "Export results",
   "exportStepScope": "1. Pick scope",
   "exportStepFormat": "2. Pick format",
@@ -26,6 +23,5 @@
   "deliveryRepo": "Repo / destination name",
   "deliveryPrivate": "Private (default)",
   "deliveryCheck": "Check delivery plan",
-  "deliveryNotice": "No data leaves Sorot until you press Send. New repositories are always private.",
-  "pythonNotice": "Python code runs in an isolated sandbox iframe with no network access and a 5-second timeout."
+  "deliveryNotice": "No data leaves Sorot until you press Send. New repositories are always private."
 }

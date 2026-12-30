@@ -1,17 +1,18 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatNumber } from "@sorot/i18n";
-import type { Item } from "@sorot/core";
+import { isEmptyTag, type Item, type TagValue } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { useLabels, useRows } from "../overview/hooks";
+import { useLabels, useRows, useTags } from "../overview/hooks";
+import { TagInput } from "../tags/Tags";
 import { openReviewAt } from "../overview/reviewStart";
 import { MarkedText, RowPanel, STATE_COLOR } from "../overview/RowPanel";
 import { ROW_STATES, countLabels, type RowState } from "../overview/rows";
 import { filterItemsFuzzy } from "./fuzzy";
 
 const PAGE = 50;
-const NO_FILTER = { split: "", state: "" as RowState | "", label: "" };
+const NO_FILTER = { split: "", state: "" as RowState | "", label: "", tag: "" };
 
 /** First, last and the pages around the current one; null marks a gap. */
 function pageList(page: number, pages: number): Array<number | null> {
@@ -20,39 +21,39 @@ function pageList(page: number, pages: number): Array<number | null> {
   return list.flatMap((n, i) => (i > 0 && n - list[i - 1]! > 1 ? [null, n] : [n]));
 }
 
-function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, value: string) => Promise<void> }) {
+function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, value: TagValue) => Promise<void> }) {
   const { t } = useTranslation();
   const labelSets = useAppStore((s) => s.labelSets);
-  const fields = (labelSets[labelSets.length - 1]?.sampleFields ?? []).filter((f) => !f.archived);
+  const fields = (labelSets[labelSets.length - 1]?.sampleFields ?? []).filter((f) => !f.archived && f.filledBy !== "annotator");
   const [picked, setPicked] = useState("");
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState<TagValue>(null);
   const [busy, setBusy] = useState(false);
   const field = fields.find((f) => f.id === picked) ?? fields[0];
   if (!field) return null;
   const apply = async () => {
     setBusy(true);
-    await onTag(field.id, value.trim());
-    setValue("");
+    await onTag(field.id, value);
+    setValue(null);
     setBusy(false);
   };
   return (
     <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-      <select className="sorot-input" style={{ width: "auto" }} aria-label={t("data:tagsBulkTitle")} value={field.id} onChange={(e) => setPicked(e.target.value)}>
+      <select className="sorot-input" style={{ width: "auto" }} aria-label={t("data:tagsBulkTitle")} value={field.id} onChange={(e) => { setPicked(e.target.value); setValue(null); }}>
         {fields.map((f) => (
           <option key={f.id} value={f.id}>
             {f.name}
           </option>
         ))}
       </select>
-      <input className="sorot-input" style={{ width: "160px" }} aria-label={field.name} value={value} onChange={(e) => setValue(e.target.value)} />
-      <Button disabled={busy || !value.trim() || count === 0} onClick={() => void apply()}>
+      <TagInput field={field} value={value} onChange={setValue} />
+      <Button disabled={busy || isEmptyTag(value) || count === 0} onClick={() => void apply()}>
         {t("overview:tagRows", { count })}
       </Button>
     </div>
   );
 }
 
-export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: string) => Promise<void> }) {
+export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: TagValue) => Promise<void> }) {
   const { t } = useTranslation();
   const { locale, setRoute } = useAppStore();
   const rows = useRows();
@@ -70,6 +71,13 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
     return [...counts];
   }, [rows]);
   const counts = useMemo(() => countLabels(rows), [rows]);
+  const tagsOf = useTags();
+  /** Every tag value in use, as `name|value`. Tags that differ on nearly every row are no help for finding rows. */
+  const tagChoices = useMemo(() => {
+    const names = new Map<string, Set<string>>();
+    for (const r of rows) for (const [name, v] of Object.entries(tagsOf(r))) names.set(name, (names.get(name) ?? new Set()).add(String(v)));
+    return [...names].filter(([, values]) => values.size <= 50).map(([name, values]) => [name, [...values].sort()] as const);
+  }, [rows, tagsOf]);
   const matching = useMemo(
     () =>
       filterItemsFuzzy(
@@ -77,12 +85,13 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
           (r) =>
             (!filter.split || r.split === filter.split) &&
             (!filter.state || r.state === filter.state) &&
-            (!filter.label || r.labels.includes(filter.label))
+            (!filter.label || r.labels.includes(filter.label)) &&
+            (!filter.tag || Object.entries(tagsOf(r)).some(([name, v]) => `${name}|${String(v)}` === filter.tag))
         ),
         query,
         (r) => `${r.text} ${r.item.externalId ?? ""}`
       ),
-    [rows, filter, query]
+    [rows, filter, query, tagsOf]
   );
   const pages = Math.max(1, Math.ceil(matching.length / PAGE));
   const page = Math.min(wanted, pages);
@@ -151,7 +160,21 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
             ))}
           </select>
         )}
-        {(typed || filter.split || filter.state || filter.label) && (
+        {tagChoices.length > 0 && (
+          <select className="sorot-input" style={{ width: "auto", maxWidth: "100%" }} aria-label={t("tags:title")} value={filter.tag} onChange={(e) => change({ tag: e.target.value })}>
+            <option value="">{t("tags:anyTag")}</option>
+            {tagChoices.map(([name, values]) => (
+              <optgroup key={name} label={name}>
+                {values.map((v) => (
+                  <option key={v} value={`${name}|${v}`}>
+                    {`${name}: ${v}`}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
+        {(typed || filter.split || filter.state || filter.label || filter.tag) && (
           <Button
             onClick={() => {
               setTyped("");

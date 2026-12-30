@@ -11,6 +11,9 @@ import idNav from "../locales/id/nav.json" with { type: "json" };
 import idResults from "../locales/id/results.json" with { type: "json" };
 import idReview from "../locales/id/review.json" with { type: "json" };
 import idSettings from "../locales/id/settings.json" with { type: "json" };
+import idDiscuss from "../locales/id/discuss.json" with { type: "json" };
+import idTags from "../locales/id/tags.json" with { type: "json" };
+import idStudio from "../locales/id/studio.json" with { type: "json" };
 import idOverview from "../locales/id/overview.json" with { type: "json" };
 import idMetrics from "../locales/id/metrics.json" with { type: "json" };
 import idWork from "../locales/id/work.json" with { type: "json" };
@@ -25,6 +28,9 @@ import enNav from "../locales/en/nav.json" with { type: "json" };
 import enResults from "../locales/en/results.json" with { type: "json" };
 import enReview from "../locales/en/review.json" with { type: "json" };
 import enSettings from "../locales/en/settings.json" with { type: "json" };
+import enDiscuss from "../locales/en/discuss.json" with { type: "json" };
+import enTags from "../locales/en/tags.json" with { type: "json" };
+import enStudio from "../locales/en/studio.json" with { type: "json" };
 import enOverview from "../locales/en/overview.json" with { type: "json" };
 import enMetrics from "../locales/en/metrics.json" with { type: "json" };
 import enWork from "../locales/en/work.json" with { type: "json" };
@@ -45,7 +51,10 @@ export const RESOURCES = {
     auth: idAuth,
     errors: idErrors,
     metrics: idMetrics,
-    overview: idOverview
+    overview: idOverview,
+    discuss: idDiscuss,
+    tags: idTags,
+    studio: idStudio
   },
   en: {
     common: enCommon,
@@ -60,7 +69,10 @@ export const RESOURCES = {
     auth: enAuth,
     errors: enErrors,
     metrics: enMetrics,
-    overview: enOverview
+    overview: enOverview,
+    discuss: enDiscuss,
+    tags: enTags,
+    studio: enStudio
   }
 } as const;
 
@@ -79,7 +91,10 @@ const NAMESPACES: Namespace[] = [
   "auth",
   "errors",
   "metrics",
-  "overview"
+  "overview",
+  "discuss",
+  "tags",
+  "studio"
 ];
 
 export function detectInitialLocale(

@@ -77,7 +77,7 @@ async function run() {
     await admin.getByLabel("Asal", { exact: true }).fill("Survei");
     await admin.getByRole("button", { name: "Tag these rows (2)" }).click();
     await admin.getByRole("button", { name: "Open row 4", exact: true }).click();
-    await admin.getByText("Asal: Survei").waitFor();
+    await admin.getByRole("paragraph").filter({ hasText: "Asal: Survei" }).waitFor();
     await fits(admin, "g-data");
     await admin.getByRole("button", { name: "Add data" }).click();
     await fits(admin, "g-add");

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createId, type Item } from "@sorot/core";
+import { createId, type Item, type TagValue } from "@sorot/core";
 import { importSorotJson } from "@sorot/format";
 import { applySchema, inferSchema, type InferredRole, type RawRow, type SchemaInferenceResult } from "@sorot/schema";
 import { createHuggingFaceSource, createLocalBytesSource } from "@sorot/sources";
@@ -163,7 +163,7 @@ export function DataScreen() {
     URL.revokeObjectURL(url);
   };
 
-  const tagRows = async (rows: Item[], fieldId: string, value: string) => {
+  const tagRows = async (rows: Item[], fieldId: string, value: TagValue) => {
     if (!activeProjectId) return;
     for (const item of rows) {
       await appendSampleFieldRevision({

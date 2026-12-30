@@ -1,0 +1,33 @@
+{
+  "tab": "Discussion",
+  "title": "Discuss this row",
+  "blind": "You'll see what others wrote after you submit this row.",
+  "about": "About",
+  "wholeRow": "the whole row",
+  "placeholder": "What are you unsure about, or which rule is missing?",
+  "sendAs": "Send as:",
+  "unsent": "You wrote a message but haven't sent it. Send it or clear it first.",
+  "you": "You",
+  "reply": "Write a reply",
+  "send": "Reply",
+  "finish": "Mark as done",
+  "reopen": "Open again",
+  "done": "Done",
+  "makeRule": "Make it a rule",
+  "dropRule": "Remove from draft",
+  "inGuideline": "In the guideline",
+  "draftTitle": "Draft for the next guideline",
+  "draftBody": "Edit the wording first. Labellers see nothing until you publish.",
+  "ruleText": "Rule text",
+  "publish": "Publish new guideline",
+  "published": "Published. Labellers get it the next time they open Sorot.",
+  "show": {
+    "open": "Open",
+    "done": "Done",
+    "all": "All"
+  },
+  "none": "No discussions here yet. Labellers can start one while they label.",
+  "noneDone": "Nothing has been marked as done yet.",
+  "mine": "Your discussions",
+  "pickPart": "Press a highlight below to discuss just that part."
+}

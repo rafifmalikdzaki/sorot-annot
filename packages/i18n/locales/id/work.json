@@ -13,7 +13,7 @@
   "answers": "Jawaban",
   "blindNotice": "Mode buta aktif: label dan komentar teman tidak ditampilkan sebelum kamu kirim.",
   "highlighters": "Stabilo",
-  "selectWordsHint": "Klik kata awal lalu kata akhir (atau pilih label 1-9).",
+  "selectWordsHint": "Seret melewati kata-katanya, atau klik kata pertama lalu kata terakhir.",
   "pairLeft": "Teks A",
   "pairRight": "Teks B",
   "similarity": "Kemiripan (1-5)",
