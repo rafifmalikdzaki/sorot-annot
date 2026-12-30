@@ -67,6 +67,23 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     await expect(importPii(srv.db, [{ split: "test", rows: [bad] }], { ...opts, projectName: "B" })).rejects.toThrow(/rec99/);
   });
 
+  it("lets a reviewer add a label that everyone can then use", async () => {
+    await setup(0);
+    const added = await ani.call("POST", `${base}/labels`, { name: "nomor meja" });
+    expect(added).toMatchObject({ status: 200, body: { name: "NOMOR_MEJA", labelSet: { version: 2 } } });
+    expect(added.body.labelSet.labels.map((l: any) => l.name)).toEqual(["ORDER_ID", "PERSON", "NOMOR_MEJA"]);
+    // Adding it twice changes nothing.
+    expect((await budi.call("POST", `${base}/labels`, { name: "Nomor-Meja" })).body.labelSet.version).toBe(2);
+    expect((await ani.call("POST", `${base}/labels`, { name: "!!" })).body.error).toBe("bad_label");
+    const outsider = await srv.member(createId(), "reviewer", "luar");
+    expect((await outsider.call("POST", `${base}/labels`, { name: "X" })).status).toBe(404);
+
+    const [task] = await next(budi);
+    const entities = task.item.content.entities.map(strip);
+    entities[1].label = "NOMOR_MEJA";
+    expect((await submit(budi, task, { entities, maskOk: false })).status).toBe(200);
+  });
+
   it("gives each row to one reviewer and finishes unchanged rows without a second look", async () => {
     await setup(0);
     const [a, b] = await Promise.all([next(ani), next(budi)]);

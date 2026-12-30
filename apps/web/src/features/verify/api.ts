@@ -82,7 +82,9 @@ const KNOWN_ERRORS = new Set([
   "comment_required",
   "incomplete_answer",
   "self_review",
-  "not_assigned"
+  "not_assigned",
+  "bad_label",
+  "too_many_labels"
 ]);
 
 export function errorKey(err: unknown): string {

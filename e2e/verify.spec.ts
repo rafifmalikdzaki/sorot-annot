@@ -176,6 +176,11 @@ async function run() {
           await dragOver(page, CODE);
           await page.getByTestId("pii-preview").getByText('{"id": "[CUSTOMER_ID]"}').waitFor();
           await page.getByTestId("save-state").getByText("Saved", { exact: true }).waitFor();
+          await dragOver(page, "Sari");
+          await page.getByRole("textbox", { name: /Search labels/ }).fill("nama panggilan");
+          await page.getByRole("button", { name: "Add label NAMA_PANGGILAN" }).click();
+          await page.getByTestId("pii-preview").getByText("saya [NAMA_PANGGILAN].").waitFor();
+          await page.getByTestId("save-state").getByText("Saved", { exact: true }).waitFor();
           await shot(page, "work");
           // The draft must survive a reload.
           await page.reload({ waitUntil: "networkidle" });
@@ -223,7 +228,7 @@ async function run() {
     const lines = readFileSync(await download.path(), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.length === ROWS, `Expected ${ROWS} exported rows, got ${lines.length}`);
     const odd = lines.find((l) => l.text === ODD_TEXT);
-    expect(odd?.masked_text === 'Halo 👋 {"id": "[CUSTOMER_ID]"}, saya Sari.', `Wrong masked text: ${odd?.masked_text}`);
+    expect(odd?.masked_text === 'Halo 👋 {"id": "[CUSTOMER_ID]"}, saya [NAMA_PANGGILAN].', `Wrong masked text: ${odd?.masked_text}`);
     expect(!/bima|labadmin/.test(JSON.stringify(lines)), "Export contains a reviewer's name");
 
     await nav(admin, "Data");

@@ -1,5 +1,7 @@
 import type { Context, Hono } from "hono";
 import {
+  PII_LABEL_RE,
+  type LabelSetVersion,
   createId,
   findPiiProblem,
   fromPiiPayload,
@@ -50,6 +52,9 @@ class ApiError extends Error {
 }
 
 const parse = <T>(row: Row): T => JSON.parse(row.data_json) as T;
+
+const MAX_LABELS = 200;
+const CUSTOM_LABEL_COLOR = "#DCC8FF";
 
 export function originalEntities(item: Item): PiiEntity[] {
   return (item.content.entities as PiiEntity[] | undefined) ?? [];
@@ -165,6 +170,44 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       mine: Number(people.find((p) => p.id === ctx.actor.id)?.n ?? 0),
       people: canManage(ctx) ? people.map((p) => ({ ...p, n: Number(p.n) })) : []
     });
+  });
+
+  // Any checker may add a label the dataset does not have; it becomes a new label set version for everyone.
+  route("post", "/labels", "annotation.submit", async (c, ctx) => {
+    const body = (await c.req.json().catch(() => ({}))) as { name?: unknown };
+    const name = String(body.name ?? "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^[_0-9]+|_+$/g, "");
+    if (!PII_LABEL_RE.test(name) || name.length > 40) throw new ApiError(400, "bad_label");
+    const labelSet = await db.tx(function* (q) {
+      const row = (yield q.get<Row>(
+        "SELECT data_json FROM label_set_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
+        [ctx.projectId]
+      )) as Row;
+      const current = parse<LabelSetVersion>(row);
+      if (current.labels.some((l) => l.name === name)) return current;
+      if (current.labels.length >= MAX_LABELS) throw new ApiError(400, "too_many_labels");
+      const next: LabelSetVersion = {
+        ...current,
+        id: createId(),
+        version: current.version + 1,
+        labels: [
+          ...current.labels,
+          { id: name, name, meaning: "", color: CUSTOM_LABEL_COLOR, key: null, order: current.labels.length, archived: false }
+        ],
+        createdAt: new Date().toISOString()
+      };
+      yield q.run("INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?)", [
+        next.id, ctx.projectId, next.version, JSON.stringify(next)
+      ]);
+      const project = parse<Project>(
+        (yield q.get<Row>("SELECT data_json FROM projects WHERE id = ?", [ctx.projectId])) as Row
+      );
+      yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [
+        JSON.stringify({ ...project, activeLabelSetVersion: next.version }), ctx.projectId
+      ]);
+      yield* audit(q, ctx, "label.added", null);
+      return next;
+    });
+    return c.json({ labelSet, name });
   });
 
   // Hands out rows on demand, so fast and late-joining reviewers never wait on a fixed split.

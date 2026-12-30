@@ -1,10 +1,22 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { buildMaskedText, codePointLength, entitiesKey, toCodePoints, type Item, type PiiAnswer, type PiiEntity } from "@sorot/core";
+import { buildMaskedText, codePointLength, entitiesKey, toCodePoints, type Item, type LabelSetVersion, type PiiAnswer, type PiiEntity } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { itemEntities, itemText } from "./api";
+import { errorKey, itemEntities, itemText, verifyCall } from "./api";
 import { nudge, placeMark, touchedMark, trimRange, type TextRange } from "./spans";
+
+/** Keeps each floating label clear of the next mark on its line. The full name is in the list below. */
+function fitTags(root: HTMLElement) {
+  const right = root.getBoundingClientRect().right;
+  const marks = [...root.querySelectorAll<HTMLElement>("mark")].map((el) => ({ el, box: el.getClientRects()[0] }));
+  marks.forEach(({ el, box }, i) => {
+    if (!box) return;
+    const next = marks[i + 1]?.box;
+    const limit = next && Math.abs(next.top - box.top) < 4 ? next.left - 4 : right;
+    el.style.setProperty("--tag-max", `${Math.max(0, limit - box.left)}px`);
+  });
+}
 
 /** Offset, in characters, of a DOM position inside the sentence. */
 function charOffset(node: Node, offset: number): number | null {
@@ -33,6 +45,17 @@ export function PiiEditor({
   const [query, setQuery] = useState("");
   const box = useRef<HTMLParagraphElement>(null);
 
+  const [labelError, setLabelError] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const watcher = new ResizeObserver(() => fitTags(root));
+    watcher.observe(root);
+    fitTags(root);
+    return () => watcher.disconnect();
+  }, [value.entities]);
+
   const labels = (labelSets[labelSets.length - 1]?.labels ?? []).filter((l) => !l.archived);
   const colors = new Map(labels.map((l) => [l.name, l.color]));
   const { entities } = value;
@@ -47,6 +70,7 @@ export function PiiEditor({
     setSelected(null);
     setPending(null);
     setQuery("");
+    setLabelError(null);
   };
 
   const openMark = (index: number) => {
@@ -93,6 +117,19 @@ export function PiiEditor({
     close();
   };
 
+  const newName = query.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^[_0-9]+|_+$/g, "");
+  const addLabel = async () => {
+    setLabelError(null);
+    try {
+      const { labelSet, name } = await verifyCall<{ labelSet: LabelSetVersion; name: string }>("/labels", { name: query });
+      const { labelSets: known } = useAppStore.getState();
+      useAppStore.setState({ labelSets: [...known.filter((l) => l.version !== labelSet.version), labelSet] });
+      pickLabel(name);
+    } catch (err) {
+      setLabelError(t(errorKey(err)));
+    }
+  };
+
   const parts: Array<{ start: number; end: number; index: number | null }> = [];
   let cursor = 0;
   entities.forEach((e, index) => {
@@ -132,7 +169,7 @@ export function PiiEditor({
           data-testid="pii-sentence"
           onMouseUp={handleSelect}
           onTouchEnd={handleSelect}
-          style={{ fontSize: "20px", lineHeight: 2, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+          style={{ fontSize: "20px", lineHeight: 2.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
         >
           {parts.map((p) => {
             const content = chars.slice(p.start, p.end).join("");
@@ -152,6 +189,7 @@ export function PiiEditor({
                 key={p.start}
                 data-start={p.start}
                 data-label={e.label}
+                title={e.label}
                 data-selected={selected === index}
                 className={`sorot-pii-mark${e.action === "retain" ? " sorot-pii-keep" : ""}`}
                 style={{ "--mark": colors.get(e.label) ?? "var(--sorot-active)" } as React.CSSProperties}
@@ -263,6 +301,12 @@ export function PiiEditor({
             ))}
             {found.length === 0 && <span style={{ fontSize: "14px" }}>{t("verify:noLabel")}</span>}
           </div>
+          {newName && !labels.some((l) => l.name === newName) && (
+            <div style={{ marginTop: "10px" }}>
+              <Button onClick={() => void addLabel()}>{t("verify:addLabel", { name: newName })}</Button>
+            </div>
+          )}
+          {labelError && <p role="alert" style={{ marginTop: "8px", fontWeight: 600 }}>{labelError}</p>}
         </Card>
       )}
 

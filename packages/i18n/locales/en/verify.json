@@ -17,7 +17,7 @@
   "hints": "Looks personal, but the dataset says it can stay visible",
   "newMark": "Mark “{text}” as",
   "editMark": "Edit mark “{text}”",
-  "findLabel": "Search labels…",
+  "findLabel": "Search labels, or type a new label name…",
   "noLabel": "No matching label.",
   "mask": "Mask",
   "retain": "Keep visible",
@@ -86,7 +86,10 @@
     "incomplete_answer": "Answer both questions first.",
     "self_review": "You can't decide on a row you checked yourself.",
     "not_assigned": "This row is no longer in your queue.",
-    "unknown": "Something went wrong. Try again."
+    "unknown": "Something went wrong. Try again.",
+    "bad_label": "Label names must start with a letter, 40 characters at most.",
+    "too_many_labels": "There are too many labels. Use an existing one."
   },
-  "marks": "Marks in this sentence"
+  "marks": "Marks in this sentence",
+  "addLabel": "Add label {name}"
 }

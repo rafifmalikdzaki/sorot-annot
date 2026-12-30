@@ -40,6 +40,7 @@ export function resolveWebDistDir(): string | undefined {
 
 export async function startNodeServer() {
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
   const host = process.env.HOST ?? "127.0.0.1";
   const port = Number(process.env.PORT ?? "3000");

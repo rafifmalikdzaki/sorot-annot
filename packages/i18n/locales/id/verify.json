@@ -17,7 +17,7 @@
   "hints": "Mirip data pribadi, tapi menurut dataset boleh tampil",
   "newMark": "Tandai “{text}” sebagai",
   "editMark": "Ubah tanda “{text}”",
-  "findLabel": "Cari label…",
+  "findLabel": "Cari label, atau ketik nama label baru…",
   "noLabel": "Tidak ada label yang cocok.",
   "mask": "Samarkan",
   "retain": "Biarkan tampil",
@@ -86,7 +86,10 @@
     "incomplete_answer": "Jawab kedua pertanyaan dulu.",
     "self_review": "Kamu tidak bisa memutuskan baris yang kamu periksa sendiri.",
     "not_assigned": "Baris ini sudah tidak ada di antrean kamu.",
-    "unknown": "Ada yang gagal. Coba lagi."
+    "unknown": "Ada yang gagal. Coba lagi.",
+    "bad_label": "Nama label harus dimulai dengan huruf, maksimal 40 karakter.",
+    "too_many_labels": "Labelnya sudah terlalu banyak. Pakai yang sudah ada."
   },
-  "marks": "Tanda di kalimat ini"
+  "marks": "Tanda di kalimat ini",
+  "addLabel": "Tambah label {name}"
 }
