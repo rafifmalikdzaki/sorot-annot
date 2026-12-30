@@ -1,0 +1,99 @@
+{
+  "pairA": [
+    "pos",
+    "pos",
+    "neg",
+    "neg",
+    "neu",
+    "pos",
+    "neg",
+    "pos",
+    "neu",
+    "neg"
+  ],
+  "pairB": [
+    "pos",
+    "neg",
+    "neg",
+    "neg",
+    "neu",
+    "pos",
+    "pos",
+    "pos",
+    "neu",
+    "neg"
+  ],
+  "percentAgreement": 0.8,
+  "cohenKappa": 0.6875,
+  "pabak": 0.7,
+  "gwetAC1": 0.7058823529,
+  "fleissRows": [
+    [
+      "A",
+      "A",
+      "B"
+    ],
+    [
+      "A",
+      "A",
+      "A"
+    ],
+    [
+      "B",
+      "B",
+      "B"
+    ],
+    [
+      "A",
+      "B",
+      "B"
+    ]
+  ],
+  "fleissKappa": 0.3333333333,
+  "weightedA": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    2,
+    3,
+    4
+  ],
+  "weightedB": [
+    1,
+    2,
+    4,
+    4,
+    5,
+    3,
+    3,
+    5
+  ],
+  "weightedKappaQuadratic": 0.8888888889,
+  "krippUnits": [
+    [
+      "1",
+      "1"
+    ],
+    [
+      "2",
+      "2"
+    ],
+    [
+      "1",
+      "2"
+    ],
+    [
+      "1",
+      "1",
+      null
+    ],
+    [
+      "2",
+      "2",
+      "2"
+    ]
+  ],
+  "krippendorffAlphaNominal": 0.6666666667
+}
