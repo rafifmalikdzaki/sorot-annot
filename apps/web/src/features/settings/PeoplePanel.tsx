@@ -8,15 +8,16 @@ import { Button, Card } from "../../ui/primitives";
 function PersonRow({ person }: { person: Person }) {
   const { t } = useTranslation();
   const { apiBaseUrl, activeProjectId, loadPeople } = useAppStore();
-  const [url, setUrl] = useState<string | null>(null);
+  const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const url = link?.url;
   const [message, setMessage] = useState<string | null>(null);
   const request = person.resetRequest;
 
   const createLink = async () => {
     setMessage(null);
     const res = await createAuthClient(apiBaseUrl).createResetLink(activeProjectId!, person.id);
-    setUrl(res.data.url ?? null);
-    if (!res.data.url) setMessage(t("settings:resetFailed"));
+    if (res.data.url && res.data.expiresAt) setLink({ url: res.data.url, expiresAt: res.data.expiresAt });
+    else setMessage(t("settings:resetFailed"));
   };
   const dismiss = async () => {
     await createAuthClient(apiBaseUrl).dismissResetRequest(activeProjectId!, person.id);
@@ -58,7 +59,7 @@ function PersonRow({ person }: { person: Person }) {
       </div>
       {url && (
         <div style={{ marginTop: "8px", fontSize: "13px" }}>
-          <p>{t("settings:resetReady", { name: person.name })}</p>
+          <p>{t("settings:resetReady", { name: person.name, time: formatTime(link!.expiresAt) })}</p>
           <code data-testid="reset-url" style={{ display: "block", margin: "6px 0" }}>
             {url}
           </code>

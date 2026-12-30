@@ -666,8 +666,9 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       );
     },
 
+    /** Closes the request and cancels any reset link made for it. */
     async dismissResetRequest(userId: string): Promise<void> {
-      await db.run("DELETE FROM auth_meta WHERE key = ?", [`resetreq:${userId}`]);
+      await db.run("DELETE FROM auth_meta WHERE key IN (?, ?)", [`resetreq:${userId}`, `pwreset:${userId}`]);
     },
 
     /** Open requests by user, and whether a link that still works was already made for them. */
@@ -687,15 +688,34 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return open;
     },
 
-    /** A one-time link to choose a new password. A newer link replaces the older one. */
+    /**
+     * A one-time link to choose a new password. Asking again gives the same link while it still has an hour left,
+     * so a link already sent keeps working. It is derived from the server secret; the database holds only its hash.
+     */
     async createPasswordReset(userId: string): Promise<{ url: string; expiresAt: string }> {
-      const token = `${userId}.${randomBytes(24).toString("base64url")}`;
-      const expiresAt = new Date(Date.now() + RESET_LINK_MS).toISOString();
-      await db.run(
-        "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [`pwreset:${userId}`, JSON.stringify({ hash: hashToken(token), expiresAt })]
-      );
-      return { url: `${baseUrl}/reset#token=${token}`, expiresAt };
+      const key = `pwreset:${userId}`;
+      const tokenFor = (nonce: string) =>
+        `${userId}.${createHmac("sha256", cfg.serverSecret).update(`${key}:${nonce}`).digest("base64url")}`;
+      return db.tx(function* (q) {
+        const meta = (yield q.get<{ value: string }>("SELECT value FROM auth_meta WHERE key = ?", [key])) as
+          | { value: string }
+          | undefined;
+        const saved = meta ? (JSON.parse(meta.value) as { hash: string; expiresAt: string; nonce?: string }) : null;
+        const reusable =
+          saved?.nonce !== undefined &&
+          saved.hash === hashToken(tokenFor(saved.nonce)) &&
+          Date.parse(saved.expiresAt) > Date.now() + 60 * 60_000;
+        if (saved?.nonce !== undefined && reusable) {
+          return { url: `${baseUrl}/reset#token=${tokenFor(saved.nonce)}`, expiresAt: saved.expiresAt };
+        }
+        const nonce = randomBytes(16).toString("hex");
+        const expiresAt = new Date(Date.now() + RESET_LINK_MS).toISOString();
+        yield q.run(
+          "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          [key, JSON.stringify({ hash: hashToken(tokenFor(nonce)), expiresAt, nonce })]
+        );
+        return { url: `${baseUrl}/reset#token=${tokenFor(nonce)}`, expiresAt };
+      });
     },
 
     /** Signs the person out everywhere. They sign in again, so a second factor still applies. */
@@ -965,9 +985,9 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         if (!meta) return { ok: false as const, code: "invalid_or_used" };
 
         const parsed = JSON.parse(meta.value) as { hash: string; expiresAt: string; used: boolean };
-        if (parsed.used || parsed.expiresAt < nowIso || parsed.hash !== hashToken(input.token)) {
-          return { ok: false as const, code: "invalid_or_used" };
-        }
+        if (parsed.hash !== hashToken(input.token)) return { ok: false as const, code: "invalid_or_used" };
+        if (parsed.used) return { ok: false as const, code: "already_used" };
+        if (parsed.expiresAt < nowIso) return { ok: false as const, code: "expired" };
 
         const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
           | UserRecord
@@ -1076,7 +1096,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           accepted_at: string | null;
           revoked_at: string | null;
         }>(
-          "SELECT * FROM invitations WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+          "SELECT * FROM invitations WHERE token_hash = ? AND revoked_at IS NULL",
           [hashToken(input.token)]
         )) as
           | {
@@ -1091,18 +1111,20 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           | undefined;
 
         if (!inv) return { ok: false as const, code: "invalid_or_used" };
+        if (inv.accepted_at) return { ok: false as const, code: "already_used" };
         if (inv.expires_at < nowIso) return { ok: false as const, code: "expired" };
+
+        // Every refusal comes before the claim below: a failed try must never use up the link.
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
+          | UserRecord
+          | undefined;
+        if (existing) return { ok: false as const, code: "username_taken" };
 
         const claimed = (yield q.run(
           "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
           [nowIso, inv.id]
         )) as { changes: number };
         if (claimed.changes !== 1) return { ok: false as const, code: "already_used" };
-
-        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
-          | UserRecord
-          | undefined;
-        if (existing) return { ok: false as const, code: "username_taken" };
 
         const userId = `usr_${randomBytes(10).toString("hex")}`;
         const pwHash = hashPasswordScrypt(input.password);

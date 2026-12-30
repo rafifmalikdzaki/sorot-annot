@@ -62,6 +62,9 @@ async function run() {
     await admin.getByRole("heading", { name: "Password reset requests" }).waitFor();
     await admin.getByRole("listitem").filter({ hasText: "bima@uji.test" }).getByRole("button", { name: "Create reset link" }).click();
     const url = (await admin.getByTestId("reset-url").textContent())!.trim();
+    await admin.getByRole("button", { name: "Create reset link" }).first().click();
+    await admin.getByText(/It works once, until/).waitFor();
+    expect((await admin.getByTestId("reset-url").textContent())!.trim() === url, "Creating the link again changed it");
     await admin.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
     await admin.getByRole("button", { name: "Copy link" }).click();
     await admin.getByText("Link copied.").waitFor();

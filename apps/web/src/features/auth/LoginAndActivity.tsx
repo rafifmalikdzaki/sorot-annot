@@ -294,6 +294,16 @@ export function LoginScreen() {
           <Button variant="primary" disabled={busy || !isEmail(username) || !password || !repeat} onClick={() => void handleSetupAdmin()}>
             {t("common:confirm")}
           </Button>
+          <button
+            type="button"
+            className="sorot-link"
+            onClick={() => {
+              setErrorCode(null);
+              setFlow("initial");
+            }}
+          >
+            {t("auth:haveAccount")}
+          </button>
         </div>
       )}
 
@@ -324,6 +334,16 @@ export function LoginScreen() {
           <Button variant="primary" disabled={busy || !displayName.trim() || !isEmail(username) || !password || !repeat} onClick={() => void handleAcceptInvite()}>
             {t("common:confirm")}
           </Button>
+          <button
+            type="button"
+            className="sorot-link"
+            onClick={() => {
+              setErrorCode(null);
+              setFlow("initial");
+            }}
+          >
+            {t("auth:haveAccount")}
+          </button>
         </div>
       )}
 

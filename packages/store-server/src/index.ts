@@ -314,7 +314,7 @@ export function createAuthClient(
     listPeople: (projectId: string) =>
       call<{ people: Person[] }>(`/api/projects/${encodeURIComponent(projectId)}/people`),
     createResetLink: (projectId: string, userId: string) =>
-      call<{ url?: string; error?: string }>(
+      call<{ url?: string; expiresAt?: string; error?: string }>(
         `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-link`,
         { method: "POST" }
       ),

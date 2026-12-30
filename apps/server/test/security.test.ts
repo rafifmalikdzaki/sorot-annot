@@ -132,10 +132,10 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     expect((await link(admin, second.id)).status).toBe(200);
 
     const token = async () => decodeURIComponent((await link(lead, rina.id)).body.url.split("#token=")[1]);
-    const stale = await token();
     const good = await token();
+    // Asking again must not break a link that was already sent.
+    expect(await token()).toBe(good);
     const reset = (t: string, password: string) => post("/api/auth/reset-password", { token: t, password });
-    expect((await reset(stale, "sambal matah enak sekali 2026")).status).toBe(400);
     expect((await reset(good.replace(rina.id, lead.id), "sambal matah enak sekali 2026")).status).toBe(400);
     expect((await reset(good, "pendek")).status).toBe(400);
     expect((await reset(good, "sambal matah enak sekali 2026")).status).toBe(200);
@@ -175,6 +175,25 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     let last = 200;
     for (let i = 0; i < 10; i += 1) last = (await ask("asing@uji.test")).status;
     expect(last).toBe(429);
+  });
+
+  it("never uses up an invite on a failed try, and signs the same person in when they open it again", async () => {
+    await srv.member(pid, "reviewer", "rina@uji.test");
+    const made = await admin.call("POST", "/api/invitations", { projectId: pid, role: "reviewer" });
+    const token = made.body.token as string;
+    const join = async (username: string, password: string) => {
+      const res = await post("/api/invitations/accept", { token, username, password, displayName: "Budi" });
+      return { status: res.status, error: ((await res.json()) as { error?: string }).error, cookie: res.headers.get("set-cookie") };
+    };
+    expect((await join("rina@uji.test", "teh-t4wr!")).error).toBe("username_taken");
+    expect((await join("budi@uji.test", "pendek")).error).toBe("passwordShort");
+    expect((await join("budi@uji.test", "teh-t4wr!")).status).toBe(200);
+    const again = await join("budi@uji.test", "teh-t4wr!");
+    expect([again.status, !!again.cookie]).toEqual([200, true]);
+    // A used link opens nothing by itself.
+    const stolen = await join("budi@uji.test", "bukan-ini-1");
+    expect([stolen.error, stolen.cookie]).toEqual(["already_used", null]);
+    expect((await join("lain@uji.test", "teh-t4wr!")).error).toBe("already_used");
   });
 
   it("changes your own password only with the current one", async () => {

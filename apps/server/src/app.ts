@@ -316,7 +316,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       deviceLabel: body.deviceLabel ?? "Browser"
     });
     if (!res.ok) {
-      return c.json({ error: res.code }, 400);
+      return refusedLink(c, res.code, body);
     }
     await recordActivity(
       db,
@@ -432,12 +432,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     });
   });
 
-  app.post("/api/auth/login", async (c) => {
-    const body = (await c.req.json()) as {
-      username?: string;
-      password?: string;
-      deviceLabel?: string;
-    };
+  type SignIn = { username?: string; password?: string; deviceLabel?: string };
+
+  async function passwordSignIn(c: Context, body: SignIn): Promise<Response> {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
     const res = await auth.signInWithPassword(
       body.username ?? "",
@@ -489,7 +486,18 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       role: res.user.role,
       requiresTotp: res.requiresTotp
     });
-  });
+  }
+
+  app.post("/api/auth/login", async (c) => passwordSignIn(c, (await c.req.json()) as SignIn));
+
+  /** Opening a link again after joining signs that person in, with the same limits as the sign-in form. */
+  async function refusedLink(c: Context, code: string, body: SignIn): Promise<Response> {
+    if (code === "already_used") {
+      const signedIn = await passwordSignIn(c, body);
+      if (signedIn.ok) return signedIn;
+    }
+    return c.json({ error: code }, 400);
+  }
 
   app.post("/api/auth/logout", async (c) => {
     const rawToken = parseSessionCookie(c.req.header("cookie"));
@@ -824,7 +832,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       deviceLabel: body.deviceLabel ?? "Browser"
     });
     if (!res.ok) {
-      return c.json({ error: res.code }, 400);
+      return refusedLink(c, res.code, body);
     }
     await recordActivity(
       db,
