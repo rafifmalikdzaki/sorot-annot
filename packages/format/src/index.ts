@@ -5,3 +5,4 @@ export * from "./spacy.js";
 export * from "./parquet.js";
 export * from "./zip.js";
 export * from "./report-pdf.js";
+export * from "./multimodal.js";
