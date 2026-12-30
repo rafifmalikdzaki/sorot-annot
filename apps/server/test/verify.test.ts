@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createId } from "@sorot/core";
 import { importPii } from "../src/verify/import.js";
 import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
@@ -115,6 +115,20 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect(await lead("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(200);
     expect(await reviewer("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(403);
     expect(await reviewer("POST", `${base}/next`, { claim: true })).toBe(200);
+  });
+
+  it("loads a batch with the same number of queries whether it holds 2 rows or 20", async () => {
+    await setup(0, 22);
+    const count = async (u: TestUser) => {
+      const spies = [vi.spyOn(srv.db, "get"), vi.spyOn(srv.db, "all")];
+      const tasks = await next(u);
+      const n = spies.reduce((sum, s) => sum + s.mock.calls.length, 0);
+      spies.forEach((s) => s.mockRestore());
+      return { rows: tasks.length, n };
+    };
+    const [big, small] = [await count(ani), await count(budi)];
+    expect([big.rows, small.rows]).toEqual([20, 2]);
+    expect(big.n).toBe(small.n);
   });
 
   it("lets a reviewer add a label that everyone can then use", async () => {

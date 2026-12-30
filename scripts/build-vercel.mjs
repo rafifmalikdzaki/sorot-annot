@@ -1,15 +1,23 @@
 // Builds .vercel/output (Vercel Build Output API v3): static web app + one bundled Node function.
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const root = resolve(import.meta.dirname, "..");
 const out = resolve(root, ".vercel/output");
 const fn = resolve(out, "functions/api.func");
 
 execSync("pnpm --filter @sorot/web build", { cwd: root, stdio: "inherit" });
+
+// What every visitor downloads before seeing anything. Heavy, rarely used screens belong in lazy().
+const BUDGET_KB = 200;
+const dist = resolve(root, "apps/web/dist");
+const entry = /src="\.\/(assets\/[^"]+\.js)"/.exec(readFileSync(resolve(dist, "index.html"), "utf8"))?.[1];
+const entryKb = gzipSync(readFileSync(resolve(dist, entry))).length / 1024;
+if (entryKb > BUDGET_KB) throw new Error(`First-load JavaScript is ${entryKb.toFixed(0)} KB gzipped; the budget is ${BUDGET_KB} KB.`);
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(fn, { recursive: true });

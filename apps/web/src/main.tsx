@@ -12,6 +12,9 @@ const initialLocale = detectInitialLocale(
 document.documentElement.lang = initialLocale;
 const i18n = createSorotI18n(initialLocale);
 
+// After an update, a page left open may ask for a screen file that no longer exists: load the new version.
+window.addEventListener("vite:preloadError", () => window.location.reload());
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <I18nextProvider i18n={i18n}>

@@ -18,7 +18,6 @@ import {
   type Thread,
   type Workspace
 } from "@sorot/core";
-import { createBrowserStore } from "@sorot/store-browser";
 import { createAuthClient, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
@@ -71,7 +70,7 @@ export interface AppState {
   completeTour: () => void;
   resetTour: () => void;
   hydrate: () => Promise<void>;
-  refreshAuth: () => Promise<void>;
+  refreshAuth: (early?: Awaited<ReturnType<ReturnType<typeof createAuthClient>["me"]>>) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input: {
     name: string;
@@ -153,8 +152,6 @@ function makeHash(text: string): string {
   return `fnv:${(h >>> 0).toString(16)}`;
 }
 
-const browserStore = createBrowserStore("sorot-web-db");
-
 const SIGNED_OUT = {
   projects: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
   guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: [], ready: true
@@ -167,7 +164,8 @@ function startRoute(role: Role, project: Project | undefined): RouteKey {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  store: browserStore,
+  // Replaced in hydrate(); nothing reads or writes data before `ready`.
+  store: createServerStore({ baseUrl: "" }),
   apiBaseUrl: "",
   authState: null,
   serverDown: false,
@@ -229,10 +227,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ tourCompleted: false, route: "tour" });
   },
 
-  async refreshAuth() {
+  async refreshAuth(early) {
     const { apiBaseUrl } = get();
     const client = createAuthClient(apiBaseUrl);
-    const meRes = await client.me();
+    const meRes = early ?? (await client.me());
     if (!meRes.ok) {
       set(meRes.status >= 500 ? { serverDown: true, ready: true } : { ...SIGNED_OUT, authState: { authenticated: false } });
       return;
@@ -275,6 +273,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const baseUrl = configured.replace(/\/$/, "");
       try {
         const client = createAuthClient(baseUrl);
+        // Asked together: waiting for one before the other costs a slow phone a whole round trip.
+        const early = client.me().catch(() => undefined);
         const h = await client.health();
         if (h.ok && h.data && h.data.ok === true && typeof h.data.dialect === "string") {
           const serverStore = createServerStore({ baseUrl });
@@ -289,7 +289,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             set({ ...SIGNED_OUT, authState: { authenticated: false } });
             return;
           }
-          await get().refreshAuth();
+          await get().refreshAuth(await early);
           return;
         }
         if (h.status >= 500 || readStorage(SERVER_KEY)) {
@@ -305,7 +305,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
-    const { store } = get();
+    const { createBrowserStore } = await import("@sorot/store-browser");
+    const store = createBrowserStore("sorot-web-db");
+    set({ store });
     const workspaces = await store.listWorkspaces();
     let ws = workspaces[0] ?? null;
     if (!ws) {

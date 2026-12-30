@@ -251,11 +251,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
         [ctx.projectId, me, me, me]
       )) as Array<{ id: string }>;
       const createdAt = new Date().toISOString();
-      for (const { id: itemId } of free) {
-        const a = { id: createId(), projectId: ctx.projectId, itemId, annotatorId: me, createdAt };
+      if (free.length > 0) {
+        const batch = free.map(({ id: itemId }) => ({ id: createId(), projectId: ctx.projectId, itemId, annotatorId: me, createdAt }));
         yield q.run(
-          "INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES (?, ?, ?, ?, ?)",
-          [a.id, a.projectId, a.itemId, a.annotatorId, JSON.stringify(a)]
+          `INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES ${batch.map(() => "(?, ?, ?, ?, ?)").join(", ")}`,
+          batch.flatMap((a) => [a.id, a.projectId, a.itemId, a.annotatorId, JSON.stringify(a)])
         );
       }
       return free.length > 0 ? ((yield mine()) as Array<Row & { id: string }>) : held;
@@ -269,28 +269,41 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       ])
     ).map((r) => parse<{ createdAt: string }>(r).createdAt);
     return c.json({
-      tasks: await Promise.all(rows.map((r) => taskFor(parse<Item>(r), me))),
+      tasks: await tasksFor(rows, me),
       batch: latest.filter((at) => at === latest[0]).length
     });
   });
 
-  async function taskFor(item: Item, actorId: string) {
-    const last = await db.get<Row>(
-      "SELECT data_json FROM annotation_revisions WHERE item_id = ? AND actor_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-      [item.id, actorId]
+  /** The rows with my latest answer and any reason they were sent back, in two queries however many rows there are. */
+  async function tasksFor(rows: Row[], actorId: string) {
+    const items = rows.map((r) => parse<Item>(r));
+    if (items.length === 0) return [];
+    const ids = items.map((i) => i.id);
+    const marks = ids.map(() => "?").join(", ");
+    type ItemRow = Row & { item_id: string };
+    // Oldest first, so the newest row for each item is the one that stays in the map.
+    const mine = await db.all<ItemRow>(
+      `SELECT item_id, data_json FROM annotation_revisions WHERE item_id IN (${marks}) AND actor_id = ? ORDER BY created_at, id`,
+      [...ids, actorId]
     );
-    const back = await db.get<Row>(
-      "SELECT data_json FROM decisions WHERE item_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-      [item.id]
+    const decided = await db.all<ItemRow>(
+      `SELECT item_id, data_json FROM decisions WHERE item_id IN (${marks}) ORDER BY created_at, id`,
+      ids
     );
-    const revision = last ? parse<AnnotationRevision>(last) : null;
-    const decision = back ? parse<Decision>(back) : null;
-    return {
-      item,
-      parentId: revision?.id ?? null,
-      saved: revision ? { answer: fromPiiPayload(revision.payload), submitted: revision.submittedAt !== null } : null,
-      returnedReason: decision?.action === "request_revision" ? decision.reason : null
-    };
+    const lastAnswer = new Map(mine.map((r) => [r.item_id, r]));
+    const lastDecision = new Map(decided.map((r) => [r.item_id, r]));
+    return items.map((item) => {
+      const last = lastAnswer.get(item.id);
+      const back = lastDecision.get(item.id);
+      const revision = last ? parse<AnnotationRevision>(last) : null;
+      const decision = back ? parse<Decision>(back) : null;
+      return {
+        item,
+        parentId: revision?.id ?? null,
+        saved: revision ? { answer: fromPiiPayload(revision.payload), submitted: revision.submittedAt !== null } : null,
+        returnedReason: decision?.action === "request_revision" ? decision.reason : null
+      };
+    });
   }
 
   // My own recent submissions, so a slip can be corrected until someone decides on the row.
@@ -304,7 +317,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
        ORDER BY m.at DESC LIMIT ${BATCH_SIZE}`,
       [ctx.projectId, ctx.actor.id]
     );
-    return c.json({ tasks: await Promise.all(rows.map((r) => taskFor(parse<Item>(r), ctx.actor.id))) });
+    return c.json({ tasks: await tasksFor(rows, ctx.actor.id) });
   });
 
   route("post", "/items/:iid/revisions", "annotation.submit", async (c, ctx) => {
