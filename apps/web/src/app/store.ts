@@ -111,6 +111,7 @@ export interface AppState {
     revisions: AnnotationRevision[];
     decisions: Decision[];
     threads: Thread[];
+    labelSetVersions?: LabelSetVersion[];
   }) => Promise<{ addedItems: number; addedRevisions: number }>;
 }
 
@@ -697,6 +698,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   async mergeBundleData(data) {
     const { store, activeProjectId, items, revisions } = get();
     if (!activeProjectId) return { addedItems: 0, addedRevisions: 0 };
+
+    // Labels and tags the file uses but this project lacks; without them its answers could not be read.
+    const theirs = data.labelSetVersions?.at(-1);
+    const ours = (await store.listLabelSetVersions(activeProjectId)).at(-1);
+    const missing = <T extends { id: string }>(from: T[] = [], known: T[] = []) => from.filter((x) => !known.some((k) => k.id === x.id));
+    if (missing(theirs?.labels, ours?.labels).length + missing(theirs?.sampleFields, ours?.sampleFields).length > 0) {
+      await addLabelSet(get, set, (now) => ({
+        labels: [...(now?.labels ?? []), ...missing(theirs?.labels, now?.labels)],
+        sampleFields: [...(now?.sampleFields ?? []), ...missing(theirs?.sampleFields, now?.sampleFields)]
+      }));
+    }
 
     const existingItemIds = new Set(items.map((i) => i.id));
     const existingRevIds = new Set(revisions.map((r) => r.id));

@@ -73,7 +73,8 @@ export function DataScreen() {
         items: res.bundle.items,
         revisions: res.bundle.revisions,
         decisions: res.bundle.decisions,
-        threads: res.bundle.threads
+        threads: res.bundle.threads,
+        labelSetVersions: res.bundle.labelSetVersions
       });
       setMergeNotice(
         t("data:mergeSuccess", {

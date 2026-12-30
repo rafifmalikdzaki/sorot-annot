@@ -22,10 +22,10 @@
   "insert": "Sisipkan",
   "columnsTitle": "Arti tiap kolom",
   "column": {
-    "differs": "1 kalau dua orang berbeda, 0 kalau sama",
+    "differs": "1 kalau jawaban dua orang berbeda sedikit pun, 0 kalau sama",
     "seconds": "Rata-rata detik yang dipakai dua orang",
-    "A": "Label dari orang pertama",
-    "B": "Label dari orang kedua",
+    "A": "Label dari orang pertama; yang paling awal kalau ada beberapa",
+    "B": "Label dari orang kedua; yang paling awal kalau ada beberapa",
     "guideline": "Versi guideline yang dipakai",
     "part": "Bagian dataset, misalnya train atau test"
   },

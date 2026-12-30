@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { chromium, type Page } from "playwright";
+import { createId } from "../packages/core/src/ids.ts";
 import { fits, problems } from "./layout.ts";
 import { expect, shot, startServer } from "./server-helpers.ts";
 
@@ -116,6 +117,41 @@ async function withoutServer() {
     await go(page, "Data");
     await page.getByLabel("Sample tags").selectOption("Difficulty|Hard");
     await page.getByText("Rows: 1", { exact: true }).waitFor();
+    // A teammate's file: 24 rows two people answered, with a tag this project doesn't have. 6 rows differ, all in round 1,
+    // and only after an equal first highlight.
+    await go(page, "Label");
+    const [download] = await Promise.all([page.waitForEvent("download"), press(page, "Download .sorot.json")]);
+    const file = JSON.parse(readFileSync(await download.path(), "utf8"));
+    const template = file.items[0];
+    const labelId = file.labelSetVersions.at(-1).labels[0].id;
+    file.labelSetVersions.at(-1).sampleFields.push({ ...file.labelSetVersions.at(-1).sampleFields[0], id: "round", name: "Round", kind: "text", options: [], filledBy: "annotator" });
+    const now = new Date().toISOString();
+    file.items = Array.from({ length: 24 }, (_, i) => ({ ...template, id: createId(), externalId: `t${i}`, hash: `t${i}`, content: { text: "satu dua tiga" }, datasetTags: {} }));
+    const mark = (start: number, end: number, quote: string) => ({ type: "span", id: createId(), start, end, quote, label: labelId, origin: "human" });
+    file.revisions = file.items.flatMap((item: { id: string }, i: number) =>
+      ["p1", "p2"].map((actorId) => ({
+        id: createId(), projectId: template.projectId, itemId: item.id, actorId, parentId: null, kind: "submit", labelSetVersion: 1, guidelineVersion: 1, seconds: 10, flags: [], skipReason: null,
+        payload: [mark(0, 4, "satu"), ...(i < 6 && actorId === "p2" ? [mark(5, 8, "dua")] : []), { type: "sample_tags", values: { round: i < 12 ? "one" : "two" } }],
+        submittedAt: now, createdAt: now
+      }))
+    );
+    file.threads = [];
+    file.decisions = [];
+    file.sampleFieldRevisions = [];
+    await go(page, "Data");
+    await press(page, "Add data");
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({ name: "teman.sorot.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+    await page.getByText(/48/).first().waitFor();
+    await go(page, "Results");
+    await press(page, "Own formula");
+    await page.getByText("Rows two people have answered: 24").waitFor();
+    await press(page, "Share of rows that differ");
+    const values = page.locator(".sorot-range-value");
+    await press(page, "All");
+    await values.filter({ hasText: "0.25" }).waitFor();
+    await press(page, "Round");
+    await values.filter({ hasText: "0.50" }).waitFor();
+    expect((await values.allTextContents()).join() === "0.50,0.00", `Wrong split: ${(await values.allTextContents()).join()}`);
     expect(errors.length === 0, `Page errors: ${errors.join("; ")}`);
   } catch (err) {
     await shot(page, "x-failed");

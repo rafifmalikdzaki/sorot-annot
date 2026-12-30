@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { busiestPair, type AnnotationRevision } from "@sorot/core";
+import { busiestPair, sameAnswer, type AnnotationRevision } from "@sorot/core";
 import type { FormulaRow } from "@sorot/metrics";
 import { agreementSet } from "@sorot/quality";
 import { useAppStore } from "../../app/store";
@@ -52,7 +52,7 @@ export function usePairedRows(): { fixed: Set<string>; pairs: PairedRow[]; tagCo
         A,
         B,
         gVer,
-        columns: { ...Object.fromEntries(tags), differs: A === B ? 0 : 1, seconds: (a.seconds + b.seconds) / 2, A: name(A) || "-", B: name(B) || "-", guideline: `v${gVer}`, part: row.split }
+        columns: { ...Object.fromEntries(tags), differs: sameAnswer(a.payload, b.payload) ? 0 : 1, seconds: (a.seconds + b.seconds) / 2, A: name(A) || "-", B: name(B) || "-", guideline: `v${gVer}`, part: row.split }
       });
     }
     return { fixed, pairs, tagColumns: [...tagColumns].sort() };

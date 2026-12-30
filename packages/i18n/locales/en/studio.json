@@ -22,10 +22,10 @@
   "insert": "Insert",
   "columnsTitle": "What each column means",
   "column": {
-    "differs": "1 when the two people differ, 0 when they agree",
+    "differs": "1 when the two answers differ in any way, 0 when they are the same",
     "seconds": "Average seconds the two people spent",
-    "A": "First person's label",
-    "B": "Second person's label",
+    "A": "First person's label; the first one if there are several",
+    "B": "Second person's label; the first one if there are several",
     "guideline": "Guideline version used",
     "part": "Part of the dataset, such as train or test"
   },

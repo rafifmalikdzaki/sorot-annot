@@ -33,7 +33,8 @@ export function itemTags(item: Item, fields: readonly SampleField[], revisions: 
   const tags: Record<string, TagValue> = { ...(item.datasetTags as Record<string, TagValue>) };
   for (const r of revisions) {
     const field = fields.find((f) => f.id === r.fieldId);
-    tags[field?.name ?? r.fieldId] = field ? tagText(field, r.value) : r.value;
+    // A tag from the data keeps its column name, so a change replaces the value that came with the row.
+    tags[field && field.filledBy !== "dataset" ? field.name : r.fieldId] = field ? tagText(field, r.value) : r.value;
   }
   return Object.fromEntries(Object.entries(tags).filter(([, v]) => !isEmptyTag(v)));
 }

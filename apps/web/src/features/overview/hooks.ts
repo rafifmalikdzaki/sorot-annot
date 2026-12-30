@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { answerTags, itemTags, type AnnotationRevision, type Decision, type Item, type SampleFieldRevision, type TagValue } from "@sorot/core";
+import { answerTags, itemTags, type AnnotationRevision, type Decision, type Item, type SampleField, type SampleFieldRevision, type TagValue } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { buildActivity, buildRows, type Activity, type Row } from "./rows";
 
@@ -37,8 +37,15 @@ export function useLabels(): { name: (id: string) => string; color: (id: string)
   }, [labelSets]);
 }
 
-/** All tags of a row by name: from the data, set by organizers, and from its answer. */
-export function useTags(): (row: Row) => Record<string, TagValue> {
+/** Tags from answers: the approved one, or else only the values everyone who answered agrees on. */
+function agreedTags(row: Row, fields: readonly SampleField[]): Record<string, TagValue> {
+  if (row.decisions.some((d) => d.action !== "request_revision" && d.payload)) return answerTags(row.answer, fields);
+  const [first = {}, ...rest] = row.submitted.map((r) => answerTags(r.payload, fields));
+  return Object.fromEntries(Object.entries(first).filter(([name, value]) => rest.every((tags) => tags[name] === value)));
+}
+
+/** All tags of a row by name: from the data, set by organizers and, unless `answers` is false, from its answers. */
+export function useTags(answers = true): (row: Row) => Record<string, TagValue> {
   const { labelSets, sampleFieldRevisions } = useAppStore();
   return useMemo(() => {
     const fields = labelSets.at(-1)?.sampleFields ?? [];
@@ -48,8 +55,8 @@ export function useTags(): (row: Row) => Record<string, TagValue> {
       if (list) list.push(r);
       else byItem.set(r.itemId, [r]);
     }
-    return (row) => ({ ...itemTags(row.item, fields, byItem.get(row.item.id) ?? []), ...answerTags(row.answer, fields) });
-  }, [labelSets, sampleFieldRevisions]);
+    return (row) => ({ ...itemTags(row.item, fields, byItem.get(row.item.id) ?? []), ...(answers ? agreedTags(row, fields) : {}) });
+  }, [labelSets, sampleFieldRevisions, answers]);
 }
 
 /** Names for display. In a blind project a reviewer sees numbers instead, so names cannot sway a decision. */

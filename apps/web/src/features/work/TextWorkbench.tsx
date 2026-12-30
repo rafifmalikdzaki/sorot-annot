@@ -128,7 +128,7 @@ export function TextWorkbench() {
   const labels = (activeLabelSet?.labels ?? []).filter((l) => !l.archived);
   const item = items[itemIndex] ?? null;
   const rows = useRows();
-  const tagsOf = useTags();
+  const tagsOf = useTags(false); // Never what someone else answered.
   const itemIds = useMemo(() => items.map((i) => i.id), [items]);
   const lastSeen = useLastSeen(`${activeProjectId}:${actorId}`, itemIds, itemIndex);
   const itemText = typeof item?.content.text === "string" ? item.content.text : "";
@@ -414,9 +414,8 @@ export function TextWorkbench() {
   const spans = draftPayloads.filter((p) => p.type === "span");
   const picked = spans.find((s) => s.id === selectedSpanIds.at(-1));
   const hidden = new Set(fields.filter((f) => f.filledBy !== "annotator" && !f.visibleToAnnotator).flatMap((f) => [f.id, f.name]));
-  const others = new Set(labellerFields(fields).map((f) => f.name));
   const row = rows[itemIndex];
-  const shownTags = row ? Object.entries(tagsOf(row)).filter(([k]) => !hidden.has(k) && !others.has(k)) : [];
+  const shownTags = row ? Object.entries(tagsOf(row)).filter(([k]) => !hidden.has(k)) : [];
   const missingNums = draftSource || itemText ? detectMissingNumbersAndNames(itemText, writeText) : [];
   const wordCount = writeText.trim() ? writeText.trim().split(/\s+/).length : 0;
 
