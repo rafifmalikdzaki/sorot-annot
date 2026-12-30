@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+:root {
+  --sorot-ink: #17201d;
+  --sorot-paper: #f3f4f2;
+  --sorot-surface: #ffffff;
+  --sorot-border: #dde2dd;
+  --sorot-active: #ffe94d;
+  --sorot-label-1: #b8f28a;
+  --sorot-label-2: #ff9db8;
+  --sorot-label-3: #7fd0ff;
+  --sorot-unsure: #ffb057;
+  --sorot-font-heading: "Bricolage Grotesque", system-ui, sans-serif;
+  --sorot-font-body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--sorot-paper);
+  color: var(--sorot-ink);
+  font-family: var(--sorot-font-body);
+  line-height: 1.5;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--sorot-font-heading);
+  margin: 0;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--sorot-ink);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.sorot-brand-mark {
+  font-family: var(--sorot-font-heading);
+  font-size: 22px;
+  font-weight: 700;
+  background: linear-gradient(transparent 45%, var(--sorot-active) 45%, var(--sorot-active) 92%, transparent 92%);
+  padding: 0 6px;
+  display: inline-block;
+}
+
+.sorot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 2px solid var(--sorot-ink);
+  background: var(--sorot-surface);
+  color: var(--sorot-ink);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  min-height: 40px;
+}
+
+.sorot-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sorot-btn-primary {
+  background: var(--sorot-active);
+}
+
+.sorot-btn-ink {
+  background: var(--sorot-ink);
+  color: var(--sorot-surface);
+}
+
+.sorot-card {
+  background: var(--sorot-surface);
+  border: 2px solid var(--sorot-ink);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.sorot-input {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 2px solid var(--sorot-border);
+  background: var(--sorot-surface);
+  color: var(--sorot-ink);
+  font: inherit;
+}
+
+.sorot-input:focus {
+  border-color: var(--sorot-ink);
+}
+
+.sorot-ink-label-conflict {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 157, 184, 0.55) 0px,
+    rgba(255, 157, 184, 0.55) 6px,
+    rgba(127, 208, 255, 0.55) 6px,
+    rgba(127, 208, 255, 0.55) 12px
+  );
+  text-decoration: underline wavy var(--sorot-ink);
+  text-underline-offset: 4px;
+}
+
+.sorot-ink-boundary-conflict {
+  border-bottom: 2px dashed var(--sorot-ink);
+  background: rgba(255, 233, 77, 0.35);
+}
+
+.sorot-ink-agree {
+  background: rgba(184, 242, 138, 0.75);
+  border-bottom: 2px solid var(--sorot-ink);
+}
+
+.sorot-ink-partial {
+  background: rgba(127, 208, 255, 0.25);
+}
