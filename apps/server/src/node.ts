@@ -116,7 +116,11 @@ export async function startNodeServer() {
     ...(staticDir ? { staticDir } : {})
   });
 
-  const server = serve({ fetch: app.fetch, hostname: host, port });
+  const server = serve({ fetch: app.fetch, hostname: host, port }, () => {
+    console.log(
+      `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
+    );
+  });
   const shutdown = async () => {
     server.close();
     await db.close();
@@ -127,9 +131,6 @@ export async function startNodeServer() {
   process.removeAllListeners("SIGTERM");
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
-  console.log(
-    `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
-  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
