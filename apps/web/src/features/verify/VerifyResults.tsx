@@ -7,6 +7,7 @@ import { Tabs } from "../../ui/Tabs";
 import { Button, Card } from "../../ui/primitives";
 import { verifyUrl, type Agreement, type Votes } from "./api";
 import { MetricCalculator, MetricPicker } from "./VerifyMetrics";
+import { VerifyStudio } from "./VerifyStudio";
 import { useLoaded } from "./useLoaded";
 
 /** Each split pair is one yes and one no; order does not matter to alpha. */
@@ -19,7 +20,7 @@ export function VerifyResults() {
   const { t } = useTranslation();
   const { role, locale } = useAppStore();
   const { data, failed, reload } = useLoaded<Agreement>("/agreement");
-  const [tab, setTab] = useState<"agreement" | "calculator" | "picker">("agreement");
+  const [tab, setTab] = useState<"agreement" | "calculator" | "picker" | "studio">("agreement");
   const canExport = role === "admin" || role === "organizer";
   const score = (n: number | null) =>
     n === null ? "—" : formatNumber(n, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -37,11 +38,13 @@ export function VerifyResults() {
         tabs={[
           { key: "agreement" as const, name: t("metrics:tabAgreement") },
           { key: "calculator" as const, name: t("metrics:tabCalculator") },
-          { key: "picker" as const, name: t("metrics:tabPicker") }
+          { key: "picker" as const, name: t("metrics:tabPicker") },
+          ...(canExport ? [{ key: "studio" as const, name: t("studio:title") }] : [])
         ]}
       />
       {tab === "calculator" && <MetricCalculator data={data} />}
       {tab === "picker" && <MetricPicker />}
+      {tab === "studio" && canExport && <VerifyStudio />}
       {tab === "agreement" && (
         <>
       <h1 style={{ fontSize: "26px" }}>{t("results:title")}</h1>

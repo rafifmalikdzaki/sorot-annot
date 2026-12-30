@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BENIGN_LABEL, buildMaskedText, codePointLength, entitiesKey, needsPiiComment, toCodePoints, type Item, type LabelSetVersion, type PiiAnswer, type PiiEntity } from "@sorot/core";
 import { useAppStore } from "../../app/store";
@@ -38,11 +38,16 @@ function selectedRange(root: HTMLElement): TextRange | null {
 export function PiiEditor({
   item,
   value,
-  onChange
+  onChange,
+  notes = [],
+  onComment
 }: {
   item: Item;
   value: PiiAnswer;
   onChange: (next: PiiAnswer) => void;
+  /** Commented parts of the sentence, with the number of their thread. */
+  notes?: ReadonlyArray<TextRange & { n: number }>;
+  onComment?: (range: TextRange) => void;
 }) {
   const { t } = useTranslation();
   const labelSets = useAppStore((s) => s.labelSets);
@@ -186,6 +191,24 @@ export function PiiEditor({
   });
   plain(cursor, chars.length);
 
+  // Comment numbers are drawn by CSS on empty elements: any text here would shift every selected position.
+  const withNotes = (start: number, end: number): React.ReactNode => {
+    const inside = notes.filter((n) => n.start < end && n.end > start);
+    if (inside.length === 0) return chars.slice(start, end).join("");
+    const edges = [...new Set([start, end, ...inside.flatMap((n) => [n.start, n.end])])].filter((x) => x >= start && x <= end).sort((a, b) => a - b);
+    return edges.slice(0, -1).map((from, i) => {
+      const to = edges[i + 1]!;
+      return (
+        <Fragment key={from}>
+          <span className={inside.some((n) => n.start <= from && n.end >= to) ? "sorot-noted" : undefined}>{chars.slice(from, to).join("")}</span>
+          {inside.filter((n) => n.end === to).map((n) => (
+            <span key={n.n} className="sorot-note" data-n={n.n} aria-hidden="true" />
+          ))}
+        </Fragment>
+      );
+    });
+  };
+
   const hints = (item.content.hard_negatives as Array<{ value: string; kind: string }> | undefined) ?? [];
   const found = labels.filter((l) => l.name.toLowerCase().replaceAll("_", " ").includes(query.trim().toLowerCase().replaceAll("_", " ")));
   const move = (edge: "start" | "end", by: 1 | -1) => {
@@ -217,7 +240,7 @@ export function PiiEditor({
           style={{ fontSize: "20px", lineHeight: 2.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
         >
           {parts.map((p) => {
-            const content = chars.slice(p.start, p.end).join("");
+            const content = withNotes(p.start, p.end);
             if (p.index === null) {
               return (
                 <span key={p.start} className={p.waiting ? "sorot-pii-waiting" : undefined}>
@@ -288,7 +311,20 @@ export function PiiEditor({
                 ? t("verify:newMark", { text: chars.slice(pending.start, pending.end).join("") })
                 : t("verify:editMark", { text: current!.text })}
             </strong>
-            <Button onClick={close}>{t("verify:close")}</Button>
+            <span style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {onComment && (
+                <Button
+                  onClick={() => {
+                    const { start, end } = (pending ?? current)!;
+                    close();
+                    onComment({ start, end });
+                  }}
+                >
+                  {t("discuss:commentPart")}
+                </Button>
+              )}
+              <Button onClick={close}>{t("verify:close")}</Button>
+            </span>
           </div>
           {current && !pending && (
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>

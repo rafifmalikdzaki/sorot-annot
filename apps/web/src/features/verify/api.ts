@@ -1,4 +1,4 @@
-import type { Item, PiiAnswer, PiiDifference, PiiDisagreement, PiiEntity } from "@sorot/core";
+import type { CommentKind, Item, PiiAnswer, PiiDifference, PiiDisagreement, PiiEntity, SampleField, TagValues } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 
 export type RowState = "open" | "decision" | "verified";
@@ -8,6 +8,24 @@ export interface Task {
   parentId: string | null;
   saved: { answer: PiiAnswer; submitted: boolean } | null;
   returnedReason: string | null;
+  /** From the dataset or an organizer. */
+  tags: TagValues;
+}
+
+export interface ThreadView {
+  id: string;
+  itemId: string;
+  segment: { start: number; end: number } | null;
+  done: boolean;
+  /** Organizers only: picked for the next guideline, or already in it. */
+  rule: "draft" | "published" | null;
+  canFinish: boolean;
+  comments: Array<{ id: string; kind: CommentKind; body: string; at: string; mine: boolean; who: string | null; by: "organizer" | "reviewer"; number: number }>;
+}
+
+export interface ThreadList {
+  open: number;
+  threads: Array<ThreadView & { text: string }>;
 }
 
 export interface DecisionTask {
@@ -101,6 +119,8 @@ export interface RowDetail {
   state: RowState;
   /** This row is mine to check and I have not answered yet, so others' answers are hidden. */
   blind: boolean;
+  fields: SampleField[];
+  tags: TagValues;
   answers: Array<{ id: string; who: string; at: string; answer: PiiAnswer }>;
   /** Every version in order, decisions included. */
   history: Array<{ id: string; who: string; at: string; answer: PiiAnswer }>;
@@ -148,7 +168,13 @@ const KNOWN_ERRORS = new Set([
   "self_review",
   "not_assigned",
   "bad_label",
-  "too_many_labels"
+  "too_many_labels",
+  "tags_required",
+  "bad_tag",
+  "bad_options",
+  "tag_name_used",
+  "tag_form_fixed",
+  "too_many"
 ]);
 
 export function errorKey(err: unknown): string {

@@ -84,7 +84,13 @@
     "not_assigned": "This row is no longer in your queue.",
     "unknown": "Something went wrong. Try again.",
     "bad_label": "Label names must start with a letter, 40 characters at most.",
-    "too_many_labels": "There are too many labels. Use an existing one."
+    "too_many_labels": "There are too many labels. Use an existing one.",
+    "tags_required": "Fill in the required tags first.",
+    "bad_tag": "That tag value doesn't fit. Reload and try again.",
+    "bad_options": "Add at least one choice, each with a different name.",
+    "tag_name_used": "Another tag already has this name. Pick a different one.",
+    "tag_form_fixed": "This tag already exists in another form. Reload to see it.",
+    "too_many": "The limit has been reached. Remove or reuse something first."
   },
   "marks": "Marks in this sentence",
   "addLabel": "Add label {name}",

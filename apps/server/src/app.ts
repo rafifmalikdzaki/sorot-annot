@@ -1210,6 +1210,11 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return Boolean(await db.get("SELECT id FROM items WHERE id = ? AND project_id = ?", [itemId, projectId]));
   }
 
+  async function isVerification(projectId: string): Promise<boolean> {
+    const row = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [projectId]);
+    return row !== undefined && (JSON.parse(row.data_json) as Project).workflow === "pii_verify";
+  }
+
   /**
    * Which items' answers from other people this person may see.
    * Annotators must submit first; anyone assigned an item must submit it first.
@@ -1224,7 +1229,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         )
       ).map((r) => r.item_id)
     );
-    if (actor.role === "annotator") return (id) => submitted.has(id);
+    // Any verification row may be handed to a reviewer later, so only rows they already answered are open to them.
+    const verifying = (await isVerification(projectId)) && actor.role !== "admin" && actor.role !== "organizer";
+    if (actor.role === "annotator" || verifying) return (id) => submitted.has(id);
     const assigned = new Set(
       (
         await db.all<{ item_id: string }>(
@@ -1648,6 +1655,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     };
     const guard = await enforceNeed(c, "tag.manage", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
+    if (await isVerification(body.projectId)) return c.json({ error: "use_verify_api" }, 409);
     if (guard.actor) body.actorId = guard.actor.id;
     await db.run(
       "INSERT INTO sample_field_revisions (id, project_id, item_id, created_at, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
@@ -1660,6 +1668,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
+    if (await isVerification(projectId)) return c.json({ error: "use_verify_api" }, 409);
     const itemId = c.req.query("itemId");
     const rows = itemId
       ? await db.all<{ data_json: string }>(
@@ -1680,6 +1689,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
+    if (await isVerification(body.projectId)) return c.json({ error: "use_verify_api" }, 409);
     const { actor } = guard;
     try {
       await db.tx(function* (q) {
@@ -1711,6 +1721,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
+    if (await isVerification(projectId)) return c.json({ error: "use_verify_api" }, 409);
     const itemId = c.req.query("itemId");
     const rows = itemId
       ? await db.all<{ data_json: string }>(

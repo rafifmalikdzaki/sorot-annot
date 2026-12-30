@@ -84,7 +84,13 @@
     "not_assigned": "Baris ini sudah tidak ada di antrean kamu.",
     "unknown": "Ada yang gagal. Coba lagi.",
     "bad_label": "Nama label harus dimulai dengan huruf, maksimal 40 karakter.",
-    "too_many_labels": "Labelnya sudah terlalu banyak. Pakai yang sudah ada."
+    "too_many_labels": "Labelnya sudah terlalu banyak. Pakai yang sudah ada.",
+    "tags_required": "Isi dulu tag yang wajib.",
+    "bad_tag": "Isi tag itu tidak cocok. Muat ulang lalu coba lagi.",
+    "bad_options": "Tambahkan minimal satu pilihan, namanya harus berbeda-beda.",
+    "tag_name_used": "Nama ini sudah dipakai tag lain. Pilih nama lain.",
+    "tag_form_fixed": "Tag ini sudah ada dengan bentuk lain. Muat ulang untuk melihatnya.",
+    "too_many": "Sudah mencapai batas. Hapus atau pakai yang sudah ada dulu."
   },
   "marks": "Tanda di kalimat ini",
   "addLabel": "Tambah label {name}",

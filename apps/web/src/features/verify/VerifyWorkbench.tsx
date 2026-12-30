@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { entitiesKey, needsPiiComment, type PiiAnswer } from "@sorot/core";
+import { entitiesKey, needsPiiComment, type PiiAnswer, type SampleField } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 import { RowNav, useLastSeen } from "../../ui/RowNav";
-import { VerifyError, errorKey, itemEntities, verifyCall, type Task } from "./api";
+import { VerifyError, errorKey, itemEntities, itemText, verifyCall, type Task, type ThreadView } from "./api";
+import { RowThreads } from "./Discussion";
+import { RowTags, TagInput, hasMissingTags, reviewerFields } from "./Tags";
+import type { TextRange } from "./spans";
+import { useLoaded } from "./useLoaded";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
 import { useSavedAnswer } from "./useSavedAnswer";
 
@@ -30,6 +34,7 @@ export function VerifyWorkbench() {
   const actorId = useAppStore((s) => s.actorId);
   const [rows, setRows] = useState<RowRef[] | null>(null);
   const [tasks, setTasks] = useState<Record<string, Task>>({});
+  const [fields, setFields] = useState<SampleField[]>([]);
   /** Equal to rows.length once every row is finished. */
   const [index, setIndex] = useState(0);
   const [noneLeft, setNoneLeft] = useState(false);
@@ -67,9 +72,10 @@ export function VerifyWorkbench() {
     if (!currentId || current || failed) return;
     let live = true;
     const wanted = ids.slice(Math.max(0, index - BEHIND), index + AHEAD).filter((id) => !tasks[id]);
-    verifyCall<{ tasks: Task[] }>(`/tasks?ids=${wanted.join(",")}`).then(
+    verifyCall<{ tasks: Task[]; fields: SampleField[] }>(`/tasks?ids=${wanted.join(",")}`).then(
       (res) => {
         if (!live) return;
+        setFields(res.fields);
         if (!res.tasks.some((x) => x.item.id === currentId)) setFailed(true);
         setTasks((known) => ({ ...known, ...Object.fromEntries(res.tasks.map((x) => [x.item.id, x])) }));
       },
@@ -177,6 +183,7 @@ export function VerifyWorkbench() {
         <TaskView
           key={`${current.item.id}-${current.parentId}`}
           task={current}
+          fields={fields}
           flushRef={flush}
           onDone={done}
           onReload={() => void load(false, currentId)}
@@ -196,24 +203,37 @@ export function VerifyWorkbench() {
 
 function TaskView({
   task,
+  fields,
   flushRef,
   onDone,
   onReload
 }: {
   task: Task;
+  fields: SampleField[];
   flushRef: React.RefObject<Flush | null>;
   onDone: () => void;
   onReload: () => void;
 }) {
   const { t } = useTranslation();
   const { answer, change, submit, flush, state } = useSavedAnswer(task);
+  const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState<TextRange | null>(null);
+  const [unsent, setUnsent] = useState(false);
+  const talk = useLoaded<{ blind: boolean; threads: ThreadView[] }>(`/items/${task.item.id}/threads`);
+  const notes = (talk.data?.threads ?? []).flatMap((th, i) => (th.segment ? [{ ...th.segment, n: i + 1 }] : []));
   useEffect(() => {
-    flushRef.current = flush;
+    // Leaving the row would lose a comment that was typed but not sent.
+    flushRef.current = async () => {
+      if (unsent) {
+        setError(t("discuss:unsent"));
+        throw new Error("unsent_comment");
+      }
+      return flush();
+    };
     return () => {
       flushRef.current = null;
     };
-  }, [flushRef, flush]);
-  const [error, setError] = useState<string | null>(null);
+  }, [flushRef, flush, unsent, t]);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   // "All correct" must never wipe out a complaint the reviewer already recorded.
@@ -229,12 +249,20 @@ function TaskView({
 
   const handleSubmit = async (final: PiiAnswer) => {
     if (busy) return;
+    if (unsent) {
+      setError(t("discuss:unsent"));
+      return;
+    }
     if (final.maskOk === null || final.sentenceOk === null) {
       setError(t("verify:errors.incomplete_answer"));
       return;
     }
     if (needsPiiComment(itemEntities(task.item), final)) {
       setError(t("verify:errors.comment_required"));
+      return;
+    }
+    if (hasMissingTags(fields, final.tags)) {
+      setError(t("verify:errors.tags_required"));
       return;
     }
     setBusy(true);
@@ -272,8 +300,34 @@ function TaskView({
         <Card style={{ background: "var(--sorot-unsure)" }}>{t("verify:returned", { reason: task.returnedReason })}</Card>
       )}
       <div className="sorot-verify-grid">
-        <PiiEditor item={task.item} value={answer} onChange={edit} />
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 }}>
+          <PiiEditor
+            item={task.item}
+            value={answer}
+            onChange={edit}
+            notes={notes}
+            onComment={(next) => {
+              setRange(next);
+              requestAnimationFrame(() => document.getElementById("row-comment")?.focus());
+            }}
+          />
+          <RowThreads
+            itemId={task.item.id}
+            text={itemText(task.item)}
+            list={talk.data}
+            range={range}
+            onRange={setRange}
+            onUnsent={setUnsent}
+            onChanged={() => void talk.reload()}
+          />
+        </div>
         <Card>
+          <RowTags fields={fields} tags={task.tags} />
+          {reviewerFields(fields).map((f) => (
+            <div key={f.id} style={{ marginBottom: "14px" }}>
+              <TagInput field={f} value={answer.tags?.[f.id]} onChange={(v) => edit({ ...answer, tags: { ...answer.tags, [f.id]: v } })} />
+            </div>
+          ))}
           <PiiQuestions item={task.item} value={answer} onChange={edit} />
           {error && (
             <div role="alert" style={{ marginTop: "12px", fontWeight: 600 }}>

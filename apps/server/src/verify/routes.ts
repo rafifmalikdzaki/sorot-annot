@@ -21,11 +21,17 @@ import {
   type PiiAnswer,
   type PiiEntity,
   type PolicyAction,
-  type Project
+  type Project,
+  type SampleField,
+  type TagValues
 } from "@sorot/core";
 import { appendActivityTx } from "../audit.js";
 import type { UserRecord } from "../auth/service.js";
 import type { AsyncTxQuery, DbPort, SqlParam } from "../db/port.js";
+import { ApiError, parse, type Entered as Ctx, type Row, type VerifyApi } from "./context.js";
+import { registerFormulaRoutes } from "./formulas.js";
+import { agreedTags, missingTags, organizerTags, readTags, readableTags, registerTagRoutes, rowTags, sampleFields, saveLabelSet, tagFilter } from "./tags.js";
+import { registerThreadRoutes } from "./threads.js";
 import { stateCte, type VerifyState } from "./state.js";
 
 function pageStart(after: string | undefined): number {
@@ -43,7 +49,6 @@ const FEED_PAGE = 30;
 const EXCERPT = 280;
 const MIN_PAIRS = 20;
 
-type Row = { data_json: string };
 type Guard =
   | { ok: true; actor: Actor | null; user: UserRecord | null }
   | { ok: false; response: Response };
@@ -54,16 +59,6 @@ interface Deps {
   guard: (c: Context, action: PolicyAction, projectId: string) => Promise<Guard>;
 }
 
-class ApiError extends Error {
-  readonly status: 400 | 403 | 404 | 409;
-  constructor(status: 400 | 403 | 404 | 409, code: string) {
-    super(code);
-    this.status = status;
-  }
-}
-
-const parse = <T>(row: Row): T => JSON.parse(row.data_json) as T;
-
 const MAX_LABELS = 200;
 const MAX_MIN_REVIEWERS = 5;
 const CUSTOM_LABEL_COLOR = "#DCC8FF";
@@ -72,20 +67,22 @@ export function originalEntities(item: Item): PiiEntity[] {
   return (item.content.entities as PiiEntity[] | undefined) ?? [];
 }
 
-function readAnswer(body: Partial<PiiAnswer>, item: Item, complete: boolean): PiiAnswer {
+function readAnswer(body: Partial<PiiAnswer>, item: Item, complete: boolean, fields: SampleField[]): PiiAnswer {
   const answered = typeof body.maskOk === "boolean" && typeof body.sentenceOk === "boolean";
   if (!Array.isArray(body.entities) || (complete && !answered)) throw new ApiError(400, "incomplete_answer");
   const entities = body.entities.map(({ start, end, label, text, action }) => ({ start, end, label, text, action }));
   const problem = findPiiProblem(String(item.content.text ?? ""), entities);
   if (problem) throw new ApiError(400, problem);
   const text = String(item.content.text ?? "");
+  const tags = readTags(fields, body.tags);
   const fix = String(body.sentenceFix ?? "").slice(0, 20_000);
   return {
     entities: sortEntities(entities),
     maskOk: typeof body.maskOk === "boolean" ? body.maskOk : null,
     sentenceOk: typeof body.sentenceOk === "boolean" ? body.sentenceOk : null,
     sentenceFix: body.sentenceOk === false && fix.trim() && fix !== text ? fix : "",
-    comment: String(body.comment ?? "").trim().slice(0, 4000)
+    comment: String(body.comment ?? "").trim().slice(0, 4000),
+    ...(Object.keys(tags).length > 0 ? { tags } : {})
   };
 }
 
@@ -141,7 +138,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     return { ok: true as const, projectId, project, minReviewers: project.annotatorsPerItem, actor: g.actor, user: g.user };
   }
 
-  type Entered = Extract<Awaited<ReturnType<typeof enter>>, { ok: true }>;
+  type Entered = Ctx;
 
   function route(method: "get" | "post", path: string, action: PolicyAction, run: (c: Context, ctx: Entered) => Promise<Response>) {
     app[method](`/api/verify/:pid${path}`, async (c: Context) => {
@@ -380,6 +377,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       : await db.all<Row>("SELECT data_json FROM annotation_revisions WHERE item_id = ? AND submitted = 1 ORDER BY created_at, id", [itemId]);
     const decisions = blind ? [] : await db.all<Row>("SELECT data_json FROM decisions WHERE item_id = ? ORDER BY created_at, id", [itemId]);
     const names = await memberNames(db);
+    const fields = await sampleFields(db, ctx.projectId);
     const latest = new Map(revisions.map((r) => parse<AnnotationRevision>(r)).map((r) => [r.actorId, r]));
     const decision = decisions.map((d) => parse<Decision>(d)).at(-1);
     return c.json({
@@ -390,6 +388,8 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       original: originalEntities(item).map(({ start, end, label, text, action }) => ({ start, end, label, text, action })),
       state: state?.state ?? "open",
       blind,
+      fields: fields.filter((f) => !f.archived),
+      tags: rowTags(fields, item, (await organizerTags(db, [itemId])).get(itemId)),
       answers: [...latest.values()].map((r) => ({
         id: r.id,
         who: names.get(r.actorId) ?? r.actorId,
@@ -439,15 +439,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
         ],
         createdAt: new Date().toISOString()
       };
-      yield q.run("INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?)", [
-        next.id, ctx.projectId, next.version, JSON.stringify(next)
-      ]);
-      const project = parse<Project>(
-        (yield q.get<Row>("SELECT data_json FROM projects WHERE id = ?", [ctx.projectId])) as Row
-      );
-      yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [
-        JSON.stringify({ ...project, activeLabelSetVersion: next.version }), ctx.projectId
-      ]);
+      yield* saveLabelSet(q, ctx.projectId, next);
       yield* audit(q, ctx, "label.added", null);
       return next;
     });
@@ -501,15 +493,15 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       ])
     ).map((r) => parse<{ createdAt: string }>(r).createdAt);
     return c.json({
-      tasks: await tasksFor(rows, me),
+      ...(await tasksFor(ctx.projectId, rows, me)),
       batch: latest.filter((at) => at === latest[0]).length
     });
   });
 
-  /** The rows with my latest answer and any reason they were sent back, in two queries however many rows there are. */
-  async function tasksFor(rows: Row[], actorId: string) {
+  /** The rows with my latest answer and any reason they were sent back, in the same few queries however many rows there are. */
+  async function tasksFor(projectId: string, rows: Row[], actorId: string) {
     const items = rows.map((r) => parse<Item>(r));
-    if (items.length === 0) return [];
+    if (items.length === 0) return { tasks: [], fields: [] };
     const ids = items.map((i) => i.id);
     const marks = ids.map(() => "?").join(", ");
     type ItemRow = Row & { item_id: string };
@@ -522,9 +514,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       `SELECT item_id, data_json FROM decisions WHERE item_id IN (${marks}) ORDER BY created_at, id`,
       ids
     );
+    const fields = (await sampleFields(db, projectId)).filter((f) => !f.archived && f.visibleToAnnotator);
+    const given = await organizerTags(db, ids);
     const lastAnswer = new Map(mine.map((r) => [r.item_id, r]));
     const lastDecision = new Map(decided.map((r) => [r.item_id, r]));
-    return items.map((item) => {
+    const tasks = items.map((item) => {
       const last = lastAnswer.get(item.id);
       const back = lastDecision.get(item.id);
       const revision = last ? parse<AnnotationRevision>(last) : null;
@@ -533,9 +527,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
         item,
         parentId: revision?.id ?? null,
         saved: revision ? { answer: fromPiiPayload(revision.payload), submitted: revision.submittedAt !== null } : null,
-        returnedReason: decision?.action === "request_revision" ? decision.reason : null
+        returnedReason: decision?.action === "request_revision" ? decision.reason : null,
+        tags: rowTags(fields, item, given.get(item.id))
       };
     });
+    return { tasks, fields };
   }
 
   // Every row I was given, oldest batch first, so I can move back and forth and correct a slip until someone approves it.
@@ -569,7 +565,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
          AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = i.id AND d.action = 'approve')`,
       [ctx.actor.id, ctx.projectId, ...ids]
     );
-    return c.json({ tasks: await tasksFor(rows, ctx.actor.id) });
+    return c.json(await tasksFor(ctx.projectId, rows, ctx.actor.id));
   });
 
   route("post", "/items/:iid/revisions", "annotation.submit", async (c, ctx) => {
@@ -584,6 +580,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     const { id, kind } = body;
     const seconds = Number.isFinite(body.seconds) ? Math.min(3600, Math.max(0, body.seconds!)) : 0;
 
+    const fields = await sampleFields(db, ctx.projectId);
     const saved = await db.tx(function* (q) {
       const itemRow = (yield q.get<Row>(
         `SELECT i.data_json FROM items i JOIN assignments a ON a.item_id = i.id AND a.annotator_id = ?
@@ -592,12 +589,13 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       )) as Row | undefined;
       if (!itemRow) throw new ApiError(404, "not_assigned");
       const item = parse<Item>(itemRow);
-      const answer = readAnswer(body, item, kind === "submit");
+      const answer = readAnswer(body, item, kind === "submit", fields);
       const outcome = piiOutcome(originalEntities(item), answer);
       if (kind === "submit") {
         // Editing the masks means the original ones were not right.
         if (outcome === "changed" && answer.maskOk) throw new ApiError(400, "changed_masks_marked_correct");
         if (needsPiiComment(originalEntities(item), answer)) throw new ApiError(400, "comment_required");
+        if (missingTags(fields, answer)) throw new ApiError(400, "tags_required");
       }
 
       const last = (yield q.get<Row & { id: string; submitted: number }>(
@@ -661,11 +659,12 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       );
       for (const rev of found.map((r) => parse<AnnotationRevision>(r))) answers.set(rev.itemId, [...(answers.get(rev.itemId) ?? []), rev]);
     }
+    const reviewerTagFields = (await sampleFields(db, ctx.projectId)).filter((f) => !f.archived && f.filledBy === "annotator");
     const tasks = rows.map((row) => ({
       item: parse<Item>(row),
       answers: (answers.get(row.id) ?? []).map((rev, i) => ({ id: rev.id, name: `R${i + 1}`, answer: fromPiiPayload(rev.payload) }))
     }));
-    return c.json({ tasks, next: rows.length === DECISION_PAGE ? Number(rows.at(-1)!.position) : null });
+    return c.json({ tasks, fields: reviewerTagFields, next: rows.length === DECISION_PAGE ? Number(rows.at(-1)!.position) : null });
   });
 
   route("post", "/items/:iid/decision", "decision.create", async (c, ctx) => {
@@ -683,6 +682,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     const { id, action } = body;
     const reason = String(body.reason ?? "").trim().slice(0, 4000);
     if (action === "request_revision" && !reason) throw new ApiError(400, "comment_required");
+    const fields = await sampleFields(db, ctx.projectId);
     await db.tx(function* (q) {
       if ((yield q.get("SELECT id FROM decisions WHERE id = ? AND item_id = ? AND reviewer_id = ?", [id, itemId, ctx.actor.id])) as unknown) {
         return;
@@ -697,7 +697,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       const seen = new Set(body.basedOn ?? []);
       if (seen.size !== current.length || current.some((r) => !seen.has(r.id))) throw new ApiError(409, "changed_elsewhere");
 
-      const payload = action === "approve" ? toPiiPayload(readAnswer(body, parse<Item>(row), true)) : undefined;
+      const payload = action === "approve" ? toPiiPayload(readAnswer(body, parse<Item>(row), true, fields)) : undefined;
       const decision: Decision = {
         id,
         projectId: ctx.projectId,
@@ -725,6 +725,9 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     const state = c.req.query("state") ?? "";
     const label = c.req.query("label") ?? "";
     const split = c.req.query("split") ?? "";
+    const [tagId = "", ...rest] = (c.req.query("tag") ?? "").split("|");
+    const tagValue = rest.join("|"); // A dataset value may contain one itself.
+    const tagField = tagId ? (await sampleFields(db, ctx.projectId)).find((f) => f.id === tagId) : undefined;
     const search = (c.req.query("q") ?? "").trim().toLowerCase();
     const splits = await splitsOf(ctx.projectId);
     const where: string[] = ["i.project_id = ?"];
@@ -743,6 +746,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       where.push("LOWER(i.data_json) LIKE ? ESCAPE '!'");
       params.push(like(search));
     }
+    if (tagField && tagValue) {
+      const tagged = tagFilter(tagField, tagValue);
+      where.push(tagged.sql);
+      params.push(...tagged.params);
+    }
     if (state) {
       where.push("COALESCE(s.state, 'open') = ?");
       params.push(state);
@@ -751,7 +759,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     const from = state ? "items i LEFT JOIN state s ON s.item_id = i.id" : "items i";
     const head = state ? `WITH ${cte.sql} ` : "";
     const headParams = state ? cte.params : [];
-    const filtered = Boolean(state || label || search);
+    const filtered = Boolean(state || label || search || (tagField && tagValue));
     const total = filtered
       ? Number((await db.get<{ n: number }>(`${head}SELECT COUNT(*) AS n FROM ${from} WHERE ${where.join(" AND ")}`, [...headParams, ...params]))?.n ?? 0)
       : splits.filter((x) => !split || x.name === split).reduce((sum, x) => sum + x.count, 0);
@@ -818,11 +826,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
        ORDER BY r.item_id, r.created_at, r.id`,
       [ctx.projectId, ctx.minReviewers]
     );
-    const byItem = new Map<string, { need: number; answers: Array<{ actorId: string; at: string; guideline: number; answer: PiiAnswer }> }>();
+    const byItem = new Map<string, { need: number; answers: Array<{ actorId: string; at: string; guideline: number; seconds: number; answer: PiiAnswer }> }>();
     for (const r of rows) {
       const rev = parse<AnnotationRevision>(r);
       const entry = byItem.get(r.item_id) ?? { need: Math.max(Number(r.slots), ctx.minReviewers), answers: [] };
-      entry.answers.push({ actorId: rev.actorId, at: rev.createdAt, guideline: rev.guidelineVersion, answer: fromPiiPayload(rev.payload) });
+      entry.answers.push({ actorId: rev.actorId, at: rev.createdAt, guideline: rev.guidelineVersion, seconds: rev.seconds, answer: fromPiiPayload(rev.payload) });
       byItem.set(r.item_id, entry);
     }
     return byItem;
@@ -896,6 +904,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     });
   });
 
+  const api: VerifyApi = { db, route, audit, canManage, stillBlind };
+  registerThreadRoutes(api);
+  registerTagRoutes(api);
+  registerFormulaRoutes(api, firstAnswers);
+
   route("get", "/export", "project.export", async (c, ctx) => {
     await db.tx(function* (q) {
       yield* audit(q, ctx, "project.exported", null);
@@ -905,6 +918,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       [ctx.projectId]
     );
     const alias = new Map(ids.map((r, i) => [r.actor_id, `R${i + 1}`]));
+    const fields = (await sampleFields(db, ctx.projectId)).filter((f) => !f.archived);
     const encoder = new TextEncoder();
     let after = -1;
     const stream = new ReadableStream<Uint8Array>({
@@ -941,8 +955,9 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
           latest.set(rev.itemId, people);
         }
         const decisionOf = new Map(decs.map((d) => [parse<Decision>(d).itemId, parse<Decision>(d)]));
+        const tags = fields.some((f) => f.filledBy === "organizer") ? await organizerTags(db, rows.map((r) => r.id)) : new Map<string, TagValues>();
         const lines = rows.map((r) =>
-          exportLine(parse<Item>(r), stateOf.get(r.id) ?? "open", [...(latest.get(r.id)?.values() ?? [])], decisionOf.get(r.id), alias)
+          exportLine(parse<Item>(r), stateOf.get(r.id) ?? "open", [...(latest.get(r.id)?.values() ?? [])], decisionOf.get(r.id), alias, fields, tags.get(r.id))
         );
         controller.enqueue(encoder.encode(`${lines.join("\n")}\n`));
       }
@@ -961,7 +976,9 @@ function exportLine(
   state: VerifyState,
   revisions: AnnotationRevision[],
   decision: Decision | undefined,
-  alias: Map<string, string>
+  alias: Map<string, string>,
+  fields: SampleField[],
+  organizer: TagValues | undefined
 ): string {
   const original = originalEntities(item);
   const final = decision?.action === "approve" && decision.payload ? fromPiiPayload(decision.payload) : null;
@@ -971,8 +988,10 @@ function exportLine(
     ? sortEntities(final.entities).map((e) => known.get(entitiesKey([e])) ?? { ...e, mention_id: null, persona_id: null })
     : original;
   const answers = revisions.map((r) => ({ name: alias.get(r.actorId) ?? "R?", ...fromPiiPayload(r.payload) }));
+  const tags = { ...rowTags(fields, item, organizer), ...agreedTags(fields, final, answers) };
   return JSON.stringify({
     ...item.content,
+    ...readableTags(fields, tags),
     entities,
     masked_text: buildMaskedText(String(item.content.text ?? ""), entities),
     verification: {

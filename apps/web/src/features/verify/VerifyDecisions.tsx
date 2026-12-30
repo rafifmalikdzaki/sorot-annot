@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createId, type PiiAnswer } from "@sorot/core";
+import { createId, type PiiAnswer, type SampleField } from "@sorot/core";
 import { Button, Card } from "../../ui/primitives";
 import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask } from "./api";
 import { Diff } from "./RowPanel";
+import { TagInput } from "./Tags";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
 
 export function VerifyDecisions() {
   const { t } = useTranslation();
   const [tasks, setTasks] = useState<DecisionTask[] | null>(null);
+  const [fields, setFields] = useState<SampleField[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -16,11 +18,12 @@ export function VerifyDecisions() {
   const load = useCallback(async (after: number | null) => {
     setFailed(false);
     try {
-      const res = await verifyCall<{ tasks: DecisionTask[]; next: number | null }>(
+      const res = await verifyCall<{ tasks: DecisionTask[]; fields: SampleField[]; next: number | null }>(
         `/decisions${after === null ? "" : `?after=${after}`}`
       );
       setTasks((prev) => (after === null ? res.tasks : [...(prev ?? []), ...res.tasks]));
       setNext(res.next);
+      setFields(res.fields);
     } catch {
       setFailed(true);
     }
@@ -67,14 +70,14 @@ export function VerifyDecisions() {
             ))}
             {next !== null && <Button onClick={() => void load(next)}>{t("verify:decisionsMore")}</Button>}
           </div>
-          <DecisionView key={current.item.id} task={current} onDone={() => done(current.item.id)} onReload={() => void load(null)} />
+          <DecisionView key={current.item.id} task={current} fields={fields} onDone={() => done(current.item.id)} onReload={() => void load(null)} />
         </>
       )}
     </div>
   );
 }
 
-function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: () => void; onReload: () => void }) {
+function DecisionView({ task, fields, onDone, onReload }: { task: DecisionTask; fields: SampleField[]; onDone: () => void; onReload: () => void }) {
   const { t } = useTranslation();
   const [value, setValue] = useState<PiiAnswer>({ ...task.answers[0]!.answer, comment: "" });
   const [from, setFrom] = useState(task.answers[0]!.id);
@@ -84,7 +87,8 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
 
   const choose = (id: string, answer: PiiAnswer) => {
     setFrom(id);
-    setValue({ ...answer, comment: value.comment });
+    // The dataset has no reviewer tags, so starting from it keeps the ones chosen so far.
+    setValue({ ...answer, comment: value.comment, ...(answer.tags || !value.tags ? {} : { tags: value.tags }) });
   };
 
   const edit = (next: PiiAnswer) => {
@@ -140,6 +144,11 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
           </div>
         </Card>
         <Card>
+          {fields.map((f) => (
+            <div key={f.id} style={{ marginBottom: "14px" }}>
+              <TagInput field={{ ...f, required: false }} value={value.tags?.[f.id]} onChange={(v) => edit({ ...value, tags: { ...value.tags, [f.id]: v } })} />
+            </div>
+          ))}
           <PiiQuestions item={task.item} value={value} onChange={edit} />
           {error && (
             <div role="alert" style={{ marginTop: "12px", fontWeight: 600 }}>

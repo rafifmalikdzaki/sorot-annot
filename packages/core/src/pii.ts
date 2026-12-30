@@ -13,6 +13,10 @@ export interface PiiEntity {
   action: PiiAction;
 }
 
+export type TagValue = string | number | string[] | null;
+/** Sample tag values by tag id. */
+export type TagValues = Record<string, TagValue>;
+
 export interface PiiAnswer {
   entities: PiiEntity[];
   /** Were the dataset's original masks right? Null means not answered yet (drafts only). */
@@ -21,6 +25,8 @@ export interface PiiAnswer {
   /** Proposed replacement for a wrong sentence; empty when there is none. The original text never changes. */
   sentenceFix: string;
   comment: string;
+  /** Sample tags this person filled in. They describe the row, so they never count as a disagreement. */
+  tags?: TagValues;
 }
 
 export type PiiOutcome = "clean" | "changed" | "flagged";
@@ -106,7 +112,8 @@ export function toPiiPayload(answer: PiiAnswer): AnswerPayload[] {
     ...(answer.sentenceFix
       ? [{ type: "text" as const, name: "sentence_fix", text: answer.sentenceFix, links: [], origin: "human" as const }]
       : []),
-    ...(answer.comment ? [{ type: "text" as const, name: "comment", text: answer.comment, links: [], origin: "human" as const }] : [])
+    ...(answer.comment ? [{ type: "text" as const, name: "comment", text: answer.comment, links: [], origin: "human" as const }] : []),
+    ...(answer.tags && Object.keys(answer.tags).length > 0 ? [{ type: "sample_tags" as const, values: answer.tags }] : [])
   ];
 }
 
@@ -123,6 +130,8 @@ export function fromPiiPayload(payload: readonly AnswerPayload[]): PiiAnswer {
       answer.sentenceFix = p.text;
     } else if (p.type === "text" && p.name === "comment") {
       answer.comment = p.text;
+    } else if (p.type === "sample_tags") {
+      answer.tags = p.values;
     }
   }
   return answer;

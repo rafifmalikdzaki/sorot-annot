@@ -1,0 +1,41 @@
+{
+  "tab": "Diskusi",
+  "title": "Diskusikan baris ini",
+  "blind": "Tulisan orang lain muncul setelah kamu mengirim baris ini.",
+  "open": "Sekarang kamu bisa membaca dan membalas semua pesan di baris ini.",
+  "about": "Tentang",
+  "wholeRow": "seluruh baris",
+  "useWholeRow": "Untuk seluruh baris saja",
+  "placeholder": "Kenapa kamu ragu, atau aturan apa yang kurang?",
+  "sendAs": "Kirim sebagai:",
+  "kind": {
+    "tanya": "Tanya",
+    "alasan": "Alasan",
+    "usul_aturan": "Usul aturan"
+  },
+  "commentPart": "Diskusikan bagian ini",
+  "unsent": "Ada pesan yang belum dikirim. Kirim atau kosongkan dulu.",
+  "you": "Kamu",
+  "organizer": "Organizer",
+  "reviewer": "Reviewer {number}",
+  "reply": "Tulis balasan",
+  "send": "Balas",
+  "finish": "Tandai selesai",
+  "reopen": "Buka lagi",
+  "done": "Selesai",
+  "makeRule": "Jadikan aturan",
+  "dropRule": "Keluarkan dari draf",
+  "inGuideline": "Sudah di guideline",
+  "draftTitle": "Draf guideline versi berikutnya",
+  "draftBody": "Rapikan dulu kalimatnya. Reviewer belum melihat apa pun sampai kamu terbitkan.",
+  "ruleText": "Teks aturan",
+  "publish": "Terbitkan guideline baru",
+  "published": "Sudah terbit. Reviewer mendapatkannya saat membuka Sorot lagi.",
+  "show": {
+    "open": "Terbuka",
+    "done": "Selesai",
+    "all": "Semua"
+  },
+  "none": "Belum ada diskusi. Reviewer bisa memulainya sambil melabeli.",
+  "noneDone": "Belum ada yang ditandai selesai."
+}

@@ -3,8 +3,11 @@ import { useTranslation } from "react-i18next";
 import { formatNumber } from "@sorot/i18n";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { STATE_COLOR, type LabelCounts, type RowPage, type RowState, type Summary } from "./api";
+import type { TagValue } from "@sorot/core";
+import { STATE_COLOR, errorKey, verifyCall, type LabelCounts, type RowPage, type RowState, type Summary } from "./api";
 import { MarkedText, RowPanel, useLabelColors } from "./RowPanel";
+import { TagInput, VerifyTags } from "./Tags";
+import { Tabs } from "../../ui/Tabs";
 import { useLoaded } from "./useLoaded";
 
 const STATES = ["verified", "decision", "open"] as const;
@@ -17,10 +20,85 @@ function pageList(page: number, pages: number): Array<number | null> {
 
 export function VerifyData() {
   const { t } = useTranslation();
+  const [tab, setTab] = useState<"rows" | "tags">("rows");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <Tabs
+        label={t("nav:data")}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "rows" as const, name: t("tags:rowsTab") },
+          { key: "tags" as const, name: t("tags:title") }
+        ]}
+      />
+      {tab === "rows" ? <Rows /> : <VerifyTags />}
+    </div>
+  );
+}
+
+/** Gives every row on this page the same organizer tag. */
+function TagPage({ itemIds, onDone }: { itemIds: string[]; onDone: () => void }) {
+  const { t } = useTranslation();
+  const fields = useSampleFields().filter((f) => f.filledBy === "organizer");
+  const [fieldId, setFieldId] = useState("");
+  const [value, setValue] = useState<TagValue>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const field = fields.find((f) => f.id === fieldId);
+  if (fields.length === 0) return null;
+  const apply = async () => {
+    try {
+      await verifyCall("/tags", { itemIds, fieldId, value });
+      setNote(t("tags:applied", { count: itemIds.length }));
+      onDone();
+    } catch (err) {
+      setNote(t(errorKey(err)));
+    }
+  };
+  return (
+    <details>
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>{t("tags:pageTitle")}</summary>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "end", marginTop: "8px" }}>
+        <select
+          className="sorot-input"
+          style={{ width: "auto", maxWidth: "100%" }}
+          aria-label={t("tags:pageTitle")}
+          value={fieldId}
+          onChange={(e) => {
+            setFieldId(e.target.value);
+            setValue(null);
+            setNote(null);
+          }}
+        >
+          <option value="">{t("tags:pickTag")}</option>
+          {fields.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        {field && <TagInput field={field} value={value} onChange={setValue} />}
+        <Button disabled={!field || value === null || itemIds.length === 0} onClick={() => void apply()}>
+          {t("tags:apply", { count: itemIds.length })}
+        </Button>
+        {note && <span role="status">{note}</span>}
+      </div>
+    </details>
+  );
+}
+
+function useSampleFields() {
+  const labelSets = useAppStore((s) => s.labelSets);
+  return (labelSets[labelSets.length - 1]?.sampleFields ?? []).filter((f) => !f.archived);
+}
+
+function Rows() {
+  const { t } = useTranslation();
   const locale = useAppStore((s) => s.locale);
   const colors = useLabelColors();
   const [typed, setTyped] = useState("");
-  const [query, setQuery] = useState({ q: "", split: "", state: "" as RowState | "", label: "", page: 1 });
+  const [query, setQuery] = useState({ q: "", split: "", state: "" as RowState | "", label: "", tag: "", page: 1 });
+  const filterable = useSampleFields().filter((f) => f.options.length > 0);
   const [picked, setPicked] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
   const num = (n: number) => formatNumber(n, locale);
@@ -49,7 +127,7 @@ export function VerifyData() {
   const total = summary?.total ?? 0;
   const labels = counts?.labels ?? [];
   const most = labels[0]?.n ?? 1;
-  const active = query.q || query.split || query.state || query.label;
+  const active = query.q || query.split || query.state || query.label || query.tag;
 
   return (
     <div ref={top} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -100,17 +178,39 @@ export function VerifyData() {
             </option>
           ))}
         </select>
+        {filterable.length > 0 && (
+          <select
+            className="sorot-input"
+            style={{ width: "auto", maxWidth: "100%" }}
+            aria-label={t("tags:title")}
+            value={query.tag}
+            onChange={(e) => filter({ tag: e.target.value })}
+          >
+            <option value="">{t("tags:anyTag")}</option>
+            {filterable.map((f) => (
+              <optgroup key={f.id} label={f.name}>
+                {f.options.map((o) => (
+                  <option key={o.id} value={`${f.id}|${o.id}`}>
+                    {o.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        )}
         {active && (
           <Button
             onClick={() => {
               setTyped("");
-              setQuery({ q: "", split: "", state: "", label: "", page: 1 });
+              setQuery({ q: "", split: "", state: "", label: "", tag: "", page: 1 });
             }}
           >
             {t("verify:clearFilters")}
           </Button>
         )}
       </div>
+
+      <TagPage itemIds={data?.items.map((i) => i.id) ?? []} onDone={() => void reload()} />
 
       {!shown ? (
         <Card>

@@ -1,0 +1,62 @@
+{
+  "title": "Rumus sendiri",
+  "language": {
+    "lod": "Rumus",
+    "latex": "LaTeX"
+  },
+  "startFrom": "Mulai dari contoh:",
+  "example": {
+    "gap": "Selisih dari rata-rata project",
+    "share": "Porsi baris yang beda",
+    "kappaMask": "Kappa untuk masker",
+    "alphaSentence": "Alpha untuk kalimat",
+    "slow": "Waktu baris yang beda",
+    "cost": "Biaya salah",
+    "kappa": "Kappa",
+    "alpha": "Alpha",
+    "perSecond": "Beda per detik"
+  },
+  "name": "Nama metrik",
+  "formula": "Rumus",
+  "problem": "Rumus ini belum jalan:",
+  "save": "Simpan",
+  "saveAgain": "Simpan perubahan",
+  "fixedHint": "FIXED melihat seluruh project, walaupun grafiknya dipecah.",
+  "insert": "Sisipkan",
+  "columnsTitle": "Arti tiap kolom",
+  "column": {
+    "beda": "1 kalau dua orang berbeda, 0 kalau sama",
+    "jenis": "Jenis bedanya: agree, label, mark, boundary, atau answer",
+    "detik": "Rata-rata detik yang dipakai dua orang",
+    "A": "Hasil orang pertama: clean, changed, atau flagged",
+    "B": "Hasil orang kedua",
+    "masker_A": "Orang pertama: apakah maskernya benar, yes atau no",
+    "masker_B": "Orang kedua: apakah maskernya benar",
+    "kalimat_A": "Orang pertama: apakah kalimatnya benar",
+    "kalimat_B": "Orang kedua: apakah kalimatnya benar",
+    "guideline": "Versi guideline yang dipakai",
+    "bagian": "Bagian dataset: test atau train"
+  },
+  "projectData": "Project ini",
+  "sampleData": "Data contoh",
+  "usingProject": "Baris yang diperiksa dua orang: {count}",
+  "usingSample": "Ini baris karangan, bukan project kamu.",
+  "notEnough": "Baris yang diperiksa dua orang: {count}. Butuh {min}, jadi sementara ini yang tampil baris karangan.",
+  "splitBy": "Pecah per",
+  "by": {
+    "all": "Semua",
+    "guideline": "Guideline",
+    "bagian": "Bagian"
+  },
+  "rows": "Baris: {count}",
+  "fewRows": "Cuma {count} baris, belum bisa dipercaya",
+  "between": "Kemungkinan antara {low} dan {high}",
+  "noValue": "Tanda strip berarti tidak ada yang bisa dihitung untuk kelompok itu.",
+  "legend": "Titik: hasil. Kuning: rentang 95% dari 200 kali pengambilan ulang baris.",
+  "noTag": "Tanpa tag",
+  "saved": "Metrik tersimpan",
+  "savedNone": "Belum ada yang disimpan.",
+  "remove": "Hapus {name}",
+  "removed": "Dihapus: {name}.",
+  "undo": "Kembalikan"
+}

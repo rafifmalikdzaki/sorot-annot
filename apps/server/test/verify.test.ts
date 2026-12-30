@@ -358,4 +358,162 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect((await admin.call("POST", `${base}/release`, { userId: ani.id })).body.released).toBe(4);
     expect(await next(budi)).toHaveLength(4);
   });
+
+  const comment = (body: string, extra: Record<string, unknown> = {}) => ({ id: createId(), commentId: createId(), kind: "tanya", body, segment: { start: 0, end: 4 }, ...extra });
+  const threadsOf = async (u: TestUser, itemId: string) => u.call("GET", `${base}/items/${itemId}/threads`);
+
+  it("hides comments, counts and names from anyone who has not answered the row", async () => {
+    await setup(1, 1);
+    const cici = await srv.member(pid, "reviewer", "cici");
+    const [mine] = await next(ani);
+    const [theirs] = await next(budi);
+    const id = mine.item.id;
+    const first = comment("Apakah ini PII?");
+    expect((await ani.call("POST", `${base}/items/${id}/threads`, first)).status).toBe(200);
+    expect((await ani.call("POST", `${base}/items/${id}/threads`, first)).status).toBe(200); // Retried.
+    expect((await threadsOf(ani, id)).body.threads).toHaveLength(1);
+
+    // Budi holds the row but has not answered; Cici does not hold it.
+    expect((await threadsOf(budi, id)).body).toEqual({ blind: true, threads: [] });
+    expect((await budi.call("GET", `${base}/threads?show=all`)).body).toEqual({ open: 0, threads: [] });
+    expect((await budi.call("POST", `${base}/threads/${first.id}/comments`, { id: createId(), body: "x" })).status).toBe(404);
+    expect((await threadsOf(cici, id)).status).toBe(404);
+    expect((await cici.call("POST", `${base}/items/${id}/threads`, comment("x"))).status).toBe(404);
+    expect((await cici.call("GET", `${base}/threads?show=all`)).body.threads).toEqual([]);
+    for (const u of [budi, cici]) {
+      const old = await u.call("GET", `/api/store/projects/${pid}/threads`);
+      expect(old.status).toBe(409);
+      expect(old.text).not.toContain("PII?");
+    }
+    expect((await ani.call("PUT", `/api/store/threads/${first.id}`, { id: first.id, projectId: pid, itemId: id, rule: { version: 9 }, comments: [] })).status).toBe(409);
+
+    await submit(budi, theirs);
+    const seen = (await threadsOf(budi, id)).body;
+    expect(seen).toMatchObject({ blind: false, threads: [{ segment: { start: 0, end: 4 }, comments: [{ body: "Apakah ini PII?", mine: false, who: null, number: 1 }] }] });
+    expect(JSON.stringify(seen)).not.toMatch(new RegExp(`ani|${ani.id}`));
+    expect((await threadsOf(admin, id)).body.threads[0].comments[0].who).toBe("ani");
+  });
+
+  it("does not show other people's answers on rows a reviewer may still be given", async () => {
+    await setup(1, 1);
+    const [mine] = await next(ani);
+    await submit(ani, mine, { sentenceOk: false, comment: "rahasia" });
+    expect((await budi.call("GET", `/api/store/projects/${pid}/revisions`)).body).toEqual([]);
+    expect((await ani.call("GET", `/api/store/projects/${pid}/revisions`)).body).toHaveLength(1);
+  });
+
+  it("keeps every reply sent at once, and lets only the asker or an organizer finish a thread", async () => {
+    await setup(1, 1);
+    for (const u of [ani, budi]) await submit(u, (await next(u))[0]);
+    const { id } = (await admin.call("GET", `${base}/items`)).body.items[0];
+    const first = comment("Satu");
+    await ani.call("POST", `${base}/items/${id}/threads`, first);
+    await Promise.all([ani, budi, admin, ani, budi].map((u, i) => u.call("POST", `${base}/threads/${first.id}/comments`, { id: createId(), body: `balasan ${i}` })));
+    expect((await threadsOf(ani, id)).body.threads[0].comments).toHaveLength(6);
+    expect((await budi.call("POST", `${base}/threads/${first.id}/done`, { done: true })).status).toBe(403);
+    expect((await ani.call("POST", `${base}/threads/${first.id}/done`, { done: true })).status).toBe(200);
+    expect((await budi.call("GET", `${base}/threads`)).body).toMatchObject({ open: 0, threads: [] });
+    expect((await budi.call("GET", `${base}/threads?show=done`)).body.threads).toHaveLength(1);
+  });
+
+  it("changes the guideline only when an organizer publishes the picked rules", async () => {
+    await setup(0, 1);
+    const [task] = await next(ani);
+    const first = comment("Kode pesanan selalu ditutup.", { kind: "usul_aturan" });
+    await ani.call("POST", `${base}/items/${task.item.id}/threads`, first);
+    expect((await ani.call("POST", `${base}/threads/${first.id}/rule`, { rule: true })).status).toBe(403);
+    await admin.call("POST", `${base}/threads/${first.id}/rule`, { rule: true });
+    const guidelines = async () => (await ani.call("GET", `/api/store/projects/${pid}/guidelines`)).body as any[];
+    const before = await guidelines();
+    expect((await admin.call("GET", `${base}/guideline-draft`)).body.rules).toEqual([{ id: first.id, text: "Kode pesanan selalu ditutup." }]);
+    const version = before.at(-1)?.version ?? 0;
+    const send = (v: number) => admin.call("POST", `${base}/guideline`, { version: v, rules: [{ id: first.id, text: "Kode pesanan ditutup." }] });
+    expect((await send(version + 5)).status).toBe(409);
+    expect((await send(version)).status).toBe(200);
+    const after = await guidelines();
+    expect(after).toHaveLength(before.length + 1);
+    expect(after.at(-1).markdown).toContain("- Kode pesanan ditutup.");
+    expect((await admin.call("GET", `${base}/guideline-draft`)).body.rules).toEqual([]);
+  });
+
+  const field = (extra: Record<string, unknown> = {}) => ({
+    id: createId(), name: "Kesulitan", kind: "one", filledBy: "annotator", required: true,
+    options: [{ id: createId(), name: "Mudah" }, { id: createId(), name: "Sulit" }], ...extra
+  });
+
+  it("adds tags without changing the state of answers given before", async () => {
+    await setup(1, 2);
+    const [a1, a2] = await next(ani);
+    const mine = await next(budi);
+    await submit(ani, a1);
+    await submit(ani, a2, { sentenceOk: false, comment: "aneh" });
+    await submit(budi, mine.find((x) => x.item.id === a2.item.id));
+    const tag = field();
+    expect((await ani.call("POST", `${base}/fields`, { field: tag })).status).toBe(403);
+    expect((await admin.call("POST", `${base}/fields`, { field: tag })).status).toBe(200);
+
+    const again = (await budi.call("GET", `${base}/tasks?ids=${a1.item.id}`)).body;
+    expect(again.fields).toMatchObject([{ name: "Kesulitan", required: true }]);
+    expect((await submit(budi, again.tasks[0])).body.error).toBe("tags_required");
+    expect((await submit(budi, again.tasks[0], { tags: { [tag.id]: "bukan pilihan" } })).body.error).toBe("bad_tag");
+    expect((await submit(budi, again.tasks[0], { tags: { [tag.id]: tag.options[1]!.id, asing: "x" } })).status).toBe(200);
+    // The same marks and verdict still agree, although only one of them filled in the tag.
+    expect(await summary()).toMatchObject({ verified: 1, decision: 1 });
+
+    // Answers from before the tag can still be settled.
+    const [open] = (await admin.call("GET", `${base}/decisions`)).body.tasks;
+    const res = await admin.call("POST", `${base}/items/${open.item.id}/decision`, {
+      ...open.answers[0].answer, id: createId(), action: "approve", basedOn: open.answers.map((x: any) => x.id)
+    });
+    expect(res.status).toBe(200);
+    const found = async (value: string) => (await admin.call("GET", `${base}/items?tag=${encodeURIComponent(`${tag.id}|${value}`)}`)).body.total;
+    expect([await found(tag.options[1]!.id), await found(tag.options[0]!.id)]).toEqual([1, 0]);
+  });
+
+  it("fills tags from the dataset and by organizers, archives choices, and exports readable columns", async () => {
+    await setup(0, 3);
+    const wave = field({ name: "Gelombang", filledBy: "organizer", required: false });
+    await admin.call("POST", `${base}/fields`, { field: wave });
+    const data = await admin.call("POST", `${base}/fields`, { field: field({ id: "dataset:domain", name: "Bidang", filledBy: "dataset", required: false, options: [] }) });
+    expect(data.body.labelSet.sampleFields[1]).toMatchObject({ id: "dataset:domain", kind: "one", options: [{ id: "ecommerce" }] });
+    const items = (await admin.call("GET", `${base}/items`)).body.items;
+    const fill = (value: unknown) => admin.call("POST", `${base}/tags`, { itemIds: [items[0].id, items[1].id], fieldId: wave.id, value });
+    expect((await ani.call("POST", `${base}/tags`, { itemIds: [items[0].id], fieldId: wave.id, value: wave.options[0]!.id })).status).toBe(403);
+    await fill(wave.options[0]!.id);
+    expect((await fill(wave.options[1]!.id)).status).toBe(200);
+    const total = async (id: string, value: string) => (await admin.call("GET", `${base}/items?tag=${encodeURIComponent(`${id}|${value}`)}`)).body.total;
+    expect([await total(wave.id, wave.options[0]!.id), await total(wave.id, wave.options[1]!.id), await total("dataset:domain", "ecommerce")]).toEqual([0, 2, 3]);
+
+    expect((await admin.call("POST", `${base}/fields`, { field: { ...wave, kind: "text" } })).body.error).toBe("tag_form_fixed");
+    const less = await admin.call("POST", `${base}/fields`, { field: { ...wave, options: [wave.options[0]] } });
+    expect(less.body.labelSet.sampleFields[0].options).toMatchObject([{ name: "Mudah", archived: false }, { name: "Sulit", archived: true }]);
+    const lines = (await admin.call("GET", `${base}/export`)).text.trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.map((l) => l.tag_gelombang)).toEqual(["Sulit", "Sulit", undefined]);
+    expect(lines.every((l) => l.tag_bidang === "ecommerce")).toBe(true);
+
+    // A tag kept from reviewers does not reach them.
+    await admin.call("POST", `${base}/fields`, { field: { ...wave, visibleToAnnotator: false } });
+    const [task] = await next(ani);
+    expect(JSON.stringify(task.tags)).not.toContain(wave.id);
+    expect((await ani.call("GET", `/api/store/projects/${pid}/sample-field-revisions`)).status).toBe(409);
+  });
+
+  it("gives formulas anonymous finished pairs, and saves formulas for organizers only", async () => {
+    await setup(1, 2);
+    const [a1, a2] = await next(ani);
+    const mine = await next(budi);
+    await submit(ani, a1);
+    await submit(budi, mine.find((x) => x.item.id === a1.item.id), { sentenceOk: false, comment: "aneh" });
+    await submit(ani, a2);
+    const pairs = await admin.call("GET", `${base}/pairs`);
+    expect(pairs.body.rows).toHaveLength(1);
+    expect(pairs.body.rows[0]).toMatchObject({ beda: 1, jenis: "answer", detik: 5, bagian: "test" });
+    expect([pairs.body.rows[0].A, pairs.body.rows[0].B].sort()).toEqual(["clean", "flagged"]);
+    expect(pairs.text).not.toMatch(/ani|budi|ZX-|Sari/);
+    expect((await ani.call("GET", `${base}/pairs`)).status).toBe(403);
+    const formula = { id: createId(), name: "Selisih", language: "lod", source: "AVG([beda])" };
+    expect((await ani.call("POST", `${base}/formulas`, { formula })).status).toBe(403);
+    expect((await admin.call("POST", `${base}/formulas`, { formula })).body.project.formulas).toMatchObject([{ name: "Selisih" }]);
+    expect((await admin.call("POST", `${base}/formulas`, { remove: formula.id })).body.project.formulas).toEqual([]);
+  });
 });

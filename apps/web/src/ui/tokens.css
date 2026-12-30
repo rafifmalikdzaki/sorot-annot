@@ -1072,3 +1072,137 @@ button.sorot-tile:hover {
   margin-bottom: 4px;
   color: var(--sorot-muted);
 }
+
+.sorot-noted {
+  text-decoration: underline 2px var(--sorot-ink);
+  text-underline-offset: 5px;
+}
+
+.sorot-note::after {
+  content: attr(data-n);
+  display: inline-block;
+  min-width: 18px;
+  margin: 0 3px;
+  padding: 0 4px;
+  border-radius: 9px 9px 9px 0;
+  background: var(--sorot-ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  vertical-align: super;
+}
+
+.sorot-quote {
+  padding: 1px 6px;
+  background: var(--sorot-label-3);
+  color: var(--sorot-ink);
+  overflow-wrap: anywhere;
+}
+
+.sorot-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--sorot-border);
+}
+
+.sorot-tag-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .sorot-tag-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sorot-code,
+.sorot-snippet,
+.sorot-columns dt {
+  font-family: ui-monospace, monospace;
+}
+
+.sorot-snippet {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--sorot-border);
+  border-radius: 6px;
+  background: var(--sorot-surface);
+  color: var(--sorot-ink);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.sorot-columns > div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.sorot-range-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 110px) minmax(0, 1fr) 64px;
+  gap: 14px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.sorot-range-row small {
+  display: block;
+}
+
+.sorot-range-value {
+  font-size: 20px;
+  text-align: right;
+}
+
+.sorot-range {
+  position: relative;
+  height: 16px;
+  background: linear-gradient(var(--sorot-border), var(--sorot-border)) center / 100% 2px no-repeat;
+}
+
+.sorot-range i {
+  position: absolute;
+}
+
+.sorot-range i[data-zero] {
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: var(--sorot-border);
+}
+
+.sorot-range i[data-range] {
+  top: 3px;
+  bottom: 3px;
+  min-width: 4px;
+  border-radius: 5px;
+  background: var(--sorot-active);
+}
+
+.sorot-range i[data-dot] {
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 50%;
+  background: var(--sorot-ink);
+}
+
+.sorot-range-ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 78px 10px 124px;
+  font-size: 13px;
+}

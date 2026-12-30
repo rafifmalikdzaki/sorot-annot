@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BENIGN_LABEL, entitiesKey, toCodePoints, type PiiAnswer, type PiiEntity } from "@sorot/core";
+import { BENIGN_LABEL, entitiesKey, toCodePoints, type PiiAnswer, type PiiEntity, type SampleField, type TagValue } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { formatTime } from "../auth/LoginAndActivity";
-import { STATE_COLOR, type RowDetail } from "./api";
+import { STATE_COLOR, errorKey, verifyCall, type RowDetail, type ThreadView } from "./api";
+import { RowThreads } from "./Discussion";
+import { RowTags, TagInput, reviewerFields, tagText } from "./Tags";
 import { useLoaded } from "./useLoaded";
 
 export function useLabelColors(): Map<string, string> {
@@ -62,11 +64,39 @@ export function Diff({ original, answer }: { original: readonly PiiEntity[]; ans
   );
 }
 
+/** One organizer tag. Saves when asked, so typing does not store every letter. */
+function OrganizerTag({ itemId, field, value, onSaved }: { itemId: string; field: SampleField; value: TagValue; onSaved: () => void }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<TagValue>(value);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setError(null);
+    try {
+      await verifyCall("/tags", { itemIds: [itemId], fieldId: field.id, value: draft });
+      onSaved();
+    } catch (err) {
+      setError(t(errorKey(err)));
+    }
+  };
+  return (
+    <div>
+      <TagInput field={field} value={draft} onChange={setDraft} />
+      {JSON.stringify(draft) !== JSON.stringify(value) && (
+        <div style={{ marginTop: "6px" }}>
+          <Button onClick={() => void save()}>{t("tags:saveValue")}</Button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
 /** Everything known about one row: the text, what each person answered, and the decision. */
 export function RowPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const { t } = useTranslation();
   const colors = useLabelColors();
-  const { data, failed } = useLoaded<RowDetail>(`/items/${id}`);
+  const { data, failed, reload } = useLoaded<RowDetail>(`/items/${id}`);
+  const talk = useLoaded<{ blind: boolean; threads: ThreadView[] }>(`/items/${id}/threads`);
   return (
     <Card className="sorot-row-panel">
       <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
@@ -93,6 +123,10 @@ export function RowPanel({ id, onClose }: { id: string; onClose: () => void }) {
               ))}
             </div>
           )}
+          <RowTags fields={data.fields.filter((f) => f.filledBy === "dataset")} tags={data.tags} />
+          {data.fields.filter((f) => f.filledBy === "organizer").map((f) => (
+            <OrganizerTag key={`${f.id}:${JSON.stringify(data.tags[f.id] ?? null)}`} itemId={id} field={f} value={data.tags[f.id] ?? null} onSaved={() => void reload()} />
+          ))}
           {data.blind && <p style={{ fontWeight: 600 }}>{t("verify:blindRow")}</p>}
           {!data.blind && data.answers.length === 0 && <p>{t("verify:noAnswers")}</p>}
           {data.answers.map((a) => (
@@ -108,6 +142,11 @@ export function RowPanel({ id, onClose }: { id: string; onClose: () => void }) {
               <Diff original={data.original} answer={a.answer} />
               {a.answer.sentenceFix && <p>{t("verify:proposed", { text: a.answer.sentenceFix })}</p>}
               {a.answer.comment && <p>“{a.answer.comment}”</p>}
+              {reviewerFields(data.fields).filter((f) => a.answer.tags?.[f.id]).map((f) => (
+                <p key={f.id} style={{ fontSize: "14px" }}>
+                  {f.name}: <strong>{tagText(f, a.answer.tags![f.id]!)}</strong>
+                </p>
+              ))}
             </div>
           ))}
           {data.decision && (
@@ -120,6 +159,7 @@ export function RowPanel({ id, onClose }: { id: string; onClose: () => void }) {
               {data.decision.reason && <p>“{data.decision.reason}”</p>}
             </div>
           )}
+          <RowThreads itemId={id} text={data.text} list={talk.data} range={null} onRange={() => undefined} onChanged={() => void talk.reload()} />
         </div>
       )}
     </Card>

@@ -10,6 +10,8 @@ import {
   cohenKappa,
   cuboidIoU3D,
   dawidSkene,
+  compileFormula,
+  evaluateByGroup,
   evaluateFormula,
   eventF1,
   fleissKappa,
@@ -136,5 +138,50 @@ describe("@sorot/metrics golden fixture parity (tol 1e-6)", () => {
     expect(latex.defined && latex.value).toBeCloseTo(0.6, 6);
 
     expect(() => evaluateFormula("\\bogus{x}", rows, "latex")).toThrow(FormulaError);
+  });
+});
+
+describe("formulas on groups", () => {
+  // v1 differs in 28 of 100 rows, v2 in none: 0.14 above and below the project's 0.14.
+  const rows = Array.from({ length: 200 }, (_, i) => ({ guideline: i < 100 ? "v1" : "v2", beda: i < 28 ? 1 : 0, A: i % 3 ? "x" : "y", B: i < 28 ? "z" : i % 3 ? "x" : "y" }));
+  const [v1, v2] = ["v1", "v2"].map((g) => rows.filter((r) => r.guideline === g)) as [typeof rows, typeof rows];
+  const cols = ["guideline", "beda", "A", "B"];
+
+  it("keeps FIXED on the whole project while the group changes", () => {
+    const run = compileFormula("AVG([beda]) - {FIXED : AVG([beda])}", cols);
+    expect(run(v1, rows).value).toBeCloseTo(0.14);
+    expect(run(v2, rows).value).toBeCloseTo(-0.14);
+    expect(run(rows, rows).value).toBeCloseTo(0);
+    expect(compileFormula("{FIXED [guideline] : AVG([beda])}", cols)(v2, rows).value).toBe(0);
+    expect(compileFormula("SUM([beda] - {FIXED : AVG([beda])})", cols)(v1, rows).value).toBeCloseTo(14);
+  });
+
+  it("gives each group a value and a range around it", () => {
+    const [a, b] = evaluateByGroup("AVG([beda]) - {FIXED : AVG([beda])}", rows, cols, { by: "guideline" });
+    expect([a!.name, a!.n, b!.name, b!.n]).toEqual(["v1", 100, "v2", 100]);
+    expect(a!.range![0]).toBeLessThan(0.14);
+    expect(a!.range![1]).toBeGreaterThan(0.14);
+    expect(b!.range![1]).toBeLessThan(0);
+  });
+
+  it("offers alpha and Fleiss, in LaTeX too", () => {
+    const alpha = compileFormula("ALPHA([A], [B])", cols)(rows);
+    expect(alpha.defined).toBe(true);
+    expect(compileFormula("\\alpha", cols, "latex")(rows)).toEqual(alpha);
+    expect(compileFormula("FLEISS([A], [B])", cols)(rows).value).toBeLessThan(1);
+  });
+
+  it("names a wrong column or function before running, and refuses what it cannot do", () => {
+    expect(() => compileFormula("KAPPA([A], [C])", cols)).toThrow(/Unknown column "\[C\]"/);
+    expect(() => compileFormula("KAPA([A], [B])", cols)).toThrow(/Unknown function "KAPA"/);
+    expect(() => compileFormula("{EXCLUDE [A] : AVG([beda])}", cols)).toThrow(/not supported/);
+  });
+
+  it("works out a fixed part once, not once per row", () => {
+    const many = Array.from({ length: 4000 }, (_, i) => rows[i % 200]!);
+    const run = compileFormula("AVG([beda] - {FIXED [guideline] : AVG([beda])})", cols);
+    const t = Date.now();
+    for (let i = 0; i < 20; i += 1) run(many, many);
+    expect(Date.now() - t).toBeLessThan(2000);
   });
 });

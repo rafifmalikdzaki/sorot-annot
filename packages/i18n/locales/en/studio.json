@@ -1,0 +1,62 @@
+{
+  "title": "Own formula",
+  "language": {
+    "lod": "Formula",
+    "latex": "LaTeX"
+  },
+  "startFrom": "Start from an example:",
+  "example": {
+    "gap": "Gap from the project average",
+    "share": "Share of rows that differ",
+    "kappaMask": "Kappa for masks",
+    "alphaSentence": "Alpha for sentences",
+    "slow": "Time on rows that differ",
+    "cost": "Cost of mistakes",
+    "kappa": "Kappa",
+    "alpha": "Alpha",
+    "perSecond": "Differences per second"
+  },
+  "name": "Name of this measure",
+  "formula": "Formula",
+  "problem": "This formula doesn't work yet:",
+  "save": "Save",
+  "saveAgain": "Save changes",
+  "fixedHint": "FIXED looks at the whole project, even when the chart is split.",
+  "insert": "Insert",
+  "columnsTitle": "What each column means",
+  "column": {
+    "beda": "1 when the two people differ, 0 when they agree",
+    "jenis": "How they differ: agree, label, mark, boundary or answer",
+    "detik": "Average seconds the two people spent",
+    "A": "First person's result: clean, changed or flagged",
+    "B": "Second person's result",
+    "masker_A": "First person: were the masks right, yes or no",
+    "masker_B": "Second person: were the masks right",
+    "kalimat_A": "First person: was the sentence right",
+    "kalimat_B": "Second person: was the sentence right",
+    "guideline": "Guideline version used",
+    "bagian": "Part of the dataset: test or train"
+  },
+  "projectData": "This project",
+  "sampleData": "Example data",
+  "usingProject": "Rows two people have checked: {count}",
+  "usingSample": "These are invented rows, not your project.",
+  "notEnough": "Rows checked by two people: {count}. This needs {min}, so for now it shows invented rows.",
+  "splitBy": "Split by",
+  "by": {
+    "all": "All",
+    "guideline": "Guideline",
+    "bagian": "Part"
+  },
+  "rows": "Rows: {count}",
+  "fewRows": "Only {count} rows, so not reliable",
+  "between": "Probably between {low} and {high}",
+  "noValue": "A dash means there is nothing to calculate for that group.",
+  "legend": "Dot: the result. Yellow: where it falls 95% of the time when the rows are drawn again 200 times.",
+  "noTag": "No tag",
+  "saved": "Saved measures",
+  "savedNone": "Nothing saved yet.",
+  "remove": "Remove {name}",
+  "removed": "Removed: {name}.",
+  "undo": "Put it back"
+}

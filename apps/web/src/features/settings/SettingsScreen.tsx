@@ -110,7 +110,8 @@ export function SettingsScreen() {
           { key: "labels" as const, name: t("settings:tabLabels") },
           ...(isVerify ? [{ key: "signoff" as const, name: t("verify:signOffTab") }] : []),
           { key: "guideline" as const, name: t("settings:tabGuideline") },
-          { key: "tags" as const, name: t("settings:tabTags") },
+          // Verification projects set these up on the Data page.
+          ...(isVerify ? [] : [{ key: "tags" as const, name: t("settings:tabTags") }]),
           { key: "template" as const, name: t("settings:tabTemplate") },
           { key: "team" as const, name: t("settings:tabTeam") },
           { key: "webhooks" as const, name: t("settings:tabWebhooks") },

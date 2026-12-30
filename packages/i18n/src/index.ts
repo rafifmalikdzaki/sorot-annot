@@ -12,6 +12,9 @@ import idResults from "../locales/id/results.json" with { type: "json" };
 import idReview from "../locales/id/review.json" with { type: "json" };
 import idSettings from "../locales/id/settings.json" with { type: "json" };
 import idVerify from "../locales/id/verify.json" with { type: "json" };
+import idDiscuss from "../locales/id/discuss.json" with { type: "json" };
+import idTags from "../locales/id/tags.json" with { type: "json" };
+import idStudio from "../locales/id/studio.json" with { type: "json" };
 import idMetrics from "../locales/id/metrics.json" with { type: "json" };
 import idWork from "../locales/id/work.json" with { type: "json" };
 
@@ -26,6 +29,9 @@ import enResults from "../locales/en/results.json" with { type: "json" };
 import enReview from "../locales/en/review.json" with { type: "json" };
 import enSettings from "../locales/en/settings.json" with { type: "json" };
 import enVerify from "../locales/en/verify.json" with { type: "json" };
+import enDiscuss from "../locales/en/discuss.json" with { type: "json" };
+import enTags from "../locales/en/tags.json" with { type: "json" };
+import enStudio from "../locales/en/studio.json" with { type: "json" };
 import enMetrics from "../locales/en/metrics.json" with { type: "json" };
 import enWork from "../locales/en/work.json" with { type: "json" };
 
@@ -45,7 +51,10 @@ export const RESOURCES = {
     auth: idAuth,
     errors: idErrors,
     verify: idVerify,
-    metrics: idMetrics
+    metrics: idMetrics,
+    discuss: idDiscuss,
+    tags: idTags,
+    studio: idStudio
   },
   en: {
     common: enCommon,
@@ -60,7 +69,10 @@ export const RESOURCES = {
     auth: enAuth,
     errors: enErrors,
     verify: enVerify,
-    metrics: enMetrics
+    metrics: enMetrics,
+    discuss: enDiscuss,
+    tags: enTags,
+    studio: enStudio
   }
 } as const;
 
@@ -79,7 +91,10 @@ const NAMESPACES: Namespace[] = [
   "auth",
   "errors",
   "verify",
-  "metrics"
+  "metrics",
+  "discuss",
+  "tags",
+  "studio"
 ];
 
 export function detectInitialLocale(
