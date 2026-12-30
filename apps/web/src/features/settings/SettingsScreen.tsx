@@ -7,6 +7,9 @@ import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
+import { Tabs } from "../../ui/Tabs";
+import { PeoplePanel } from "./PeoplePanel";
+
 const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
 
 export function SettingsScreen() {
@@ -68,7 +71,7 @@ export function SettingsScreen() {
     ]);
   };
 
-  const handleSaveTemplate = () => {
+  const handleSaveTemplate = async () => {
     try {
       const parsed: unknown = JSON.parse(tplJson);
       const res = validateTemplate(parsed);
@@ -76,7 +79,7 @@ export function SettingsScreen() {
         setTplMsg(res.errors.map((e) => `${e.path}: ${e.message} (${e.fix})`).join(" | "));
         return;
       }
-      saveTemplate(res.value);
+      await saveTemplate(res.value);
       setTplMsg(t("settings:templateValid"));
     } catch (err) {
       setTplMsg(err instanceof Error ? err.message : t("settings:templateInvalid"));
@@ -97,35 +100,20 @@ export function SettingsScreen() {
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <h1 style={{ fontSize: "26px" }}>{t("settings:title")}</h1>
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <Button variant={tab === "labels" ? "primary" : "default"} onClick={() => setTab("labels")}>
-          {t("settings:tabLabels")}
-        </Button>
-        <Button variant={tab === "guideline" ? "primary" : "default"} onClick={() => setTab("guideline")}>
-          {t("settings:tabGuideline")}
-        </Button>
-        <Button variant={tab === "tags" ? "primary" : "default"} onClick={() => setTab("tags")}>
-          {t("settings:tabTags")}
-        </Button>
-        <Button variant={tab === "template" ? "primary" : "default"} onClick={() => setTab("template")}>
-          {t("settings:tabTemplate")}
-        </Button>
-        {store.capabilities.auth && (
-          <>
-            <Button variant={tab === "team" ? "primary" : "default"} onClick={() => setTab("team")}>
-              {t("settings:tabTeam")}
-            </Button>
-            <Button variant={tab === "webhooks" ? "primary" : "default"} onClick={() => setTab("webhooks")}>
-              {t("settings:tabWebhooks")}
-            </Button>
-            {role === "admin" && (
-              <Button variant={tab === "agents" ? "primary" : "default"} onClick={() => setTab("agents")}>
-                {t("settings:tabAgents")}
-              </Button>
-            )}
-          </>
-        )}
-      </div>
+      <Tabs
+        label={t("settings:title")}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "labels" as const, name: t("settings:tabLabels") },
+          { key: "guideline" as const, name: t("settings:tabGuideline") },
+          { key: "tags" as const, name: t("settings:tabTags") },
+          { key: "template" as const, name: t("settings:tabTemplate") },
+          { key: "team" as const, name: t("settings:tabTeam") },
+          { key: "webhooks" as const, name: t("settings:tabWebhooks") },
+          ...(role === "admin" ? [{ key: "agents" as const, name: t("settings:tabAgents") }] : [])
+        ]}
+      />
 
       {tab === "labels" && (
         <Card>
@@ -285,7 +273,7 @@ export function SettingsScreen() {
           />
           {tplMsg && <p style={{ fontSize: "13px", marginTop: "8px" }}>{tplMsg}</p>}
           <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
-            <Button variant="primary" onClick={handleSaveTemplate}>
+            <Button variant="primary" onClick={() => void handleSaveTemplate()}>
               {t("common:save")}
             </Button>
             <Button onClick={handleDownloadTemplate}>{t("settings:downloadTemplate")}</Button>
@@ -293,6 +281,7 @@ export function SettingsScreen() {
         </Card>
       )}
 
+      {tab === "team" && store.capabilities.auth && activeProjectId && <PeoplePanel />}
       {tab === "team" && store.capabilities.auth && activeProjectId && (
         <Card>
           <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>
@@ -300,6 +289,7 @@ export function SettingsScreen() {
               {t("settings:inviteRole")}
               <select
                 className="sorot-input"
+                data-testid="invite-role"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as Role)}
               >

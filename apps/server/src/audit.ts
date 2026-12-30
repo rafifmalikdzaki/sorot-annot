@@ -111,9 +111,15 @@ export function* appendActivityTx(
   hmacKey: string
 ): Generator<Promise<unknown>, ActivityRow, unknown> {
   assertNoSecrets(input);
-  const last = (yield q.get<{ hash: string }>(
-    "SELECT hash FROM activity_events ORDER BY rowid DESC LIMIT 1"
+  // The chain head is kept in auth_meta; the scan only runs when it is missing (old or moved databases).
+  const head = (yield q.get<{ hash: string }>(
+    "SELECT value AS hash FROM auth_meta WHERE key = 'activity_head'"
   )) as { hash: string } | undefined;
+  const last =
+    head ??
+    ((yield q.get<{ hash: string }>(
+      "SELECT a.hash AS hash FROM activity_events a WHERE NOT EXISTS (SELECT 1 FROM activity_events b WHERE b.prev_hash = a.hash) LIMIT 1"
+    )) as { hash: string } | undefined);
   const prevHash = last?.hash ?? "GENESIS";
   const id = randomUUID();
   const at = new Date().toISOString();
@@ -169,6 +175,10 @@ export function* appendActivityTx(
       prevHash,
       hash
     ]
+  );
+  yield q.run(
+    "INSERT INTO auth_meta (key, value) VALUES ('activity_head', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    [hash]
   );
 
   return {

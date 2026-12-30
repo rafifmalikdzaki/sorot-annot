@@ -118,7 +118,7 @@ export function createAppendRevision(input: CreateAppendRevisionInput): Annotati
     seconds: input.seconds,
     payload: input.payload,
     flags: input.flags,
-    submittedAt: input.kind === "draft" ? null : now,
+    submittedAt: input.kind === "draft" || input.kind === "undo" ? null : now,
     createdAt: now
   };
   if (input.skipReason !== undefined) {

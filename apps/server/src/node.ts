@@ -1,9 +1,10 @@
+import { readWelcome } from "./welcome.js";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { openSqliteDb } from "./db/sqlite.js";
-import { openPostgresDb } from "./db/postgres.js";
+import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { createDiskFileStore } from "./files/disk.js";
 import { createS3FileStore } from "./files/s3.js";
@@ -40,6 +41,7 @@ export function resolveWebDistDir(): string | undefined {
 
 export async function startNodeServer() {
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
   const host = process.env.HOST ?? "127.0.0.1";
   const port = Number(process.env.PORT ?? "3000");
@@ -65,7 +67,7 @@ export async function startNodeServer() {
   });
 
   const db = process.env.DATABASE_URL
-    ? openPostgresDb(process.env.DATABASE_URL)
+    ? openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env))
     : openSqliteDb(join(dataDir, "sorot.db"));
   await runMigrations(db);
 
@@ -89,6 +91,7 @@ export async function startNodeServer() {
     publicUrl,
     serverSecret: secret,
     mailSender,
+    adminSecondStep: process.env.SOROT_ADMIN_2FA !== "off",
     ...(process.env.SOROT_ALLOWED_DOMAINS
       ? { allowedDomains: process.env.SOROT_ALLOWED_DOMAINS.split(",").map((d) => d.trim()).filter(Boolean) }
       : {})
@@ -109,6 +112,7 @@ export async function startNodeServer() {
 
   const staticDir = resolveWebDistDir();
   const app = createSorotApp({
+    welcome: readWelcome(process.env.SOROT_WELCOME),
     db,
     files,
     authConfig,

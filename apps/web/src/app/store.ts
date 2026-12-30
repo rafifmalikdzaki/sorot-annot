@@ -18,9 +18,8 @@ import {
   type Thread,
   type Workspace
 } from "@sorot/core";
-import { createBrowserStore } from "@sorot/store-browser";
-import { createAuthClient, createServerStore, type AuthMeResponse } from "@sorot/store-server";
-import { instantiateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
+import { createAuthClient, type Person, type WelcomeText, createServerStore, type AuthMeResponse } from "@sorot/store-server";
+import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
 
 export type RouteKey =
@@ -39,6 +38,10 @@ export interface AppState {
   store: StorePort;
   apiBaseUrl: string;
   authState: AuthMeResponse | null;
+  /** The server answers but cannot work right now; never fall back to browser-only data then. */
+  serverDown: boolean;
+  emailSignIn: boolean;
+  welcome: WelcomeText | null;
   locale: SupportedLocale;
   role: Role;
   actorId: string;
@@ -68,7 +71,10 @@ export interface AppState {
   completeTour: () => void;
   resetTour: () => void;
   hydrate: () => Promise<void>;
-  refreshAuth: () => Promise<void>;
+  /** People on the active project, for organizers and admins. Includes open password reset requests. */
+  people: Person[];
+  loadPeople: () => Promise<void>;
+  refreshAuth: (early?: Awaited<ReturnType<ReturnType<typeof createAuthClient>["me"]>>) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input: {
     name: string;
@@ -86,7 +92,7 @@ export interface AppState {
   saveThread: (thread: Thread) => Promise<void>;
   saveNewLabelSet: (labels: Label[], sampleFields: SampleField[]) => Promise<void>;
   saveNewGuideline: (markdown: string) => Promise<void>;
-  saveTemplate: (tpl: ProjectTemplate) => void;
+  saveTemplate: (tpl: ProjectTemplate) => Promise<void>;
   appendSampleFieldRevision: (rev: SampleFieldRevision) => Promise<void>;
   mergeBundleData: (data: {
     items: Item[];
@@ -111,6 +117,7 @@ const DEFAULT_SAMPLES_ID = [
 
 const LANG_KEY = "sorot-lang";
 const TOUR_KEY = "sorot-tour-done";
+const SERVER_KEY = "sorot-uses-server";
 const TPL_KEY = "sorot-templates";
 
 function readStorage(key: string): string | null {
@@ -149,19 +156,33 @@ function makeHash(text: string): string {
   return `fnv:${(h >>> 0).toString(16)}`;
 }
 
-const browserStore = createBrowserStore("sorot-web-db");
+const SIGNED_OUT = {
+  people: [],
+  projects: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: [], ready: true
+} satisfies Partial<AppState>;
+
+/** Where each role starts: managers on the dashboard, everyone else on their own work. */
+function startRoute(role: Role): RouteKey {
+  if (role === "admin" || role === "organizer") return "home";
+  return role === "annotator" ? "work" : "review";
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
-  store: browserStore,
+  // Replaced in hydrate(); nothing reads or writes data before `ready`.
+  store: createServerStore({ baseUrl: "" }),
   apiBaseUrl: "",
   authState: null,
+  serverDown: false,
+  emailSignIn: false,
+  welcome: null,
   locale: detectInitialLocale(
     readStorage(LANG_KEY),
     typeof navigator !== "undefined" ? navigator.language : "id"
   ),
   role: "organizer",
   actorId: "local-user-1",
-  actorName: "Rani",
+  actorName: "Anonim",
   route: "home",
   tourCompleted: readStorage(TOUR_KEY) === "1",
   workspace: null,
@@ -212,12 +233,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ tourCompleted: false, route: "tour" });
   },
 
-  async refreshAuth() {
+  people: [],
+  async loadPeople() {
+    const { apiBaseUrl, activeProjectId, role, store } = get();
+    if (!store.capabilities.auth || !activeProjectId || !["admin", "organizer"].includes(role)) return;
+    const res = await createAuthClient(apiBaseUrl).listPeople(activeProjectId);
+    if (res.ok && get().activeProjectId === activeProjectId) set({ people: res.data.people });
+  },
+
+  async refreshAuth(early) {
     const { apiBaseUrl } = get();
     const client = createAuthClient(apiBaseUrl);
-    const meRes = await client.me();
+    const meRes = early ?? (await client.me());
     if (!meRes.ok) {
-      set({ authState: { authenticated: false }, ready: true });
+      set(meRes.status >= 500 ? { serverDown: true, ready: true } : { ...SIGNED_OUT, authState: { authenticated: false } });
       return;
     }
     const me = meRes.data;
@@ -225,7 +254,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         authState: me,
         actorId: me.user.id,
-        actorName: me.user.username ?? me.user.email ?? me.user.id,
+        actorName: me.user.displayName ?? me.user.username ?? me.user.email ?? me.user.id,
         role: me.user.role
       });
       if (!me.session?.requiresTotp) {
@@ -237,16 +266,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           await store.putWorkspace(ws);
         }
         const projects = await store.listProjects(ws?.id);
-        set({ workspace: ws, projects, ready: true });
         if (projects[0]) {
+          set({ projects });
           await get().selectProject(projects[0].id);
         }
+        if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+        set({ workspace: ws, projects, route: startRoute(me.user.role), ready: true });
         return;
       }
-      set({ route: "account", ready: true });
+      set({ ready: true });
       return;
     }
-    set({ authState: me, route: "account", ready: true });
+    set({ ...SIGNED_OUT, authState: me });
   },
 
   async hydrate() {
@@ -256,28 +287,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       const baseUrl = configured.replace(/\/$/, "");
       try {
         const client = createAuthClient(baseUrl);
+        // Asked together: waiting for one before the other costs a slow phone a whole round trip.
+        const early = client.me().catch(() => undefined);
         const h = await client.health();
         if (h.ok && h.data && h.data.ok === true && typeof h.data.dialect === "string") {
           const serverStore = createServerStore({ baseUrl });
-          const path = window.location.pathname;
-          const isAuthUrl =
-            path.startsWith("/masuk") ||
-            path.startsWith("/setup-admin") ||
-            path.startsWith("/undang");
+          writeStorage(SERVER_KEY, "1");
           set({
             store: serverStore,
             apiBaseUrl: baseUrl,
-            ...(isAuthUrl ? { route: "account" as RouteKey } : {})
+            welcome: h.data.welcome ?? null,
+            emailSignIn: h.data.authProviders?.some((p) => p.id === "email" && p.available) ?? false
           });
-          await get().refreshAuth();
+          // An invite or sign-in link is handled first, even when someone is already signed in here.
+          if (window.location.hash.startsWith("#token=")) {
+            set({ ...SIGNED_OUT, authState: { authenticated: false } });
+            return;
+          }
+          await get().refreshAuth(await early);
+          return;
+        }
+        if (h.status >= 500 || readStorage(SERVER_KEY)) {
+          set({ serverDown: true, ready: true });
           return;
         }
       } catch {
-        // Offline or static hosting — fall through to browser-only IndexedDB mode
+        // Offline or static hosting — fall through to browser-only IndexedDB mode, unless this site has a server
+        if (readStorage(SERVER_KEY)) {
+          set({ serverDown: true, ready: true });
+          return;
+        }
       }
     }
 
-    const { store } = get();
+    const { createBrowserStore } = await import("@sorot/store-browser");
+    const store = createBrowserStore("sorot-web-db");
+    set({ store });
     const workspaces = await store.listWorkspaces();
     let ws = workspaces[0] ?? null;
     if (!ws) {
@@ -292,7 +337,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async selectProject(projectId) {
-    const { store } = get();
+    const { store, projects, templates } = get();
+    const project = projects.find((p) => p.id === projectId) ?? (await store.getProject(projectId));
+    if (project?.template !== undefined) {
+      const checked = validateTemplate(project.template);
+      if (checked.ok) set({ templates: { ...templates, [projectId]: checked.value } });
+    }
     const [items, revisions, decisions, threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] =
       await Promise.all([
         store.listItems(projectId),
@@ -339,6 +389,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeLabelSetVersion: 1,
       activeGuidelineVersion: 1,
       templateVersion: 1,
+      template: tpl,
       createdAt: now,
       archivedAt: null
     };
@@ -545,9 +596,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ guidelines: await store.listGuidelineVersions(activeProjectId) });
   },
 
-  saveTemplate(tpl) {
-    const { activeProjectId, templates } = get();
+  async saveTemplate(tpl) {
+    const { store, projects, activeProjectId, templates } = get();
     if (!activeProjectId) return;
+    const proj = projects.find((p) => p.id === activeProjectId);
+    if (proj) {
+      const updated = { ...proj, template: tpl };
+      await store.putProject(updated);
+      set({ projects: projects.map((p) => (p.id === activeProjectId ? updated : p)) });
+    }
     const next = { ...templates, [activeProjectId]: tpl };
     writeStorage(TPL_KEY, JSON.stringify(next));
     set({ templates: next });

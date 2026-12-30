@@ -1,22 +1,27 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import {
+  createId,
   RevisionConflictError,
   SelfReviewError,
   type Actor,
   type AnnotationRevision,
+  type Assignment,
   type Decision,
   type Item,
   type Member,
   type PolicyAction,
   type PolicyResource,
   type Project,
-  type Role
+  type Role,
+  type Thread
 } from "@sorot/core";
 import { forBrowser, plant } from "@sorot/quality";
-import type { DbPort } from "./db/port.js";
+import type { Welcome } from "./welcome.js";
+import { validateTemplate } from "@sorot/template";
+import type { AsyncTxQuery, DbPort, SqlParam } from "./db/port.js";
 import type { FileStorePort } from "./files/port.js";
 import {
   createAuthService,
@@ -26,6 +31,8 @@ import {
   type UserRecord
 } from "./auth/service.js";
 import { detectAlerts, recordActivity, verifyLogChain, type ActivityRow } from "./audit.js";
+import { bodyLimit } from "hono/body-limit";
+import { memberNames } from "./members.js";
 import { need } from "./policy.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
@@ -33,6 +40,8 @@ export interface SorotAppOptions {
   db: DbPort;
   files?: FileStorePort;
   authConfig: AuthConfig;
+  /** Text for the first screen; null or missing keeps the general one. */
+  welcome?: Welcome | null;
   hmacKey?: string;
   /** Optional additional allowed browser origins for CORS + CSRF (e.g. SOROT_CORS_ORIGINS). */
   corsOrigins?: string[];
@@ -97,6 +106,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   ]);
   const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
 
+  // Say nothing about the cause to the caller; details go to the server log only.
+  app.onError((err, c) => {
+    if (err instanceof SyntaxError || err instanceof URIError) return c.json({ error: "invalid_request" }, 400);
+    console.error(err);
+    return c.json({ error: "server_error" }, 500);
+  });
+
   // Strict security headers + CORS preflight + Origin CSRF guard on mutating requests
   app.use("*", async (c, next) => {
     const method = c.req.method.toUpperCase();
@@ -127,7 +143,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     await next();
 
     const pathname = new URL(c.req.url).pathname;
+    if (pathname.startsWith("/api/")) c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
     c.header(
       "Referrer-Policy",
       pathname.startsWith("/masuk") || pathname.startsWith("/setup-admin")
@@ -136,7 +155,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     c.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
     );
     if (opts.authConfig.publicUrl.startsWith("https://")) {
       c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -178,11 +197,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!verified) {
       return { ok: false, response: c.json({ error: "unauthenticated" }, 401) };
     }
-    if (
-      !options.allowPendingTotp &&
-      verified.user.role === "admin" &&
-      verified.session.aal < 2
-    ) {
+    if (!options.allowPendingTotp && auth.needsSecondStep(verified.user, verified.session)) {
       return { ok: false, response: c.json({ error: "totp_required" }, 403) };
     }
     const projectIds = await resolveActorProjectIds(verified.user.id);
@@ -225,15 +240,36 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return { ok: true, actor: authRes.actor, session: authRes.session, user: authRes.user };
   }
 
+  // Small requests only, where anyone can knock or where a single answer is sent.
+  const smallBody = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) });
+  for (const path of ["/api/auth/*", "/api/invitations/*"]) app.use(path, smallBody);
+
   app.get("/api/health", async (c) =>
     c.json({
       ok: true,
       dialect: db.dialect,
+      welcome: opts.welcome ?? null,
       authProviders: auth.providers(),
       hasAdmin: await auth.hasAnyAdmin(),
       smtpVerified: await auth.isSmtpVerified()
     })
   );
+
+  const accountEvent = (user: UserRecord, action: string, ok: boolean, sessionId: string | null, targetId?: string) =>
+    recordActivity(
+      db,
+      {
+        actorId: user.id,
+        actorLabel: user.username ?? user.id,
+        actorRole: user.role,
+        category: "account",
+        action,
+        ...(targetId ? { targetType: "user", targetId } : {}),
+        result: ok ? "ok" : "failed",
+        sessionId
+      },
+      hmacKey
+    );
 
   // ---- Auth routes (strict allowlist; open signup / social closed)
   app.get("/api/auth/me", async (c) => {
@@ -243,11 +279,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       return c.json({ authenticated: false, hasAdmin: await auth.hasAnyAdmin() });
     }
     const projectIds = await resolveActorProjectIds(verified.user.id);
+    const names = await memberNames(db);
     return c.json({
       authenticated: true,
       user: {
         id: verified.user.id,
         username: verified.user.username,
+        displayName: names.get(verified.user.id) ?? null,
         email: verified.user.email,
         role: verified.user.role,
         totpEnabled: verified.user.totp_enabled === 1
@@ -255,7 +293,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       session: {
         id: verified.session.id,
         aal: verified.session.aal,
-        requiresTotp: verified.user.role === "admin" && verified.session.aal < 2,
+        requiresTotp: auth.needsSecondStep(verified.user, verified.session),
+        maySkipCurrentPassword: auth.maySkipCurrentPassword(verified.session),
         recentAuthValid: auth.hasRecentAuth(verified.session, 10)
       },
       projectIds
@@ -276,7 +315,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       deviceLabel: body.deviceLabel ?? "Browser"
     });
     if (!res.ok) {
-      return c.json({ error: res.code }, 400);
+      return refusedLink(c, res.code, body);
     }
     await recordActivity(
       db,
@@ -297,18 +336,18 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ok: true,
       userId: res.user.id,
       role: res.user.role,
-      requiresTotp: true
+      requiresTotp: auth.needsSecondStep(res.user)
     });
   });
 
   app.post("/api/auth/request-link", async (c) => {
     const body = (await c.req.json()) as { email?: string; deviceLabel?: string };
     const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
-    const res = await auth.requestEmailChallenge(
-      body.email ?? "",
-      body.deviceLabel ?? "Browser",
-      ip
-    );
+    // Answered before the lookup finishes, so neither timing nor mail errors reveal who has an account.
+    const sending = auth
+      .requestEmailChallenge(body.email ?? "", body.deviceLabel ?? "Browser", ip)
+      .catch((err: unknown) => console.error("Sign-in email failed:", err));
+    if (opts.waitUntil) opts.waitUntil(sending);
     const logPromise = recordActivity(
       db,
       {
@@ -325,7 +364,19 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     if (opts.waitUntil) opts.waitUntil(logPromise);
     else await logPromise;
-    return c.json({ message: res.message });
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/auth/request-reset", async (c) => {
+    const body = (await c.req.json()) as { email?: string };
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    if (!(await auth.allowTry("resetreq", ip))) return c.json({ error: "too_many_requests" }, 429);
+    // Answered before the lookup finishes, so the reply never reveals who has an account.
+    const saving = auth
+      .requestPasswordReset(String(body.email ?? ""))
+      .catch((err: unknown) => console.error("Password reset request failed:", err));
+    if (opts.waitUntil) opts.waitUntil(saving);
+    return c.json({ ok: true });
   });
 
   app.post("/api/auth/redeem", async (c) => {
@@ -376,16 +427,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ok: true,
       userId: res.user.id,
       role: res.user.role,
-      requiresTotp: res.user.role === "admin"
+      requiresTotp: auth.needsSecondStep(res.user)
     });
   });
 
-  app.post("/api/auth/login", async (c) => {
-    const body = (await c.req.json()) as {
-      username?: string;
-      password?: string;
-      deviceLabel?: string;
-    };
+  type SignIn = { username?: string; password?: string; deviceLabel?: string };
+
+  async function passwordSignIn(c: Context, body: SignIn): Promise<Response> {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
     const res = await auth.signInWithPassword(
       body.username ?? "",
@@ -437,7 +485,18 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       role: res.user.role,
       requiresTotp: res.requiresTotp
     });
-  });
+  }
+
+  app.post("/api/auth/login", async (c) => passwordSignIn(c, (await c.req.json()) as SignIn));
+
+  /** Opening a link again after joining signs that person in, with the same limits as the sign-in form. */
+  async function refusedLink(c: Context, code: string, body: SignIn): Promise<Response> {
+    if (code === "already_used") {
+      const signedIn = await passwordSignIn(c, body);
+      if (signedIn.ok) return signedIn;
+    }
+    return c.json({ error: code }, 400);
+  }
 
   app.post("/api/auth/logout", async (c) => {
     const rawToken = parseSessionCookie(c.req.header("cookie"));
@@ -466,6 +525,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const res = await requireAuth(c, { allowPendingTotp: true });
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
+    // A password alone must not be enough to replace an authenticator that is already in use.
+    if (res.user.totp_enabled === 1 && res.session.aal < 2) return c.json({ error: "totp_required" }, 403);
     const setup = await auth.setupTotp(res.user.id);
     await recordActivity(
       db,
@@ -488,6 +549,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
+    if (!(await auth.allowTry("2fa", res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.verifyTotp(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -503,6 +565,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_totp" }, 401);
+    await auth.clearTries("2fa", res.user.id);
     return c.json({ ok: true, aal: 2 });
   });
 
@@ -511,6 +574,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
+    if (!(await auth.allowTry("2fa", res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.redeemRecoveryCode(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -526,7 +590,86 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_recovery_code" }, 401);
+    await auth.clearTries("2fa", res.user.id);
     return c.json({ ok: true, aal: 2 });
+  });
+
+  app.post("/api/auth/password", async (c) => {
+    const res = await requireAuth(c);
+    if (!res.ok) return res.response;
+    if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
+    const body = (await c.req.json()) as { current?: string; next?: string };
+    const changed = await auth.changePassword(res.user, res.session, String(body.current ?? ""), String(body.next ?? ""));
+    await accountEvent(res.user, "password.changed", changed.ok, res.session.id);
+    return changed.ok ? c.json({ ok: true }) : c.json({ error: changed.code }, 400);
+  });
+
+  app.post("/api/auth/reset-password", async (c) => {
+    const body = (await c.req.json()) as { token?: string; password?: string };
+    const reset = await auth.redeemPasswordReset(String(body.token ?? ""), String(body.password ?? ""));
+    if (!reset.ok) return c.json({ error: reset.code }, 400);
+    await accountEvent(reset.user, "password.reset", true, null);
+    return c.json({ ok: true });
+  });
+
+  /** Admins may reset anyone; organizers only the annotators and reviewers of their own project. */
+  const mayReset = (by: UserRecord, target: { id: string; role: string }) =>
+    by.id !== target.id && (by.role === "admin" || ["annotator", "reviewer"].includes(target.role));
+
+  async function projectPeople(projectId: string) {
+    const members = await db.all<{ data_json: string }>("SELECT data_json FROM members WHERE project_id = ?", [projectId]);
+    const ids = new Set(members.map((m) => (JSON.parse(m.data_json) as { userId?: string }).userId));
+    const users = await db.all<UserRecord>("SELECT * FROM users WHERE active = 1 ORDER BY created_at");
+    return users.filter((u) => ids.has(u.id));
+  }
+
+  app.get("/api/projects/:id/people", async (c) => {
+    const projectId = c.req.param("id");
+    const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
+    if (!guard.ok) return guard.response;
+    const { user } = guard;
+    const names = await memberNames(db);
+    const requests = await auth.resetRequests();
+    return c.json({
+      people: (await projectPeople(projectId)).map((p) => {
+        const allowed = user !== null && mayReset(user, p);
+        return {
+          id: p.id,
+          name: names.get(p.id) ?? p.username,
+          email: p.username,
+          role: p.role,
+          mayReset: allowed,
+          resetRequest: allowed ? (requests.get(p.id) ?? null) : null
+        };
+      })
+    });
+  });
+
+  async function resetTarget(c: Context) {
+    const projectId = c.req.param("id") ?? "";
+    const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
+    if (!guard.ok) return guard;
+    if (!guard.user) return { ok: false as const, response: c.json({ error: "unauthenticated" }, 401) };
+    const target = (await projectPeople(projectId)).find((p) => p.id === c.req.param("uid"));
+    if (!target) return { ok: false as const, response: c.json({ error: "not_found" }, 404) };
+    if (!mayReset(guard.user, target)) return { ok: false as const, response: c.json({ error: "forbidden" }, 403) };
+    return { ok: true as const, user: guard.user, sessionId: guard.session?.id ?? null, target };
+  }
+
+  app.post("/api/projects/:id/people/:uid/reset-link", async (c) => {
+    const r = await resetTarget(c);
+    if (!r.ok) return r.response;
+    const link = await auth.createPasswordReset(r.target.id);
+    await accountEvent(r.user, "password.reset_link_created", true, r.sessionId, r.target.id);
+    return c.json(link);
+  });
+
+  app.delete("/api/projects/:id/people/:uid/reset-request", async (c) => {
+    const r = await resetTarget(c);
+    if (!r.ok) return r.response;
+    await auth.dismissResetRequest(r.target.id);
+    await accountEvent(r.user, "password.reset_request_dismissed", true, r.sessionId, r.target.id);
+    return c.json({ ok: true });
   });
 
   app.post("/api/auth/reauth", async (c) => {
@@ -540,9 +683,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/auth/test-email", async (c) => {
-    const res = await requireAuth(c);
+    const res = await enforceNeed(c, "user.manage", { kind: "workspace" });
     if (!res.ok) return res.response;
-    if (res.bypassed) return c.json({ ok: false, reason: "smtp_not_configured" }, 400);
+    if (!res.user) return c.json({ ok: false, reason: "smtp_not_configured" }, 400);
     const body = (await c.req.json()) as { to?: string };
     const target = body.to ?? res.user.email ?? "";
     if (!target) return c.json({ error: "email_required" }, 400);
@@ -619,11 +762,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
 
+    const role = body.role ?? "annotator";
+    if (!["annotator", "reviewer", "organizer", "admin"].includes(role)) return c.json({ error: "invalid_role" }, 400);
+    // Nobody can hand out more power than they have.
+    if (role === "admin" && guard.user && guard.user.role !== "admin") return c.json({ error: "admin_only" }, 403);
+
     try {
       const created = await auth.createInvitation({
         projectId,
         email: body.email ?? null,
-        role: body.role ?? "annotator"
+        role
       });
       if (guard.user) {
         await recordActivity(
@@ -663,7 +811,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.query("projectId") ?? "";
     const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    await auth.revokeInvitation(c.req.param("id"));
+    await auth.revokeInvitation(c.req.param("id"), projectId);
     return c.json({ ok: true });
   });
 
@@ -683,7 +831,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       deviceLabel: body.deviceLabel ?? "Browser"
     });
     if (!res.ok) {
-      return c.json({ error: res.code }, 400);
+      return refusedLink(c, res.code, body);
     }
     await recordActivity(
       db,
@@ -998,6 +1146,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         };
       }
     }
+    if (key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
     const found = await opts.files.get(key, range);
     if (!found) return c.json({ error: "not_found" }, 404);
     const buf = found.data.buffer.slice(
@@ -1025,6 +1174,66 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   // ---- StorePort REST endpoints (used by @sorot/store-server; guarded by session + need())
+
+  class WrongProjectError extends Error {}
+
+  type ProjectRow = { id: string; projectId: string | null };
+
+  /** Upsert that refuses to move or overwrite a row belonging to another project. */
+  function* upsertInProject(q: AsyncTxQuery, table: string, row: ProjectRow, extra: Record<string, SqlParam> = {}) {
+    const cols = { id: row.id, project_id: row.projectId, ...extra, data_json: JSON.stringify(row) };
+    const names = Object.keys(cols);
+    const updates = names.filter((n) => n !== "id" && n !== "project_id").map((n) => `${n} = excluded.${n}`);
+    const res = (yield q.run(
+      `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
+       ON CONFLICT(id) DO UPDATE SET ${updates.join(", ")}
+       WHERE COALESCE(${table}.project_id, '') = COALESCE(excluded.project_id, '')`,
+      Object.values(cols)
+    )) as { changes: number };
+    if (res.changes !== 1) throw new WrongProjectError();
+  }
+
+  async function saveInProject(c: Context, table: string, rows: ProjectRow[], extra?: Record<string, SqlParam>) {
+    try {
+      await db.tx(function* (q) {
+        for (const row of rows) yield* upsertInProject(q, table, row, extra);
+      });
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof WrongProjectError) return c.json({ error: "belongs_to_other_project" }, 409);
+      throw err;
+    }
+  }
+
+  async function itemInProject(itemId: string, projectId: string): Promise<boolean> {
+    return Boolean(await db.get("SELECT id FROM items WHERE id = ? AND project_id = ?", [itemId, projectId]));
+  }
+
+  /**
+   * Which items' answers from other people this person may see.
+   * Annotators must submit first; anyone assigned an item must submit it first.
+   */
+  async function othersVisible(actor: Actor | null, projectId: string): Promise<(itemId: string) => boolean> {
+    if (!actor) return () => true;
+    const submitted = new Set(
+      (
+        await db.all<{ item_id: string }>(
+          "SELECT DISTINCT item_id FROM annotation_revisions WHERE project_id = ? AND actor_id = ? AND submitted = 1",
+          [projectId, actor.id]
+        )
+      ).map((r) => r.item_id)
+    );
+    if (actor.role === "annotator") return (id) => submitted.has(id);
+    const assigned = new Set(
+      (
+        await db.all<{ item_id: string }>(
+          "SELECT item_id FROM assignments WHERE project_id = ? AND annotator_id = ?",
+          [projectId, actor.id]
+        )
+      ).map((r) => r.item_id)
+    );
+    return (id) => submitted.has(id) || !assigned.has(id);
+  }
   app.put("/api/store/workspaces/:id", async (c) => {
     const guard = await enforceNeed(c, "project.create", { kind: "workspace" });
     if (!guard.ok) return guard.response;
@@ -1056,13 +1265,43 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/projects/:id", async (c) => {
-    const guard = await enforceNeed(c, "project.create", { kind: "workspace" });
-    if (!guard.ok) return guard.response;
     const body = (await c.req.json()) as Project;
-    await db.run(
-      "INSERT INTO projects (id, workspace_id, data_json, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.workspaceId, JSON.stringify(body), body.createdAt]
-    );
+    const projectId = c.req.param("id");
+    if (body.id !== projectId) return c.json({ error: "id_mismatch" }, 400);
+    const existing = await db.get<{ workspace_id: string }>("SELECT workspace_id FROM projects WHERE id = ?", [
+      projectId
+    ]);
+    const guard = existing
+      ? await enforceNeed(c, "project.manage", { kind: "project", projectId })
+      : await enforceNeed(c, "project.create", { kind: "workspace" });
+    if (!guard.ok) return guard.response;
+    if (body.template !== undefined) {
+      const checked = validateTemplate(body.template);
+      if (!checked.ok) return c.json({ error: "invalid_template", details: checked.errors }, 400);
+      body.template = checked.value;
+    }
+    await db.tx(function* (q) {
+      const created = (yield q.run(
+        "INSERT INTO projects (id, workspace_id, data_json, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
+        [projectId, body.workspaceId, JSON.stringify(body), body.createdAt]
+      )) as { changes: number };
+      if (created.changes === 0) {
+        yield q.run("UPDATE projects SET data_json = ? WHERE id = ?", [JSON.stringify(body), projectId]);
+      } else if (guard.user) {
+        // Without this row an organizer would be locked out of the project they just made.
+        yield* upsertInProject(q, "members", {
+          id: createId(),
+          projectId,
+          workspaceId: body.workspaceId,
+          userId: guard.user.id,
+          displayName: guard.user.username ?? guard.user.id,
+          email: guard.user.email,
+          role: guard.user.role,
+          active: true,
+          createdAt: new Date().toISOString()
+        } as ProjectRow);
+      }
+    });
     return c.json({ ok: true });
   });
 
@@ -1096,11 +1335,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ? await enforceNeed(c, "project.manage", { kind: "project", projectId: body.projectId })
       : await enforceNeed(c, "user.manage", { kind: "workspace" });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "members", [body]);
   });
 
   app.get("/api/store/projects/:id/members", async (c) => {
@@ -1120,11 +1355,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "label_set_versions", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/label-sets", async (c) => {
@@ -1145,11 +1376,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO guideline_versions (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "guideline_versions", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/guidelines", async (c) => {
@@ -1164,21 +1391,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/items/bulk", async (c) => {
-    const items = (await c.req.json()) as Item[];
-    const firstProj = items[0]?.projectId;
-    if (firstProj) {
-      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId: firstProj });
+    const authed = await requireAuth(c);
+    if (!authed.ok) return authed.response;
+    const rows = (await c.req.json()) as ProjectRow[];
+    if (!Array.isArray(rows)) return c.json({ error: "invalid_request" }, 400);
+    for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
+      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    await db.tx(function* (q) {
-      for (const it of items) {
-        yield q.run(
-          "INSERT INTO items (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-          [it.id, it.projectId, JSON.stringify(it)]
-        );
-      }
-    });
-    return c.json({ ok: true });
+    return saveInProject(c, "items", rows);
   });
 
   app.get("/api/store/items/:id", async (c) => {
@@ -1206,14 +1427,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/assignments/:id", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string };
+    const body = (await c.req.json()) as Assignment;
     const guard = await enforceNeed(c, "item.assign", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO assignments (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "assignments", [body], { item_id: body.itemId, annotator_id: body.annotatorId });
   });
 
   app.get("/api/store/projects/:id/assignments", async (c) => {
@@ -1234,6 +1451,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: rev.projectId
     });
     if (!guard.ok) return guard.response;
+    if (guard.actor) {
+      rev.actorId = guard.actor.id;
+      if (!(await itemInProject(rev.itemId, rev.projectId))) return c.json({ error: "not_found" }, 404);
+    }
     try {
       await db.tx(function* (q) {
         const sameId = (yield q.get<{ id: string }>(
@@ -1255,8 +1476,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         }
 
         yield q.run(
-          "INSERT INTO annotation_revisions (id, project_id, item_id, actor_id, parent_id, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [rev.id, rev.projectId, rev.itemId, rev.actorId, rev.parentId, rev.createdAt, JSON.stringify(rev)]
+          "INSERT INTO annotation_revisions (id, project_id, item_id, actor_id, parent_id, created_at, submitted, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          [
+            rev.id,
+            rev.projectId,
+            rev.itemId,
+            rev.actorId,
+            rev.parentId,
+            rev.createdAt,
+            rev.submittedAt ? 1 : 0,
+            JSON.stringify(rev)
+          ]
         );
       });
       if (guard.user) {
@@ -1311,7 +1541,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (guard.actor && guard.actor.role === "annotator") {
       return c.json(all.filter((r) => r.actorId === guard.actor!.id));
     }
-    return c.json(all);
+    const visible = await othersVisible(guard.actor, projectId);
+    return c.json(all.filter((r) => r.actorId === guard.actor?.id || visible(r.itemId)));
   });
 
   app.get("/api/store/projects/:id/revisions/visible", async (c) => {
@@ -1337,7 +1568,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const submitted = all.some((r) => r.actorId === actorId && r.submittedAt !== null);
       return c.json(submitted ? all : all.filter((r) => r.actorId === actorId));
     }
-    return c.json(all);
+    const visible = await othersVisible(guard.actor, projectId);
+    return c.json(all.filter((r) => r.actorId === actorId || visible(r.itemId)));
   });
 
   app.post("/api/store/decisions", async (c) => {
@@ -1347,6 +1579,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       projectId: dec.projectId
     });
     if (!guard.ok) return guard.response;
+    if (guard.actor) {
+      dec.reviewerId = guard.actor.id;
+      if (!(await itemInProject(dec.itemId, dec.projectId))) return c.json({ error: "not_found" }, 404);
+    }
     try {
       await db.tx(function* (q) {
         const same = (yield q.get<{ id: string }>("SELECT id FROM decisions WHERE id = ?", [dec.id])) as
@@ -1361,8 +1597,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           throw new SelfReviewError(dec.itemId, dec.reviewerId);
         }
         yield q.run(
-          "INSERT INTO decisions (id, project_id, item_id, reviewer_id, created_at, data_json) VALUES (?, ?, ?, ?, ?, ?)",
-          [dec.id, dec.projectId, dec.itemId, dec.reviewerId, dec.createdAt, JSON.stringify(dec)]
+          "INSERT INTO decisions (id, project_id, item_id, reviewer_id, created_at, action, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [dec.id, dec.projectId, dec.itemId, dec.reviewerId, dec.createdAt, dec.action, JSON.stringify(dec)]
         );
       });
       return c.json({ ok: true });
@@ -1388,13 +1624,22 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           "SELECT data_json FROM decisions WHERE project_id = ? ORDER BY created_at ASC",
           [projectId]
         );
-    return c.json(rows.map((r) => JSON.parse(r.data_json)));
+    const visible = await othersVisible(guard.actor, projectId);
+    const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });
+    return c.json(all.filter((r) => visible(r.itemId)));
   });
 
   app.post("/api/store/sample-field-revisions", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string; itemId: string; createdAt: string };
+    const body = (await c.req.json()) as {
+      id: string;
+      projectId: string;
+      itemId: string;
+      actorId: string;
+      createdAt: string;
+    };
     const guard = await enforceNeed(c, "tag.manage", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
+    if (guard.actor) body.actorId = guard.actor.id;
     await db.run(
       "INSERT INTO sample_field_revisions (id, project_id, item_id, created_at, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING",
       [body.id, body.projectId, body.itemId, body.createdAt, JSON.stringify(body)]
@@ -1420,17 +1665,37 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.put("/api/store/threads/:id", async (c) => {
-    const body = (await c.req.json()) as { id: string; projectId: string; itemId: string };
+    const body = (await c.req.json()) as Thread;
     const guard = await enforceNeed(c, "comment.create", {
       kind: "item",
       projectId: body.projectId
     });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO threads (id, project_id, item_id, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.itemId, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    const { actor } = guard;
+    try {
+      await db.tx(function* (q) {
+        const row = (yield q.get<{ data_json: string }>("SELECT data_json FROM threads WHERE id = ?", [body.id])) as
+          | { data_json: string }
+          | undefined;
+        const existing = row ? (JSON.parse(row.data_json) as Thread) : null;
+        if (existing && existing.itemId !== body.itemId) throw new WrongProjectError();
+        let next = body;
+        if (actor) {
+          // Comments are append-only: keep what is stored and add new ones under the signed-in author.
+          const kept = existing?.comments ?? [];
+          const seen = new Set(kept.map((m) => m.id));
+          const added = (body.comments ?? [])
+            .filter((m) => !seen.has(m.id))
+            .map((m) => ({ ...m, authorId: actor.id }));
+          next = { ...body, comments: [...kept, ...added] };
+        }
+        yield* upsertInProject(q, "threads", next, { item_id: next.itemId });
+      });
+      return c.json({ ok: true });
+    } catch (err) {
+      if (err instanceof WrongProjectError) return c.json({ error: "belongs_to_other_project" }, 409);
+      throw err;
+    }
   });
 
   app.get("/api/store/projects/:id/threads", async (c) => {
@@ -1446,18 +1711,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       : await db.all<{ data_json: string }>("SELECT data_json FROM threads WHERE project_id = ?", [
           projectId
         ]);
-    return c.json(rows.map((r) => JSON.parse(r.data_json)));
+    const visible = await othersVisible(guard.actor, projectId);
+    const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });
+    return c.json(all.filter((r) => visible(r.itemId)));
   });
 
   app.put("/api/store/recipes/:id", async (c) => {
     const body = (await c.req.json()) as { id: string; projectId: string; version: number };
     const guard = await enforceNeed(c, "schema.manage", { kind: "project", projectId: body.projectId });
     if (!guard.ok) return guard.response;
-    await db.run(
-      "INSERT INTO import_recipes (id, project_id, version, data_json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-      [body.id, body.projectId, body.version, JSON.stringify(body)]
-    );
-    return c.json({ ok: true });
+    return saveInProject(c, "import_recipes", [body], { version: body.version });
   });
 
   app.get("/api/store/projects/:id/recipes", async (c) => {
@@ -1472,21 +1735,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/quarantine/bulk", async (c) => {
-    const rows = (await c.req.json()) as Array<{ id: string; projectId: string }>;
-    const firstProj = rows[0]?.projectId;
-    if (firstProj) {
-      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId: firstProj });
+    const authed = await requireAuth(c);
+    if (!authed.ok) return authed.response;
+    const rows = (await c.req.json()) as ProjectRow[];
+    if (!Array.isArray(rows)) return c.json({ error: "invalid_request" }, 400);
+    for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
+      const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    await db.tx(function* (q) {
-      for (const r of rows) {
-        yield q.run(
-          "INSERT INTO quarantine_rows (id, project_id, data_json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json",
-          [r.id, r.projectId, JSON.stringify(r)]
-        );
-      }
-    });
-    return c.json({ ok: true });
+    return saveInProject(c, "quarantine_rows", rows);
   });
 
   app.get("/api/store/projects/:id/quarantine", async (c) => {
@@ -1510,7 +1767,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
       const candidate = resolve(staticRoot, rel);
       // Guard against path traversal outside staticRoot
-      if (candidate.startsWith(staticRoot) && existsSync(candidate) && statSync(candidate).isFile()) {
+      if (candidate.startsWith(staticRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()) {
         const mime = MIME_BY_EXT[extname(candidate).toLowerCase()] ?? "application/octet-stream";
         return new Response(readFileSync(candidate), {
           status: 200,

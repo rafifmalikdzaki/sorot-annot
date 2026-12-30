@@ -1,4 +1,5 @@
-import { openPostgresDb } from "./db/postgres.js";
+import { readWelcome } from "./welcome.js";
+import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { createS3FileStore } from "./files/s3.js";
 import { createNodemailerSender } from "./auth/service.js";
@@ -13,7 +14,7 @@ export interface FunctionContext {
  * Requires SOROT_URL, SOROT_SECRET, and a Postgres DATABASE_URL; rejects SQLite with clear error.
  */
 export function createFunctionHandler(env: Record<string, string | undefined> = process.env) {
-  let cachedApp: ReturnType<typeof createSorotApp> | null = null;
+  let cachedApp: Promise<ReturnType<typeof createSorotApp>> | null = null;
   let currentWaitUntil: ((p: Promise<unknown>) => void) | undefined;
 
   return async function handle(req: Request, ctx?: FunctionContext): Promise<Response> {
@@ -45,9 +46,14 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
 
     currentWaitUntil = ctx?.waitUntil;
 
-    if (!cachedApp) {
-      const db = openPostgresDb(env.DATABASE_URL!);
-      await runMigrations(db);
+    const boot = async () => {
+      const db = openPostgresDb(env.DATABASE_URL!, postgresOptionsFromEnv(env, { max: 1, ssl: true }));
+      try {
+        await runMigrations(db);
+      } catch (err) {
+        await db.close();
+        throw err;
+      }
       const files =
         env.S3_ENDPOINT && env.S3_BUCKET
           ? createS3FileStore({
@@ -68,21 +74,28 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
         .map((s) => s.trim())
         .filter(Boolean);
 
-      cachedApp = createSorotApp({
+      return createSorotApp({
         db,
         ...(files ? { files } : {}),
         ...(corsOrigins.length > 0 ? { corsOrigins } : {}),
+        welcome: readWelcome(env.SOROT_WELCOME),
         authConfig: {
           publicUrl: env.SOROT_URL!,
           serverSecret: env.SOROT_SECRET!,
-          mailSender
+          mailSender,
+          adminSecondStep: env.SOROT_ADMIN_2FA !== "off"
         },
         waitUntil: (p) => {
           if (currentWaitUntil) currentWaitUntil(p);
         }
       });
-    }
+    };
 
-    return cachedApp.fetch(req);
+    // Share one boot between concurrent first requests; a failed boot is retried by the next request.
+    cachedApp ??= boot().catch((err: unknown) => {
+      cachedApp = null;
+      throw err;
+    });
+    return (await cachedApp).fetch(req);
   };
 }

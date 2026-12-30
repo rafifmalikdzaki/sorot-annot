@@ -21,7 +21,34 @@ export interface AuthProvider {
   readonly available: boolean;
 }
 
+const MIN_PASSWORD_LENGTH = 8;
+/** The first ones anybody would try. */
 const LOCAL_BREACHED_PASSWORDS = new Set([
+  "12345678",
+  "123456789",
+  "1234567890",
+  "87654321",
+  "11111111",
+  "00000000",
+  "88888888",
+  "password",
+  "password1",
+  "password123",
+  "passw0rd",
+  "qwertyui",
+  "qwerty123",
+  "qwertyuiop",
+  "1q2w3e4r",
+  "abcd1234",
+  "abc12345",
+  "admin123",
+  "iloveyou",
+  "indonesia",
+  "indonesia123",
+  "bismillah",
+  "bismillah123",
+  "rahasia123",
+  "katasandi",
   "123456789012345",
   "password1234567",
   "qwertyuiopasdfg",
@@ -49,6 +76,16 @@ export function verifyPasswordScrypt(password: string, stored: string): boolean 
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+/** Checked when the account does not exist, so response time never reveals who has one. */
+const NO_ACCOUNT_HASH = hashPasswordScrypt(randomBytes(16).toString("hex"));
+
+const RESET_LINK_MS = 24 * 60 * 60_000;
+const MAX_TRIES = 10;
+const TRY_WINDOW_MS = 15 * 60_000;
+
+/** The sign-in name doubles as the address for email codes when it is one. */
+const asEmail = (name: string) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name) ? name : null);
+
 export interface PasswordCheckResult {
   ok: boolean;
   code?: "passwordShort" | "passwordTooLong" | "passwordBreached" | "passwordContainsName";
@@ -60,7 +97,7 @@ export function validatePasswordPolicy(
   options: { breachedSet?: ReadonlySet<string> } = {}
 ): PasswordCheckResult {
   const len = Array.from(password).length;
-  if (len < 15) return { ok: false, code: "passwordShort" };
+  if (len < MIN_PASSWORD_LENGTH) return { ok: false, code: "passwordShort" };
   if (len > 128) return { ok: false, code: "passwordTooLong" };
 
   const lower = password.toLowerCase();
@@ -162,6 +199,8 @@ export interface AuthConfig {
   allowedDomains?: string[];
   allowedRedirectPaths?: string[];
   mailSender?: MailSender | null;
+  /** Admins confirm sign-in with an authenticator app unless this is false (SOROT_ADMIN_2FA=off). */
+  adminSecondStep?: boolean;
 }
 
 export interface SessionRecord {
@@ -463,7 +502,8 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         "SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND active = 1",
         [uname, uname]
       );
-      if (!user || !user.password_hash || !verifyPasswordScrypt(password, user.password_hash)) {
+      const passwordOk = verifyPasswordScrypt(password, user?.password_hash ?? NO_ACCOUNT_HASH);
+      if (!user || !user.password_hash || !passwordOk) {
         await db.tx(function* (q) {
           yield q.run(
             `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
@@ -479,7 +519,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const sessionToken = randomBytes(32).toString("base64url");
       const sessionId = randomBytes(16).toString("hex");
-      const requiresTotp = user.role === "admin";
+      const requiresTotp = this.needsSecondStep(user);
 
       await db.run(
         `INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, device_label, area_hint, auth_method, aal, recent_auth_at, revoked_at)
@@ -543,7 +583,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       const enc = encryptSecret(secretHex, cfg.serverSecret);
       const { plain, hashes } = generateRecoveryCodes(10);
       await db.tx(function* (q) {
-        yield q.run("UPDATE users SET totp_secret_enc = ?, totp_enabled = 1 WHERE id = ?", [
+        yield q.run("UPDATE users SET totp_secret_enc = ?, totp_enabled = 0, totp_last_step = NULL WHERE id = ?", [
           enc,
           userId
         ]);
@@ -558,6 +598,33 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return { secretHex, recoveryCodes: plain };
     },
 
+    needsSecondStep(user: { role: string }, session?: { aal: number }): boolean {
+      return cfg.adminSecondStep !== false && user.role === "admin" && (session?.aal ?? 1) < 2;
+    },
+
+    /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */
+    async allowTry(kind: "2fa" | "pwchange" | "resetreq", who: string): Promise<boolean> {
+      const now = Date.now();
+      const row = await db.get<{ count: number }>(
+        `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           count = CASE WHEN rate_counters.window_start < ? THEN 1 ELSE rate_counters.count + 1 END,
+           window_start = CASE WHEN rate_counters.window_start < ? THEN excluded.window_start ELSE rate_counters.window_start END
+         RETURNING count`,
+        [
+          `${kind}:${who}`,
+          new Date(now).toISOString(),
+          new Date(now - TRY_WINDOW_MS).toISOString(),
+          new Date(now - TRY_WINDOW_MS).toISOString()
+        ]
+      );
+      return Number(row?.count ?? 0) <= MAX_TRIES;
+    },
+
+    async clearTries(kind: "2fa" | "pwchange", userId: string): Promise<void> {
+      await db.run("DELETE FROM rate_counters WHERE key = ?", [`${kind}:${userId}`]);
+    },
+
     async verifyTotp(userId: string, sessionId: string, code: string): Promise<boolean> {
       const user = await db.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId]);
       if (!user || !user.totp_secret_enc) return false;
@@ -569,7 +636,12 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         if (user.totp_last_step !== null && s <= user.totp_last_step) continue;
         if (computeTotpCode(secretHex, s) === code.replace(/\s+/g, "")) {
           const nowIso = new Date().toISOString();
-          await db.run("UPDATE users SET totp_last_step = ? WHERE id = ?", [s, userId]);
+          // The first correct code turns the authenticator on; each code works once.
+          const used = await db.run(
+            "UPDATE users SET totp_last_step = ?, totp_enabled = 1 WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)",
+            [s, userId, s]
+          );
+          if (used.changes !== 1) return false;
           await db.run("UPDATE sessions SET aal = 2, recent_auth_at = ? WHERE id = ?", [
             nowIso,
             sessionId
@@ -578,6 +650,126 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         }
       }
       return false;
+    },
+
+    /** Leaves a note for whoever may reset this account. Says nothing about whether it exists. */
+    async requestPasswordReset(email: string): Promise<void> {
+      const name = email.trim().toLowerCase();
+      const user = await db.get<{ id: string }>(
+        "SELECT id FROM users WHERE (username = ? OR email = ?) AND active = 1",
+        [name, name]
+      );
+      if (!user) return;
+      await db.run(
+        "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [`resetreq:${user.id}`, new Date().toISOString()]
+      );
+    },
+
+    /** Closes the request and cancels any reset link made for it. */
+    async dismissResetRequest(userId: string): Promise<void> {
+      await db.run("DELETE FROM auth_meta WHERE key IN (?, ?)", [`resetreq:${userId}`, `pwreset:${userId}`]);
+    },
+
+    /** Open requests by user, and whether a link that still works was already made for them. */
+    async resetRequests(): Promise<Map<string, { at: string; linkCreated: boolean }>> {
+      const rows = await db.all<{ key: string; value: string }>(
+        "SELECT key, value FROM auth_meta WHERE key LIKE 'resetreq:%' OR key LIKE 'pwreset:%'"
+      );
+      const values = new Map(rows.map((r) => [r.key, r.value]));
+      const now = new Date().toISOString();
+      const open = new Map<string, { at: string; linkCreated: boolean }>();
+      for (const [key, at] of values) {
+        if (!key.startsWith("resetreq:")) continue;
+        const userId = key.slice("resetreq:".length);
+        const link = values.get(`pwreset:${userId}`);
+        open.set(userId, { at, linkCreated: !!link && (JSON.parse(link) as { expiresAt: string }).expiresAt > now });
+      }
+      return open;
+    },
+
+    /**
+     * A one-time link to choose a new password. Asking again gives the same link while it still has an hour left,
+     * so a link already sent keeps working. It is derived from the server secret; the database holds only its hash.
+     */
+    async createPasswordReset(userId: string): Promise<{ url: string; expiresAt: string }> {
+      const key = `pwreset:${userId}`;
+      const tokenFor = (nonce: string) =>
+        `${userId}.${createHmac("sha256", cfg.serverSecret).update(`${key}:${nonce}`).digest("base64url")}`;
+      return db.tx(function* (q) {
+        const meta = (yield q.get<{ value: string }>("SELECT value FROM auth_meta WHERE key = ?", [key])) as
+          | { value: string }
+          | undefined;
+        const saved = meta ? (JSON.parse(meta.value) as { hash: string; expiresAt: string; nonce?: string }) : null;
+        const reusable =
+          saved?.nonce !== undefined &&
+          saved.hash === hashToken(tokenFor(saved.nonce)) &&
+          Date.parse(saved.expiresAt) > Date.now() + 60 * 60_000;
+        if (saved?.nonce !== undefined && reusable) {
+          return { url: `${baseUrl}/reset#token=${tokenFor(saved.nonce)}`, expiresAt: saved.expiresAt };
+        }
+        const nonce = randomBytes(16).toString("hex");
+        const expiresAt = new Date(Date.now() + RESET_LINK_MS).toISOString();
+        yield q.run(
+          "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          [key, JSON.stringify({ hash: hashToken(tokenFor(nonce)), expiresAt, nonce })]
+        );
+        return { url: `${baseUrl}/reset#token=${tokenFor(nonce)}`, expiresAt };
+      });
+    },
+
+    /** Signs the person out everywhere. They sign in again, so a second factor still applies. */
+    async redeemPasswordReset(
+      token: string,
+      password: string
+    ): Promise<{ ok: true; user: UserRecord } | { ok: false; code: string }> {
+      const userId = token.split(".")[0] ?? "";
+      const key = `pwreset:${userId}`;
+      const meta = await db.get<{ value: string }>("SELECT value FROM auth_meta WHERE key = ?", [key]);
+      const saved = meta ? (JSON.parse(meta.value) as { hash: string; expiresAt: string }) : null;
+      if (!meta || saved?.hash !== hashToken(token)) return { ok: false, code: "invalid_or_used" };
+      if (saved.expiresAt < new Date().toISOString()) return { ok: false, code: "expired" };
+      const user = await db.get<UserRecord>("SELECT * FROM users WHERE id = ? AND active = 1", [userId]);
+      if (!user) return { ok: false, code: "invalid_or_used" };
+      const policy = validatePasswordPolicy(password, user.username ?? "");
+      if (!policy.ok) return { ok: false, code: policy.code ?? "invalid_password" };
+      const pwHash = hashPasswordScrypt(password);
+      const done = await db.tx(function* (q) {
+        const used = (yield q.run("DELETE FROM auth_meta WHERE key = ? AND value = ?", [key, meta.value])) as { changes: number };
+        if (used.changes !== 1) return false;
+        yield q.run("UPDATE users SET password_hash = ? WHERE id = ?", [pwHash, userId]);
+        yield q.run("DELETE FROM auth_meta WHERE key = ?", [`resetreq:${userId}`]);
+        yield q.run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [new Date().toISOString(), userId]);
+        yield q.run("DELETE FROM rate_counters WHERE key = ?", [`pwfail:${hashToken(user.username ?? "")}`]);
+        return true;
+      });
+      return done ? { ok: true, user } : { ok: false, code: "invalid_or_used" };
+    },
+
+    /** Someone who just proved they own the email may set a password without the old one. */
+    maySkipCurrentPassword(session: SessionRecord): boolean {
+      return ["otp", "magic_link"].includes(session.auth_method) && this.hasRecentAuth(session, 10);
+    },
+
+    async changePassword(
+      user: UserRecord,
+      session: SessionRecord,
+      current: string,
+      next: string
+    ): Promise<{ ok: true } | { ok: false; code: string }> {
+      if (!this.maySkipCurrentPassword(session)) {
+        if (!(await this.allowTry("pwchange", user.id))) return { ok: false, code: "too_many_attempts" };
+        if (!user.password_hash || !verifyPasswordScrypt(current, user.password_hash)) {
+          return { ok: false, code: "wrong_password" };
+        }
+        await this.clearTries("pwchange", user.id);
+      }
+      const policy = validatePasswordPolicy(next, user.username ?? "");
+      if (!policy.ok) return { ok: false, code: policy.code ?? "invalid_password" };
+      await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPasswordScrypt(next), user.id]);
+      await this.dismissResetRequest(user.id);
+      await this.revokeOtherSessions(user.id, session.id);
+      return { ok: true };
     },
 
     async assertNotLastAdmin(userId: string): Promise<boolean> {
@@ -784,7 +976,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const nowIso = new Date().toISOString();
       const uname = input.username.trim().toLowerCase();
-      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+      if (uname.length < 2 || uname.length > 254) return { ok: false, code: "invalid_username" };
 
       return db.tx(function* (q) {
         const meta = (yield q.get<{ value: string }>(
@@ -793,11 +985,11 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         if (!meta) return { ok: false as const, code: "invalid_or_used" };
 
         const parsed = JSON.parse(meta.value) as { hash: string; expiresAt: string; used: boolean };
-        if (parsed.used || parsed.expiresAt < nowIso || parsed.hash !== hashToken(input.token)) {
-          return { ok: false as const, code: "invalid_or_used" };
-        }
+        if (parsed.hash !== hashToken(input.token)) return { ok: false as const, code: "invalid_or_used" };
+        if (parsed.used) return { ok: false as const, code: "already_used" };
+        if (parsed.expiresAt < nowIso) return { ok: false as const, code: "expired" };
 
-        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
           | UserRecord
           | undefined;
         const pwHash = hashPasswordScrypt(input.password);
@@ -812,8 +1004,8 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           userId = `usr_${randomBytes(10).toString("hex")}`;
           yield q.run(
             `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
-             VALUES (?, ?, NULL, 0, ?, 'admin', 1, ?)`,
-            [userId, uname, pwHash, nowIso]
+             VALUES (?, ?, ?, 0, ?, 'admin', 1, ?)`,
+            [userId, uname, asEmail(uname), pwHash, nowIso]
           );
         }
 
@@ -870,10 +1062,10 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       }));
     },
 
-    async revokeInvitation(id: string): Promise<void> {
+    async revokeInvitation(id: string, projectId: string): Promise<void> {
       await db.run(
-        "UPDATE invitations SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
-        [new Date().toISOString(), id]
+        "UPDATE invitations SET revoked_at = ? WHERE id = ? AND project_id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
+        [new Date().toISOString(), id, projectId]
       );
     },
 
@@ -892,7 +1084,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const nowIso = new Date().toISOString();
       const uname = input.username.trim().toLowerCase();
-      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+      if (uname.length < 2 || uname.length > 254) return { ok: false, code: "invalid_username" };
 
       return db.tx(function* (q) {
         const inv = (yield q.get<{
@@ -904,7 +1096,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           accepted_at: string | null;
           revoked_at: string | null;
         }>(
-          "SELECT * FROM invitations WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+          "SELECT * FROM invitations WHERE token_hash = ? AND revoked_at IS NULL",
           [hashToken(input.token)]
         )) as
           | {
@@ -919,7 +1111,14 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           | undefined;
 
         if (!inv) return { ok: false as const, code: "invalid_or_used" };
+        if (inv.accepted_at) return { ok: false as const, code: "already_used" };
         if (inv.expires_at < nowIso) return { ok: false as const, code: "expired" };
+
+        // Every refusal comes before the claim below: a failed try must never use up the link.
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
+          | UserRecord
+          | undefined;
+        if (existing) return { ok: false as const, code: "username_taken" };
 
         const claimed = (yield q.run(
           "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
@@ -927,17 +1126,12 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         )) as { changes: number };
         if (claimed.changes !== 1) return { ok: false as const, code: "already_used" };
 
-        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
-          | UserRecord
-          | undefined;
-        if (existing) return { ok: false as const, code: "username_taken" };
-
         const userId = `usr_${randomBytes(10).toString("hex")}`;
         const pwHash = hashPasswordScrypt(input.password);
         yield q.run(
           `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
            VALUES (?, ?, ?, 0, ?, ?, 1, ?)`,
-          [userId, uname, inv.email, pwHash, inv.role, nowIso]
+          [userId, uname, asEmail(uname) ?? inv.email, pwHash, inv.role, nowIso]
         );
 
         const memberId = `mem_${randomBytes(10).toString("hex")}`;
@@ -945,7 +1139,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           id: memberId,
           projectId: inv.project_id,
           userId,
-          name: input.displayName?.trim() || uname,
+          name: input.displayName?.trim().slice(0, 80) || uname,
           role: inv.role,
           createdAt: nowIso
         };

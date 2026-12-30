@@ -34,5 +34,18 @@
   "addWebhook": "Tambah webhook",
   "agentTokenName": "Nama token agent",
   "createAgentToken": "Buat token agent",
-  "copyOnceNotice": "Simpan sekarang — hanya tampil sekali."
+  "copyOnceNotice": "Simpan sekarang — hanya tampil sekali.",
+  "people": "Anggota",
+  "peopleEmpty": "Belum ada yang bergabung.",
+  "resetHint": "Ada yang lupa kata sandi? Kirim link sekali pakai. Mereka sendiri yang membuat kata sandi barunya.",
+  "resetPassword": "Buat link reset",
+  "resetReady": "Kirim hanya ke {name}. Berlaku sekali, sampai {time}. Kata sandi lama tetap berlaku sampai link dipakai.",
+  "resetFailed": "Link gagal dibuat. Coba lagi.",
+  "resetRequests": "Permintaan reset kata sandi",
+  "askedAt": "Diminta {time}.",
+  "linkExists": "Link sudah pernah dibuat. Kalau dibuat lagi, link-nya tetap sama.",
+  "dismiss": "Abaikan",
+  "copyLink": "Salin link",
+  "copied": "Link tersalin.",
+  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual."
 }

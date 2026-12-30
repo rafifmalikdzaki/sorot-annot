@@ -26,6 +26,8 @@ export const ProjectSchema = z.object({
   activeLabelSetVersion: z.number().int().min(1).default(1),
   activeGuidelineVersion: z.number().int().min(1).default(1),
   templateVersion: z.number().int().min(1).default(1),
+  /** Project template, stored here so every member gets the same screen. Validated by @sorot/template. */
+  template: z.unknown().optional(),
   createdAt: IsoTimestampSchema,
   archivedAt: IsoTimestampSchema.nullable().default(null)
 });
@@ -35,6 +37,7 @@ export const MemberSchema = z.object({
   id: UlidSchema,
   workspaceId: UlidSchema,
   projectId: UlidSchema.nullable(),
+  userId: z.string().min(1).optional(),
   displayName: z.string().min(1),
   email: z.string().email().nullable().default(null),
   role: RoleSchema,
@@ -223,6 +226,8 @@ export const DecisionSchema = z.object({
   labelId: z.string().min(1).nullable(),
   action: DecisionActionSchema.default("approve"),
   reason: z.string().default(""),
+  /** Final answer chosen by the decider, when it is more than one label. */
+  payload: z.array(AnswerPayloadSchema).optional(),
   createdAt: IsoTimestampSchema
 });
 export type Decision = z.infer<typeof DecisionSchema>;

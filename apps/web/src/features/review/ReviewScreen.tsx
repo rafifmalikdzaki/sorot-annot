@@ -4,7 +4,9 @@ import {
   can,
   createId,
   deriveItemStatus,
+  latestSubmitted,
   segmentSpans,
+  type AnnotationRevision,
   type CommentKind,
   type Thread
 } from "@sorot/core";
@@ -69,11 +71,7 @@ export function ReviewScreen() {
   }
 
   const itemRevs = revisions.filter((r) => r.itemId === currentItem.id);
-  const latestByActor = new Map<string, (typeof itemRevs)[number]>();
-  for (const r of [...itemRevs].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-    latestByActor.set(r.actorId, r);
-  }
-  const submittedRevs = [...latestByActor.values()].filter((r) => r.submittedAt !== null);
+  const submittedRevs = latestSubmitted(itemRevs);
   const annotatorIds = submittedRevs.map((r) => r.actorId);
   const itemText = typeof currentItem.content.text === "string" ? currentItem.content.text : "";
 
@@ -99,7 +97,7 @@ export function ReviewScreen() {
 
   const itemThreads = threads.filter((th) => th.itemId === currentItem.id);
 
-  const handleDecide = async (action: "approve" | "request_revision", labelId: string | null) => {
+  const handleDecide = async (action: "approve" | "request_revision", chosen: AnnotationRevision | null) => {
     setErrorMsg(null);
     if (!decisionPerm.allowed) {
       setErrorMsg(t("review:selfReviewBlocked"));
@@ -112,7 +110,8 @@ export function ReviewScreen() {
         itemId: currentItem.id,
         reviewerId: actorId,
         segment: null,
-        labelId,
+        labelId: chosen?.payload.find((p) => p.type === "class" || p.type === "span")?.label ?? null,
+        ...(chosen ? { payload: chosen.payload } : {}),
         action,
         reason: reason.trim() || action,
         createdAt: new Date().toISOString()
@@ -219,6 +218,19 @@ export function ReviewScreen() {
           })}
         </p>
 
+        {submittedRevs.length > 1 && (
+          <ul style={{ listStyle: "none", padding: 0, margin: "12px 0 0", fontSize: "14px" }}>
+            {submittedRevs.map((r, i) => (
+              <li key={r.id}>
+                <strong>{`A${i + 1}`}</strong>{" "}
+                {r.payload
+                  .flatMap((p) => (p.type === "span" ? [`${p.quote}: ${p.label}`] : p.type === "class" ? [p.label] : []))
+                  .join(" · ")}
+              </li>
+            ))}
+          </ul>
+        )}
+
         {isFreeText && textVersions.length > 0 && (
           <div style={{ marginTop: "14px", borderTop: "1px solid var(--sorot-border)", paddingTop: "12px" }}>
             <h2 style={{ fontSize: "18px", marginBottom: "8px" }}>{t("review:freeTextTitle")}</h2>
@@ -275,13 +287,16 @@ export function ReviewScreen() {
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
-          <Button
-            variant="primary"
-            disabled={!decisionPerm.allowed}
-            onClick={() => void handleDecide("approve", submittedRevs[0]?.payload.find((p) => p.type === "class" || p.type === "span")?.label ?? null)}
-          >
-            {t("review:decideApprove")}
-          </Button>
+          {submittedRevs.map((r, i) => (
+            <Button
+              key={r.id}
+              variant="primary"
+              disabled={!decisionPerm.allowed}
+              onClick={() => void handleDecide("approve", r)}
+            >
+              {submittedRevs.length === 1 ? t("review:decideApprove") : t("review:decideApproveOne", { name: `A${i + 1}` })}
+            </Button>
+          ))}
           <Button
             disabled={!decisionPerm.allowed}
             onClick={() => void handleDecide("request_revision", null)}

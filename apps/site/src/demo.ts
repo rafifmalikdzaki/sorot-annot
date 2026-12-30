@@ -19,6 +19,7 @@ const mySpans: Array<{ annotatorId: string; label: string; start: number; end: n
   { annotatorId: "you", label: "Negatif", start: wordRanges[4]!.start, end: wordRanges[wordRanges.length - 1]!.end }
 ];
 const bimaSpans = [
+  { annotatorId: "bima", label: "Netral", start: wordRanges[4]!.start, end: wordRanges[4]!.end },
   { annotatorId: "bima", label: "Negatif", start: wordRanges[wordRanges.length - 2]!.start, end: wordRanges[wordRanges.length - 1]!.end }
 ];
 
@@ -58,7 +59,6 @@ function render() {
     const hit = mySpans.find((s) => s.start <= wr.start && s.end >= wr.end);
     if (hit) {
       btn.style.background = colorFor(hit.label);
-      btn.style.borderColor = "#17201d";
     }
     btn.addEventListener("click", () => {
       const existingIdx = mySpans.findIndex((s) => s.start <= wr.start && s.end >= wr.end);
@@ -104,6 +104,12 @@ const INSTALL_SNIPPETS: Record<string, string> = {
     ? "# No installation required — opens offline in your browser (IndexedDB):\n# Click \"Try without an account\" above, or run locally:\npnpm --filter @sorot/web preview"
     : "# Tanpa instalasi — jalan penuh di browser (IndexedDB):\n# Klik \"Coba tanpa akun\" di atas, atau jalankan lokal:\npnpm --filter @sorot/web preview",
   cli: "git clone https://github.com/rafifmalikdzaki/sorot-annot.git\ncd sorot-annot\n./scripts/install.sh\nsorot start",
+  vercel: [
+    isEn ? "# 1. Import the repository in Vercel, then set these variables there:" : "# 1. Impor repositori ini di Vercel, lalu isi variabel berikut di sana:",
+    "#    DATABASE_URL, SOROT_URL, SOROT_SECRET",
+    isEn ? "# 2. Deploy, then create the first admin link from your laptop:" : "# 2. Deploy, lalu buat link admin pertama dari laptopmu:",
+    "pnpm sorot admin"
+  ].join("\n"),
   docker: "docker build -f deploy/Dockerfile -t sorot .\ndocker run -p 3000:3000 -v sorot-data:/data sorot",
   python: "pip install -e clients/python\nexport SOROT_TOKEN=\"sorot_...\"\npython -c \"import sorot; print(sorot.Client('http://127.0.0.1:3000'))\""
 };

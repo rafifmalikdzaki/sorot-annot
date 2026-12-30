@@ -3,133 +3,114 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sorot — Label data with your team, without messy spreadsheets</title>
-    <meta name="description" content="Open-source text, image, document, audio, video, and 3D annotation & verification — right in your browser or on your lab server." />
-    <meta property="og:title" content="Sorot — Research data annotation and verification" />
-    <meta property="og:description" content="Annotate text, images, and research datasets directly in your browser or on your own lab server." />
-    <link rel="alternate" hreflang="id" href="https://sorot.app/" />
-    <link rel="alternate" hreflang="en" href="https://sorot.app/en/" />
-    <link rel="alternate" hreflang="x-default" href="https://sorot.app/" />
+    <title>Sorot: label data with friends, without a messy spreadsheet</title>
+    <meta name="description" content="Label and check research data with your team. Compare answers, settle the differences, then export. Free and open source." />
+    <meta property="og:title" content="Sorot: research data annotation and verification" />
+    <meta property="og:description" content="Runs in your browser, on a lab server, or on Vercel." />
+    <link rel="alternate" hreflang="id" href="https://rafifmalikdzaki.github.io/sorot-annot/" />
+    <link rel="alternate" hreflang="en" href="https://rafifmalikdzaki.github.io/sorot-annot/en/" />
+    <link rel="alternate" hreflang="x-default" href="https://rafifmalikdzaki.github.io/sorot-annot/" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:wght@600;700&display=swap" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <header class="hero">
       <div class="wrap">
-        <div class="topbar">
+        <nav class="topbar" aria-label="Main menu">
           <span class="brand">Sorot</span>
           <a href="#how">How it works</a>
           <a href="#features">Features</a>
-          <a href="#formats">Formats</a>
-          <a href="#install">Install</a>
-          <a href="../">ID</a>
-        </div>
-        <h1 class="hero-title">Label data with your team, without messy spreadsheets</h1>
+          <a href="#install">Self-host</a>
+          <a href="#questions">Questions</a>
+          <a class="lang" href="../" lang="id">Indonesia</a>
+        </nav>
+        <h1 class="hero-title">Label data with friends, without a messy spreadsheet</h1>
+        <p class="lead">Highlight text, draw boxes on images, or rewrite sentences. Compare answers, then settle the differences. Free and open source.</p>
         <div class="hero-actions">
-          <a class="cta" href="../app/">Try without an account</a>
-          <a class="btn" href="#install">Install locally / lab server</a>
+          <a class="cta" href="../app/">Try it without an account</a>
+          <a class="link" href="#how">See how it works</a>
         </div>
-
-        <div class="demo-sheet">
-          <div class="pens" role="group" aria-label="Pick highlighter">
-            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 15q4 3 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
-              Positive
-            </button>
-            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 16q4-2 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
-              Negative
-            </button>
-            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><line x1="8" y1="15" x2="16" y2="15" stroke="#17201d" stroke-width="2"/></svg>
-              Neutral
-            </button>
-          </div>
-          <div id="demo-sentence" class="sentence"></div>
-          <button type="button" id="toggle-bima" class="btn" aria-pressed="false">See Bima's answer</button>
+        <div class="pens" role="group" aria-label="Pick a highlighter">
+          <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" aria-label="Positive highlighter"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#B8F28A"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#B8F28A"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
+          <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" aria-label="Negative highlighter"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
+          <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" aria-label="Neutral highlighter"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="42" cy="108" r="5.5"/><circle cx="68" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
         </div>
       </div>
     </header>
 
-    <main class="wrap">
-      <section id="how" class="section">
-        <h2>Done in three steps</h2>
-        <div class="steps">
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="6" fill="#FFE94D" stroke="#17201D" stroke-width="3"/><path d="M14 22h20M14 30h12" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
-            <h3>1. Import data</h3>
-            <p>Load CSV, JSONL, Parquet, image folders, or public samples from Hugging Face.</p>
+    <main>
+      <div class="demo-band">
+        <div class="wrap">
+          <div class="demo-sheet">
+            <p class="small">Pick a highlighter above, then click words.</p>
+            <div id="demo-sentence" class="sentence"></div>
+            <div class="demo-foot">
+              <button type="button" id="toggle-bima" class="cta" aria-pressed="false">See Bima's answer</button>
+              <p class="small">Striped means different labels. Pale means only one person marked it.</p>
+            </div>
           </div>
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="14" width="36" height="20" rx="6" fill="#B8F28A" stroke="#17201D" stroke-width="3"/><path d="M12 24h24" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
-            <h3>2. Label together</h3>
-            <p>Annotate in blind mode so teammates stay independent, with hidden quality checks.</p>
-          </div>
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16" fill="#7FD0FF" stroke="#17201D" stroke-width="3"/><path d="M17 24l5 5 10-10" fill="none" stroke="#17201D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <h3>3. Resolve &amp; export</h3>
-            <p>Adjudicate disagreements, copy your Kappa sentence, and download training-ready files.</p>
+        </div>
+      </div>
+
+      <section id="how" class="section white">
+        <div class="wrap">
+          <h2>Disagreeing is normal. Not seeing it is the problem.</h2>
+          <div class="steps">
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><rect x="14" y="60" width="312" height="146" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M40 98H296M40 130H270M40 162H180" stroke="#B9C2BC" stroke-width="7" stroke-linecap="round"/><path d="M36 130H190" stroke="#FF9DB8" stroke-width="24"/><path d="M40 130H186" stroke="#17201D" stroke-width="7" stroke-linecap="round"/><g transform="translate(172 128) rotate(152) scale(.62) translate(-60 -8)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g></svg><h3>1. Highlight on your own</h3><p>Your friends' answers are hidden, so nobody copies anyone.</p></div>
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><defs><pattern id="stripe" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="18" fill="#FF9DB8"/><rect x="9" width="9" height="18" fill="#7FD0FF"/></pattern></defs><g transform="translate(60 4) scale(.44)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g><g transform="translate(228 4) scale(.44)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="41" cy="108" r="5.5"/><circle cx="67" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g><rect x="14" y="112" width="312" height="94" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M36 158H132" stroke="#FF9DB8" stroke-width="30"/><path d="M132 143H216V173H132Z" fill="url(#stripe)"/><path d="M216 158H300" stroke="#7FD0FF" stroke-width="30"/><path d="M42 158H294" stroke="#17201D" stroke-width="7" stroke-linecap="round" stroke-dasharray="52 14"/><path d="M134 184q7 -9 14 0t14 0t14 0t14 0t14 0t12 0" fill="none" stroke="#17201D" stroke-width="3.5"/></svg><h3>2. See what differs</h3><p>Words with different labels turn striped. No need to match rows one by one.</p></div>
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><rect x="120" y="60" width="206" height="146" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M146 98H296M146 160H250" stroke="#B9C2BC" stroke-width="7" stroke-linecap="round"/><path d="M142 129H300" stroke="#7FD0FF" stroke-width="28"/><path d="M148 129H292" stroke="#17201D" stroke-width="7" stroke-linecap="round"/><circle cx="300" cy="186" r="26" fill="#B8F28A" stroke="#17201D" stroke-width="4"/><path d="M288 187l9 9 16 -19" fill="none" stroke="#17201D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(20 14) scale(.78)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FFE94D"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FFE94D"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g></svg><h3>3. Decide together</h3><p>A reviewer picks the final answer and writes why. Everything is recorded.</p></div>
           </div>
         </div>
       </section>
 
       <section id="features" class="section">
-        <h2>Every task on one workbench</h2>
-        <div class="bento">
-          <div class="card span-12"><h3>Grounded image captions</h3><div class="mini">Link exact image regions to the words describing them.</div></div>
-          <div class="card span-5"><h3>Text highlighting</h3><div class="mini">Overlapping and nested spans with 1–9 keyboard shortcuts.</div></div>
-          <div class="card ink span-7"><h3>Automatic schema inference</h3><div class="mini">Deterministic column typing and PII guards — no AI or network calls.</div></div>
-          <div class="card span-4"><h3>Boxes &amp; polygons</h3><div class="mini">Rotated boxes, polygons with holes, stored in original pixels.</div></div>
-          <div class="card span-4"><h3>Model preference ranking</h3><div class="mini">Randomized A/B order, hidden model names, required rationale on ties.</div></div>
-          <div class="card span-4"><h3>Visual QA</h3><div class="mini">Region evidence and explicit unanswerable option.</div></div>
-          <div class="card span-7"><h3>Sample tags</h3><div class="mini">Keep sample metadata cleanly separated from graded labels.</div></div>
-          <div class="card span-5"><h3>OCR transcription</h3><div class="mini">Magnified crop above the text box; unreadable stays ###.</div></div>
-          <div class="card ink span-6"><h3>Translate &amp; summarize</h3><div class="mini">Number drift warnings and word-level diffs against model drafts.</div></div>
-          <div class="card span-6"><h3>Corner-accurate zoom</h3><div class="mini">100%–800% zoom with a native-pixel corner loupe.</div></div>
-          <div class="card span-5"><h3>Pose keypoints &amp; masks</h3><div class="mini">Skeleton guides and COCO RLE on full-resolution canvases.</div></div>
-          <div class="card span-7"><h3>Audio, video &amp; 3D</h3><div class="mini">Overlapping speech tracks, WebCodecs frame stepping, medical slices, and 3D cuboids.</div></div>
-          <div class="card span-5"><h3>Safe AI suggestions</h3><div class="mini">Agents can only suggest and flag — never read human labels.</div></div>
-          <div class="card span-7"><h3>Works offline</h3><div class="mini">Save locally in IndexedDB and merge .sorot.json files anytime.</div></div>
-        </div>
-      </section>
-
-      <section id="formats" class="section">
-        <div class="card">
-          <h2>Data sources &amp; 63 training-ready formats</h2>
-          <p>Stream directly from local files or Hugging Face without duplicating full datasets. Export in-browser or convert across 63 two-way formats via <code>sorot-convert</code>.</p>
-          <div class="pill-list">
-            <span class="pill">CSV / Excel / TSV</span>
-            <span class="pill">JSON / JSONL / Parquet</span>
-            <span class="pill">CoNLL BIO &amp; spaCy</span>
-            <span class="pill">COCO &amp; YOLO &amp; Pascal VOC</span>
-            <span class="pill">TRL Chat &amp; DPO</span>
-            <span class="pill">FUNSD &amp; PaddleOCR &amp; PAGE XML</span>
-            <span class="pill">SQuAD 2</span>
-            <span class="pill">WebVTT &amp; Praat &amp; RTTM</span>
-            <span class="pill">MOTChallenge &amp; OpenPCDet</span>
-            <span class="pill">NIfTI &amp; DICOM SEG</span>
+        <div class="wrap">
+          <h2>From highlighting to checking, in one place</h2>
+          <div class="bento">
+            <div class="card span-5 pink"><h3>Highlight words in text</h3><p>A different label, a different color. Keys 1 to 9 switch highlighters.</p></div>
+            <div class="card span-7 ink"><h3>It guesses your schema first</h3><p>Your columns are recognized automatically, without AI. Columns that look personal stay out unless you say otherwise.</p></div>
+            <div class="card span-4 green"><h3>Boxes on images</h3><p>Coordinates are stored in original pixels.</p></div>
+            <div class="card span-4 "><h3>Translate or rewrite</h3><p>Missing numbers stand out at once.</p></div>
+            <div class="card span-4 blue"><h3>Tag every sample</h3><p>Tags are stored apart from the labels being scored.</p></div>
+            <div class="card span-7 yellow"><h3>No internet? Use browser mode</h3><p>Data stays on your laptop. Merge your team’s work through .sorot.json files.</p></div>
+            <div class="card span-5 "><h3>AI suggests, you decide</h3><p>Agents may only suggest and flag.</p></div>
           </div>
         </div>
       </section>
 
-      <section class="section">
-        <div class="card" style="background: var(--active)">
-          <h2>Copy-ready Methods sentence</h2>
-          <p id="kappa-text" style="margin: 10px 0; font-weight: 600">
-            Inter-annotator agreement on a pre-randomized set of 200 items (20%) yielded Cohen's kappa 0.74 (95% CI 0.68–0.80).
-          </p>
-          <button type="button" id="copy-kappa" class="cta">Copy sentence</button>
+      <section id="formats" class="section ink-band">
+        <div class="wrap">
+          <h2>Your data comes and goes in formats you already use</h2>
+          <p class="lead">Take it from files on your laptop or Hugging Face, then export from the browser.</p>
+          <div class="pill-list"><span class="pill">CSV, TSV, Excel</span><span class="pill">JSON, JSONL, Parquet</span><span class="pill">CoNLL BIO, spaCy</span><span class="pill">COCO, YOLO, Pascal VOC</span><span class="pill">TRL Chat, DPO</span><span class="pill">PaddleOCR, SQuAD 2</span><span class="pill">63 formats through sorot-convert</span></div>
         </div>
       </section>
 
-      <section id="install" class="section">
-        <div class="card">
-          <h2>Install in minutes</h2>
-          <p>Pick what fits your workflow: zero-install browser mode, one-command lab server, container, or Python SDK.</p>
+      <section class="section white">
+        <div class="wrap split">
+          <div>
+            <h2>Supervisor asking about Kappa? Just copy it.</h2>
+            <p class="lead">Sorot calculates agreement and prepares the sentence for your report.</p>
+          </div>
+          <div class="kappa">
+            <p class="big">κ = 0.74</p>
+            <p id="kappa-text">Two annotators labeled 200 reviews separately. Inter-annotator agreement reached a Cohen’s Kappa of 0.74. Differences were settled by one reviewer.</p>
+            <p class="small">An example from simulated data.</p>
+            <button type="button" id="copy-kappa" class="btn">Copy sentence</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="section white">
+        <div class="wrap">
+          <h2>Choose where your data lives</h2>
+          <div class="hosts">
+            <div class="host"><h3><span class="ink-yellow">Just a browser</span></h3><p>Open the link and start. Data stays on each laptop, then you merge it through a file.</p><p class="small">Good for 2 to 3 people</p></div>
+            <div class="host"><h3><span class="ink-green">Online with your team</span></h3><p>Everyone joins the same project through an invite link. Runs on Vercel or any Node host, with Postgres such as Supabase.</p><p class="small">Good for teams far apart</p></div>
+            <div class="host"><h3><span class="ink-pink">Lab server</span></h3><p>Runs on a lab computer with built-in SQLite. Data stays on that computer.</p><p class="small">Good for licensed data</p></div>
+          </div>
           <div class="install-tabs" role="tablist" aria-label="Install methods">
-            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">CLI (sorot start)</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Browser only</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">Lab server</button><button type="button" class="install-tab" role="tab" data-install-tab="vercel" aria-selected="false">Vercel + Postgres</button><button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button><button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Browser only</button><button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
           </div>
           <div class="code-box">
             <pre id="install-code">git clone https://github.com/rafifmalikdzaki/sorot-annot.git
@@ -138,40 +119,31 @@ cd sorot-annot
 sorot start</pre>
             <button type="button" id="copy-install" class="copy-mini">Copy command</button>
           </div>
-
-          <div class="table-wrap">
-            <table class="host-table">
-              <thead>
-                <tr>
-                  <th>Deployment</th>
-                  <th>Database</th>
-                  <th>Best for</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td><strong>Browser only</strong></td><td>IndexedDB (no server)</td><td>Solo thesis or small team merging <code>.sorot.json</code></td></tr>
-                <tr><td><strong>Laptop / lab server</strong></td><td>Built-in SQLite (0 config)</td><td>One lab with real login, blind mode, and audit trail</td></tr>
-                <tr><td><strong>VPS / Railway / Fly.io</strong></td><td>SQLite (persistent disk) or Postgres</td><td>Shared campus HTTPS deployment</td></tr>
-                <tr><td><strong>Vercel / Netlify</strong></td><td>Postgres 14+ required</td><td>Serverless function mode</td></tr>
-              </tbody>
-            </table>
-          </div>
         </div>
       </section>
 
-      <section class="section faq">
-        <h2>Common questions</h2>
-        <details><summary>Do I need a server to start?</summary><p>No. Browser mode runs completely statically with no account required.</p></details>
-        <details><summary>Does Sorot send my data anywhere?</summary><p>Never, unless you explicitly press a send button yourself.</p></details>
-        <details><summary>Can a research team collaborate?</summary><p>Yes. Merge .sorot.json files offline or run the single-command SQLite lab server.</p></details>
-        <details><summary>How is Kappa kept unbiased?</summary><p>Agreement is computed exclusively on a pre-randomized set drawn before annotation starts.</p></details>
+      <section id="questions" class="section">
+        <div class="wrap split faq">
+          <h2>Common questions</h2>
+          <div>
+            <details open><summary>Is it really free?</summary><p>Yes, the code is open. If you rent a server, that service's price applies.</p></details>
+            <details><summary>Do I need to code?</summary><p>No, not for the browser version or for labeling. Setting up a server needs someone who has used a terminal.</p></details>
+            <details><summary>Does it handle audio, video or 3D?</summary><p>Their data formats are supported for conversion. Labeling screens for them do not exist yet.</p></details>
+            <details><summary>Is my data sent anywhere?</summary><p>No, unless you press send yourself. Online, it is stored in the database you choose.</p></details>
+          </div>
+        </div>
       </section>
     </main>
 
-    <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
-      <div class="wrap">
-        <h2>Ready to clean up your research annotations?</h2>
-        <a class="cta" style="margin-top: 12px" href="../app/">Try without an account</a>
+    <footer class="closing">
+      <div class="wrap split">
+        <div class="closing-text">
+          <h2>Start with one sentence</h2>
+          <p class="lead">Paste your data, make three labels, and try it yourself.</p>
+          <a class="cta" href="../app/">Try it without an account</a>
+          <p class="small"><a href="https://github.com/rafifmalikdzaki/sorot-annot">Source code</a> · Free and open source (MIT)</p>
+        </div>
+        <div class="crowd" aria-hidden="true"><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FFE94D"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FFE94D"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#B8F28A"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#B8F28A"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="41" cy="108" r="5.5"/><circle cx="67" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></div>
       </div>
     </footer>
 

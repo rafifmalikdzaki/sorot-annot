@@ -44,5 +44,12 @@
     "tie_break": "Tie break",
     "approved": "Approved"
   },
-  "missingRequiredTag": "Fill all required tags before submitting."
+  "missingRequiredTag": "Fill all required tags before submitting.",
+  "first": "First",
+  "next": "Next",
+  "lastSeen": "Last seen",
+  "rowNav": "Move between rows",
+  "saveDirty": "Not saved yet",
+  "saveSaving": "Saving…",
+  "saveError": "Couldn't save. Your answer is still on this page."
 }

@@ -1,0 +1,121 @@
+{
+  "tabAgreement": "Kesepakatan dan unduh",
+  "tabCalculator": "Kalkulator",
+  "tabPicker": "Pilih metrik",
+  "calculatorTitle": "Seberapa sepakat dua orang?",
+  "source": {
+    "project": "Project ini",
+    "balanced": "Contoh: seimbang",
+    "skewed": "Contoh: satu label mendominasi",
+    "single": "Contoh: satu label saja"
+  },
+  "other": "Label lain",
+  "exampleLabel": "Label {name}",
+  "tableTitle": "Baris: orang pertama. Kolom: orang kedua.",
+  "tableEmpty": "Terisi setelah dua orang menjawab sampel yang sama. Sementara itu, coba contohnya.",
+  "cell": "Orang pertama {a}, orang kedua {b}",
+  "projectNote": "{count} sampel dijawab dua orang. Kuning: jawaban sama.",
+  "exampleNote": "{count} item. Ini angka contoh; ubah dan lihat skornya.",
+  "undefinedNote": "Tanda garis berarti skor tidak bisa dihitung, misalnya karena hanya satu label yang dipakai.",
+  "name": {
+    "percent": "Persen sepakat",
+    "cohen": "Cohen's Kappa",
+    "alpha": "Krippendorff's Alpha",
+    "ac1": "Gwet's AC1",
+    "pabak": "PABAK",
+    "weighted": "Weighted Kappa",
+    "fleiss": "Fleiss' Kappa",
+    "spanF1": "Span F1",
+    "iou": "IoU",
+    "icc": "ICC",
+    "cer": "CER dan WER",
+    "f1": "Precision, recall, F1"
+  },
+  "about": {
+    "percent": "Gampang dibaca, tapi tidak mengoreksi kebetulan.",
+    "cohen": "Dua orang, label tanpa urutan.",
+    "alpha": "Berapa pun orangnya, jawaban boleh kosong.",
+    "ac1": "Lebih stabil kalau satu label mendominasi.",
+    "pabak": "Kappa yang disesuaikan untuk bias dan label timpang."
+  },
+  "pickerTitle": "Pilih metrik dari datamu",
+  "ask": {
+    "kind": "Jenis label",
+    "people": "Yang melabeli",
+    "gaps": "Datanya"
+  },
+  "option": {
+    "category": "Kategori",
+    "score": "Skor berurutan",
+    "number": "Angka",
+    "highlight": "Highlight",
+    "area": "Kotak atau area",
+    "two": "2 orang",
+    "many": "3 orang atau lebih",
+    "full": "Lengkap",
+    "missing": "Ada yang kosong"
+  },
+  "useThis": "Pakai ini",
+  "alongside": "Dampingi dengan",
+  "notAlone": "Jangan cuma pakai",
+  "guideTitle": "Metrik mana untuk data apa",
+  "column": {
+    "metric": "Metrik",
+    "for": "Dipakai untuk",
+    "how": "Cara hitung singkat",
+    "careful": "Hati-hati"
+  },
+  "guide": {
+    "cohen": {
+      "for": "2 orang, label tanpa urutan.",
+      "how": "(po − pe) / (1 − pe), pe dari jumlah label tiap orang",
+      "careful": "Turun kalau satu label mendominasi."
+    },
+    "weighted": {
+      "for": "2 orang, skor berurutan seperti 1 sampai 5.",
+      "how": "Selisih jauh dihukum lebih berat",
+      "careful": "Tulis bobotnya: linear atau kuadrat."
+    },
+    "fleiss": {
+      "for": "3 orang atau lebih, label tanpa urutan.",
+      "how": "Proporsi pasangan sepakat per item",
+      "careful": "Jumlah jawaban tiap item harus sama."
+    },
+    "alpha": {
+      "for": "Berapa pun orangnya, boleh ada yang kosong.",
+      "how": "1 − ketidaksepakatan teramati / yang diharapkan",
+      "careful": "Pilih jaraknya: nominal, ordinal, atau interval."
+    },
+    "ac1": {
+      "for": "Data yang satu labelnya jauh lebih banyak.",
+      "how": "Menghitung kebetulan dengan cara berbeda dari Kappa",
+      "careful": "Sebutkan alasan memakainya."
+    },
+    "spanF1": {
+      "for": "Highlight dan entitas bernama.",
+      "how": "F1 antara dua orang, cocok persis atau tumpang tindih",
+      "careful": "Laporkan aturan cocoknya."
+    },
+    "iou": {
+      "for": "Kotak, polygon, dan area.",
+      "how": "Luas irisan / luas gabungan",
+      "careful": "Tulis ambangnya, misalnya 0,5."
+    },
+    "icc": {
+      "for": "Angka yang diukur dua orang atau lebih.",
+      "how": "Membandingkan beda antar-item dengan beda antar-orang",
+      "careful": "Tulis bentuk ICC yang dipakai."
+    },
+    "cer": {
+      "for": "Teks hasil transkripsi.",
+      "how": "Jumlah salah ketik / panjang teks acuan",
+      "careful": "Samakan aturan huruf besar dan tanda baca."
+    },
+    "f1": {
+      "for": "Dibandingkan dengan jawaban final.",
+      "how": "Per label, lalu dirata-rata",
+      "careful": "Ini akurasi, bukan kesepakatan."
+    }
+  },
+  "reading": "Landis dan Koch (1977) menyebut 0,61 sampai 0,80 substantial dan di atas 0,80 almost perfect. Krippendorff menyarankan alpha minimal 0,80, atau 0,667 untuk kesimpulan sementara. Ini konvensi: sepakati ambangmu sebelum melabeli."
+}

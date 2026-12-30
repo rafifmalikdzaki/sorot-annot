@@ -11,6 +11,7 @@ import idNav from "../locales/id/nav.json" with { type: "json" };
 import idResults from "../locales/id/results.json" with { type: "json" };
 import idReview from "../locales/id/review.json" with { type: "json" };
 import idSettings from "../locales/id/settings.json" with { type: "json" };
+import idMetrics from "../locales/id/metrics.json" with { type: "json" };
 import idWork from "../locales/id/work.json" with { type: "json" };
 
 import enAuth from "../locales/en/auth.json" with { type: "json" };
@@ -23,6 +24,7 @@ import enNav from "../locales/en/nav.json" with { type: "json" };
 import enResults from "../locales/en/results.json" with { type: "json" };
 import enReview from "../locales/en/review.json" with { type: "json" };
 import enSettings from "../locales/en/settings.json" with { type: "json" };
+import enMetrics from "../locales/en/metrics.json" with { type: "json" };
 import enWork from "../locales/en/work.json" with { type: "json" };
 
 export type SupportedLocale = "id" | "en";
@@ -39,7 +41,8 @@ export const RESOURCES = {
     settings: idSettings,
     learn: idLearn,
     auth: idAuth,
-    errors: idErrors
+    errors: idErrors,
+    metrics: idMetrics
   },
   en: {
     common: enCommon,
@@ -52,7 +55,8 @@ export const RESOURCES = {
     settings: enSettings,
     learn: enLearn,
     auth: enAuth,
-    errors: enErrors
+    errors: enErrors,
+    metrics: enMetrics
   }
 } as const;
 
@@ -69,7 +73,8 @@ const NAMESPACES: Namespace[] = [
   "settings",
   "learn",
   "auth",
-  "errors"
+  "errors",
+  "metrics"
 ];
 
 export function detectInitialLocale(

@@ -30,7 +30,10 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   if (a === 127 || a === 10 || a === 0) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
+  if (a === 192 && (b === 168 || b === 0)) return true;
+  if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a !== undefined && a >= 224) return true;
   return false;
 }
 
@@ -59,12 +62,16 @@ export async function validateWebhookUrl(
     return { ok: false, reason: "localhost_blocked" };
   }
 
-  let resolvedIp = parsed.hostname;
-  if (!isIP(parsed.hostname)) {
-    const record = await lookup(parsed.hostname);
-    resolvedIp = record.address;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  let addresses: string[];
+  try {
+    addresses = isIP(host) ? [host] : (await lookup(host, { all: true })).map((r) => r.address);
+  } catch {
+    return { ok: false, reason: "host_not_found" };
   }
-  if (isPrivateOrReservedIp(resolvedIp)) {
+  // Every address counts: a name may point at a public and a private one at once.
+  const resolvedIp = addresses[0];
+  if (!resolvedIp || addresses.some(isPrivateOrReservedIp)) {
     return { ok: false, reason: "private_ip_blocked" };
   }
   return { ok: true, hostname: parsed.hostname, resolvedIp };

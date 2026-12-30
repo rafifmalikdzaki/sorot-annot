@@ -199,12 +199,30 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
   };
 }
 
+/** First-screen text set by whoever runs the server. */
+export interface WelcomeText {
+  title: { id: string; en: string };
+  lead: { id: string; en: string };
+  example?: "masks";
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  email: string | null;
+  role: "admin" | "organizer" | "annotator" | "reviewer";
+  mayReset: boolean;
+  /** Set only for people this viewer may reset. */
+  resetRequest: { at: string; linkCreated: boolean } | null;
+}
+
 export interface AuthMeResponse {
   authenticated: boolean;
   hasAdmin?: boolean;
   user?: {
     id: string;
     username: string | null;
+    displayName?: string | null;
     email: string | null;
     role: "admin" | "organizer" | "annotator" | "reviewer";
     totpEnabled: boolean;
@@ -214,6 +232,7 @@ export interface AuthMeResponse {
     aal: number;
     requiresTotp: boolean;
     recentAuthValid: boolean;
+    maySkipCurrentPassword?: boolean;
   };
   projectIds?: string[];
 }
@@ -259,7 +278,7 @@ export function createAuthClient(
   }
 
   return {
-    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean }>("/api/health"),
+    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean; welcome?: WelcomeText | null; authProviders?: Array<{ id: string; available: boolean }> }>("/api/health"),
     me: () => call<AuthMeResponse>("/api/auth/me"),
     setupAdmin: (body: { token: string; username: string; password: string; deviceLabel?: string }) =>
       call<{ ok?: boolean; error?: string; requiresTotp?: boolean }>("/api/auth/setup-admin", {
@@ -281,6 +300,24 @@ export function createAuthClient(
         method: "POST",
         body: JSON.stringify(body)
       }),
+    changePassword: (body: { current: string; next: string }) =>
+      call<{ error?: string }>("/api/auth/password", { method: "POST", body: JSON.stringify(body) }),
+    resetPassword: (body: { token: string; password: string }) =>
+      call<{ error?: string }>("/api/auth/reset-password", { method: "POST", body: JSON.stringify(body) }),
+    requestReset: (body: { email: string }) =>
+      call<{ error?: string }>("/api/auth/request-reset", { method: "POST", body: JSON.stringify(body) }),
+    dismissResetRequest: (projectId: string, userId: string) =>
+      call<{ error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-request`,
+        { method: "DELETE" }
+      ),
+    listPeople: (projectId: string) =>
+      call<{ people: Person[] }>(`/api/projects/${encodeURIComponent(projectId)}/people`),
+    createResetLink: (projectId: string, userId: string) =>
+      call<{ url?: string; expiresAt?: string; error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-link`,
+        { method: "POST" }
+      ),
     logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
     setupTotp: () => call<{ secretHex: string; recoveryCodes: string[] }>("/api/auth/totp/setup", { method: "POST" }),
     verifyTotp: (code: string) =>

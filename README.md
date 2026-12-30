@@ -50,7 +50,7 @@
 
 - **26 Annotation Payload Types & 23 Bilingual Templates** — Overlapping/nested text spans, classification, relations, pairwise preferences, QA, OCR transcription, document fields, hierarchical trees, bounding boxes, rotated boxes (OBB), polygons with holes, pose keypoints, COCO RLE masks, PDF regions, overlapping audio segments, video tracks, medical slices (research only), and 3D cuboids.
 - **Blind Mode & Unbiased Quality Control** — Annotators never see teammates' labels before (or after, in blind mode) submission; reviewers cannot adjudicate items they annotated themselves; hidden test questions (`forBrowser` strips `test` flags server-side); pre-randomized agreement sets so Kappa is never biased by active-learning order.
-- **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox.
+- **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox. **Results** includes an agreement calculator and a guide to choosing a metric.
 - **Automatic Deterministic Schema Inference** — Infers column types, PII defaults (`do_not_import`), leading-zero text, UTF-16 vs Unicode code-point offsets, and ambiguous box formats with zero AI or network calls, plus quarantine & drift detection.
 - **63 Two-Way Formats & Direct Delivery** — Native in-browser exports (`.sorot.json`, CSV, Excel-safe CSV with `=+-@` neutralization, TSV, JSON, JSONL, CoNLL BIO, spaCy, Parquet, COCO, YOLO, Pascal VOC, TRL Chat, DPO, FUNSD, PaddleOCR, PAGE XML, SQuAD 2, WebVTT, Praat TextGrid, RTTM, MOTChallenge, OpenPCDet, PDF report), 63-format `sorot-convert`, and private-by-default direct delivery to Hugging Face Hub & Zenodo drafts.
 - **Zero-Config Self-Hosting (PocketBase-Style)** — Single command (`sorot start`) or single Docker container serves both the Web UI and Hono API over built-in SQLite (`node:sqlite`) with zero required environment variables, or scales to Postgres 14+ and S3/R2 storage.
@@ -96,7 +96,16 @@ docker compose exec sorot admin
 docker compose exec sorot backup /data/backup.db
 ```
 
-### 4. Python SDK
+### 4. Vercel + Postgres
+Any Postgres 14+ works; these steps use Supabase.
+1. Import the repository in Vercel. The root `vercel.json` already holds the build settings.
+2. Set `DATABASE_URL` (Supabase's **transaction pooler** string, port `6543`), `SOROT_URL` (your public address) and `SOROT_SECRET` (32 or more random characters). Set `DATABASE_CA_CERT` to Supabase's downloadable certificate so the connection is verified. Set `SOROT_VERCEL_REGION` to the Vercel region nearest the database, such as `lhr1`.
+3. Deploy. The first request creates the tables.
+4. With the same variables set on your laptop (including `DATABASE_CA_CERT`), run `pnpm sorot admin` for the first admin link.
+
+Sorot does not use Supabase's Data API, so turn it off. Sorot also enables row-level security on all its tables, which blocks that API even when it is on. Give preview deployments their own database.
+
+### 5. Python SDK
 ```bash
 pip install -e clients/python
 export SOROT_TOKEN="sorot_..."
@@ -117,7 +126,7 @@ client = sorot.Client("http://127.0.0.1:3000")
 | **Browser-only / GitHub Pages** | `pnpm build:pages` → `dist-pages/` | IndexedDB (Dexie) | Local / OPFS | Landing page at `/` & `/en/`, live app at `/app/`. |
 | **Laptop / Lab Server** | `sorot start` | Built-in SQLite (`node:sqlite`) | Local disk | Zero required env vars; data in `./.sorot-data`. |
 | **Docker / Railway / Fly.io / VPS** | `deploy/Dockerfile` (multi-stage, non-root) | SQLite (persistent disk) or Postgres 14+ | Disk or S3/R2 | Built-in `/api/health` `HEALTHCHECK`; see `deploy/`. |
-| **Serverless (Vercel / Netlify)** | `apps/server/src/function.ts` | Postgres 14+ **required** | S3/R2 | SQLite rejected (`503`); requires `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
+| **Serverless (Vercel)** | `vercel.json` → `scripts/build-vercel.mjs` | Postgres 14+ **required** | S3/R2 | SQLite rejected (`503`); requires `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
 
 ### Zero-Friction CORS & Configuration
 Copy [`.env.example`](.env.example) only if you want to customize public URLs, CORS, Postgres, SMTP, or S3:
@@ -133,7 +142,7 @@ In **Browser-Only** mode, roles are local UI labels (explicitly noted on the Acc
 
 | Role | Onboarding | Login Methods | 2FA (TOTP) | Session (Idle / Max) | Access |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`admin`** | CLI / 1-hour setup link | Password (15–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
+| **`admin`** | CLI / 1-hour setup link | Password (8–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes, unless `SOROT_ADMIN_2FA=off` | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
 | **`organizer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Recommended | `12h` / `7d` | Own projects, data, labels, invites, webhooks, exports |
 | **`reviewer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Anonymized review (`A1`/`A2`), no self-review, no raw export |
 | **`annotator`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Own items only, server-enforced blind mode, hidden test Qs |
@@ -176,7 +185,7 @@ Layer boundaries are enforced by `scripts/check-boundaries.mjs` (`packages/core`
 | `packages/schema` | Deterministic 2,000-row seeded schema inference, PII guard, quarantine, drift detection |
 | `packages/quality` | Practice grading, hidden test-question planting (`plant`/`forBrowser`), Wilson CI, Naive Bayes ordering, `agreementSet` |
 | `packages/metrics` | Agreement metrics (verified within `1e-6` against golden fixtures) + zero-`eval` LoD/LaTeX AST interpreter |
-| `packages/i18n` | 11 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
+| `packages/i18n` | 12 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
 | `packages/sources` / `destinations` | Local + Hugging Face streaming (`/rows` w/ automatic `/splits` config discovery + optional in-memory token → Parquet Range → proxy → `sorot-pack`) & HF PKCE / Drive / Zenodo |
 | `packages/store-*` | Shared `@sorot/store-contract` passing on both `@sorot/store-browser` (Dexie) and `@sorot/store-server` (HTTP) |
 | `apps/web` | React 19 + Vite 8 + Tailwind 4 app (auto-switches between Server Mode and Offline IndexedDB Mode) |
@@ -198,6 +207,10 @@ pnpm build:pages                                       # Build GitHub Pages bund
 node --experimental-strip-types e2e/stage2.spec.ts     # 2 annotators x 50 items + 390px bilingual tour
 node --experimental-strip-types e2e/stage5.spec.ts     # Landing page 390px & 1280px (ID + EN + /app/)
 node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Admin TOTP + Invite + RBAC
+node --experimental-strip-types e2e/account.spec.ts # Password reset and email codes
+node --experimental-strip-types e2e/responsive.spec.ts # Site and browser-only app, 320-1920px
+node --experimental-strip-types e2e/workbench.spec.ts  # Drafts, undo and submissions
+SOROT_TEST_DATABASE_URL=postgres://… pnpm test         # Also run the server suites on Postgres
 uv run --with pytest pytest clients/python skills -v
 uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 ```
@@ -208,13 +221,14 @@ uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 - [ADR 0003: Metrics & Formula Interpreter](docs/adr/0003-metrics-formula-interpreter.md)
 - [ADR 0004: Dual-DB Server, Auth & Audit Log](docs/adr/0004-server-dual-db-auth-audit.md)
 - [ADR 0005: Multimodal, Big Data, Sandbox & Agent](docs/adr/0005-multimodal-sandbox-and-agent.md)
+- [ADR 0006: Large Datasets Stay in Parquet (proposed)](docs/adr/0006-large-datasets-stay-in-parquet.md)
 
 ---
 
 ## Security Notes & Known Limitations
 
 - **Human security review:** Review the server auth, TOTP, session, and webhook flows before deploying with sensitive production data. Email magic-link/OTP is not a phishing-resistant factor under **NIST SP 800-63B-4**; the `AuthProvider` interface reserves slots for Passkeys and campus SSO.
-- **Live Postgres CI:** The `pg` driver, `$1/$2` placeholder converter, Postgres triggers, and `pg_advisory_xact_lock` are implemented and unit-tested, but a live Postgres 14+ integration run should be executed in CI before multi-replica production use.
+- **Live Postgres CI:** The server suites pass on Postgres 16 when `SOROT_TEST_DATABASE_URL` points to a throwaway server, but CI does not run them yet.
 - **Optional Python converters:** `tools/sorot-convert/` requires external Python libraries (`datumaro`, `spacy`, `nibabel`, `highdicom`, etc.) installed in a separate Python 3.12+ environment.
 - **Stage 8 interactive canvases:** Export builders and domain helpers for PDF/audio/video/medical/3D are complete and tested; dedicated interactive WebGL/PDF.js/WebCodecs/DICOM canvas screens are scoped for when a real project requests each modality.
 

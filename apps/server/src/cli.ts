@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { join } from "node:path";
 import { validateTemplate } from "@sorot/template";
 import { openSqliteDb } from "./db/sqlite.js";
-import { openPostgresDb } from "./db/postgres.js";
+import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
 import { createAuthService } from "./auth/service.js";
@@ -179,8 +179,14 @@ export async function restoreSqlite(
 }
 
 async function openByArg(spec: string): Promise<DbPort> {
-  if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec);
+  if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec, postgresOptionsFromEnv(process.env));
   return openSqliteDb(spec);
+}
+
+function openConfigured(dataDir: string): DbPort {
+  if (process.env.DATABASE_URL) return openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env));
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  return openSqliteDb(join(dataDir, "sorot.db"));
 }
 
 async function main() {
@@ -217,9 +223,7 @@ async function main() {
   if (cmd === "admin") {
     const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
     const publicUrl = process.env.SOROT_URL ?? `http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? "3000"}`;
-    const db = process.env.DATABASE_URL
-      ? openPostgresDb(process.env.DATABASE_URL)
-      : openSqliteDb(join(dataDir, "sorot.db"));
+    const db = openConfigured(dataDir);
     await runMigrations(db);
     const auth = createAuthService(db, { publicUrl, serverSecret: secret });
     const setup = await auth.createAdminSetupToken();
@@ -245,5 +249,8 @@ async function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void main();
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   addPayloadCommand,
@@ -14,6 +14,7 @@ import {
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { RowNav, useLastSeen } from "../../ui/RowNav";
 import { ImageCanvas } from "../image/ImageCanvas";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
@@ -53,6 +54,13 @@ function detectMissingNumbersAndNames(source: string, target: string): string[] 
   }
   return [...new Set(missing)];
 }
+
+const SAVE_LABEL: Record<string, string | undefined> = {
+  dirty: "work:saveDirty",
+  saving: "work:saveSaving",
+  saved: "common:saved",
+  error: "work:saveError"
+};
 
 export function TextWorkbench() {
   const { t } = useTranslation();
@@ -96,18 +104,31 @@ export function TextWorkbench() {
   const [qaUnanswerable, setQaUnanswerable] = useState(false);
   const [scaleVal, setScaleVal] = useState<number>(3);
   const [treeSearch, setTreeSearch] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saved">("idle");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [submitting, setSubmitting] = useState(false);
   const [tagValues, setTagValues] = useState<Record<string, string>>({});
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
 
+  // Saves run one at a time, so each revision follows the one before it.
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const changeCount = useRef(0);
+  const shownItem = useRef<string | null>(null);
+  const openedAt = useRef(Date.now());
+
   const labels = (activeLabelSet?.labels ?? []).filter((l) => !l.archived);
   const item = items[itemIndex] ?? null;
+  const itemIds = useMemo(() => items.map((i) => i.id), [items]);
+  const lastSeen = useLastSeen(`${activeProjectId}:${actorId}`, itemIds, itemIndex);
   const itemText = typeof item?.content.text === "string" ? item.content.text : "";
   const pairText = typeof item?.content.text_b === "string" ? item.content.text_b : "";
   const draftSource = typeof item?.content.draft === "string" ? item.content.draft : "";
   const tokens = useMemo(() => wordTokensWithOffsets(itemText), [itemText]);
   const primaryType = activeTemplate?.answers[0]?.type ?? "highlight";
+  // In highlighting and drawing tasks a label button only picks the marker.
+  const picksClass =
+    !["highlight", "relation", "qa", "box", "polygon"].includes(primaryType) ||
+    (activeTemplate?.answers.some((a) => a.type === "choice" || a.type === "tree") ?? false);
+  const writesText = primaryType === "write" || primaryType === "correction" || primaryType === "caption";
   const hasRelation = activeTemplate?.answers.some((a) => a.type === "relation") ?? false;
   const relOptions = activeTemplate?.answers.find((a) => a.type === "relation")?.options ?? [];
 
@@ -124,17 +145,31 @@ export function TextWorkbench() {
       .filter((r) => r.itemId === item.id && r.actorId === actorId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const latest = actorRevs[actorRevs.length - 1];
-    setDraftPayloads(latest ? latest.payload : []);
+    const saved = latest?.payload ?? [];
+    // Typed fields live in their own inputs; buildPayload puts them back.
+    setDraftPayloads(saved.filter((p) => p.type !== "sample_tags" && p.type !== "text" && p.type !== "qa"));
     setUnsure(latest?.flags.includes("unsure") ?? false);
     setAnchorWordIdx(null);
     setSelectedSpanIds([]);
     setUndoStack([]);
     setWarningMsg(null);
-    const existingText = latest?.payload.find((p) => p.type === "text");
-    setWriteText(existingText && existingText.type === "text" ? existingText.text : draftSource);
-    const existingScale = latest?.payload.find((p) => p.type === "scale");
-    setScaleVal(existingScale && existingScale.type === "scale" ? existingScale.value : 3);
+    const text = saved.find((p) => p.type === "text");
+    setWriteText(text?.type === "text" ? text.text : draftSource);
+    const qa = saved.find((p) => p.type === "qa");
+    setQaQuestion(qa?.type === "qa" ? qa.question : "");
+    setQaAnswer(qa?.type === "qa" ? qa.answer : "");
+    setQaUnanswerable(qa?.type === "qa" ? qa.unanswerable : false);
+    const tags = saved.find((p) => p.type === "sample_tags");
+    setTagValues(
+      tags?.type === "sample_tags"
+        ? Object.fromEntries(Object.entries(tags.values).map(([k, v]) => [k, String(v ?? "")]))
+        : {}
+    );
+    const scale = saved.find((p) => p.type === "scale");
+    setScaleVal(scale?.type === "scale" ? scale.value : 3);
     setSaveStatus("idle");
+    shownItem.current = item.id;
+    openedAt.current = Date.now();
   }, [item?.id, actorId, draftSource]);
 
   const latestParentId = (itemId: string): string | null => {
@@ -145,32 +180,104 @@ export function TextWorkbench() {
     return actorRevs[actorRevs.length - 1]?.id ?? null;
   };
 
+  const touch = () => {
+    changeCount.current += 1;
+    setSaveStatus("dirty");
+  };
+
+  const buildPayload = (base: AnswerPayload[] = draftPayloads): AnswerPayload[] => {
+    const out = [...base];
+    if (writesText && writeText.trim()) {
+      out.push({
+        type: "text",
+        name: primaryType,
+        text: writeText,
+        links: [],
+        origin: draftSource && writeText === draftSource ? "model" : "human",
+        ...(draftSource ? { initialDraft: draftSource } : {})
+      });
+    }
+    if (primaryType === "qa" && qaQuestion.trim()) {
+      out.push({
+        type: "qa",
+        id: createId(),
+        question: qaQuestion.trim(),
+        answer: qaUnanswerable ? "" : qaAnswer,
+        unanswerable: qaUnanswerable
+      });
+    }
+    if (Object.values(tagValues).some((v) => v.trim())) out.push({ type: "sample_tags", values: tagValues });
+    return out;
+  };
+
+  const save = (kind: "draft" | "undo" | "submit", payload: AnswerPayload[], flags: RevisionFlag[], reason: string | null = null) => {
+    if (!item || !project) return Promise.resolve();
+    const itemId = item.id;
+    const version = changeCount.current;
+    const seconds = Math.max(1, Math.round((Date.now() - openedAt.current) / 1000));
+    const run = async () => {
+      const show = (status: "saving" | "saved" | "error") => {
+        if (shownItem.current === itemId && changeCount.current === version) setSaveStatus(status);
+      };
+      show("saving");
+      try {
+        await appendRevision(
+          createAppendRevision({
+            projectId: project.id,
+            itemId,
+            actorId,
+            parentId: latestParentId(itemId),
+            kind,
+            labelSetVersion: project.activeLabelSetVersion,
+            guidelineVersion: project.activeGuidelineVersion,
+            seconds,
+            payload,
+            flags,
+            skipReason: reason
+          })
+        );
+        show("saved");
+      } catch (err) {
+        show("error");
+        throw err;
+      }
+    };
+    const result = saveChain.current.then(run, run);
+    saveChain.current = result.catch(() => undefined);
+    return result;
+  };
+  const saveDraft = () => void save("draft", buildPayload(), unsure ? ["unsure"] : []).catch(() => undefined);
+
+  useEffect(() => {
+    if (saveStatus !== "dirty" || submitting) return;
+    const timer = setTimeout(saveDraft, 1000);
+    return () => clearTimeout(timer);
+  });
+
   const applyCommand = (cmd: AnnotationCommand) => {
     setDraftPayloads((prev) => cmd.apply(prev));
     setUndoStack((prev) => [...prev, cmd]);
-    setSaveStatus("saved");
+    touch();
   };
 
   const handleUndo = async () => {
     const last = undoStack[undoStack.length - 1];
-    if (!last || !item || !project) return;
+    if (!last) return;
     const reverted = last.invert(draftPayloads);
     setDraftPayloads(reverted);
     setUndoStack((prev) => prev.slice(0, -1));
-    const rev = createAppendRevision({
-      projectId: project.id,
-      itemId: item.id,
-      actorId,
-      parentId: latestParentId(item.id),
-      kind: "undo",
-      labelSetVersion: project.activeLabelSetVersion,
-      guidelineVersion: project.activeGuidelineVersion,
-      seconds: 1,
-      payload: reverted,
-      flags: unsure ? ["unsure"] : []
-    });
-    await appendRevision(rev);
-    setSaveStatus("saved");
+    changeCount.current += 1;
+    await save("undo", buildPayload(reverted), unsure ? ["unsure"] : []).catch(() => undefined);
+  };
+
+  const goTo = (index: number) => {
+    if (saveStatus === "dirty" || saveStatus === "error") saveDraft();
+    setItemIndex(index);
+  };
+
+  const toggleUnsure = () => {
+    setUnsure((u) => !u);
+    touch();
   };
 
   const handleWordClick = (wordIdx: number) => {
@@ -200,11 +307,12 @@ export function TextWorkbench() {
 
   const handlePickClass = (labelId: string) => {
     setActiveLabelId(labelId);
+    if (!picksClass) return;
     setDraftPayloads((prev) => [
       ...prev.filter((p) => p.type !== "class"),
       { type: "class", label: labelId, origin: "human" }
     ]);
-    setSaveStatus("saved");
+    touch();
   };
 
   const handleSubmit = async (skipped = false) => {
@@ -226,51 +334,15 @@ export function TextWorkbench() {
       if (unsure) flags.push("unsure");
       if (skipped) flags.push("skipped");
 
-      const finalPayload: AnswerPayload[] = [...draftPayloads];
-      if (primaryType === "write" || primaryType === "correction" || primaryType === "caption") {
-        finalPayload.push({
-          type: "text",
-          name: primaryType,
-          text: writeText,
-          links: [],
-          origin: draftSource && writeText === draftSource ? "model" : "human",
-          ...(draftSource ? { initialDraft: draftSource } : {})
-        });
-      }
-      if (primaryType === "qa" && qaQuestion.trim()) {
-        finalPayload.push({
-          type: "qa",
-          id: createId(),
-          question: qaQuestion.trim(),
-          answer: qaUnanswerable ? "" : qaAnswer,
-          unanswerable: qaUnanswerable
-        });
-      }
-      if (Object.keys(tagValues).length > 0) {
-        finalPayload.push({ type: "sample_tags", values: tagValues });
-      }
-
-      const rev = createAppendRevision({
-        projectId: project.id,
-        itemId: item.id,
-        actorId,
-        parentId: latestParentId(item.id),
-        kind: "submit",
-        labelSetVersion: project.activeLabelSetVersion,
-        guidelineVersion: project.activeGuidelineVersion,
-        seconds: 5,
-        payload: finalPayload,
-        flags,
-        skipReason: skipped ? skipReason : null
-      });
-      await appendRevision(rev);
-      setSaveStatus("saved");
+      await save("submit", buildPayload(), flags, skipped ? skipReason : null);
       setSkipOpen(false);
       setSkipReason("");
       setWarningMsg(null);
       if (itemIndex < items.length - 1) {
         setItemIndex((i) => i + 1);
       }
+    } catch {
+      setWarningMsg(t("work:saveError"));
     } finally {
       setSubmitting(false);
     }
@@ -286,7 +358,7 @@ export function TextWorkbench() {
         e.preventDefault();
         void handleSubmit(false);
       } else if (e.key.toLowerCase() === "r") {
-        setUnsure((u) => !u);
+        toggleUnsure();
       } else if (e.key.toLowerCase() === "s") {
         setSkipOpen(true);
       } else if (/^[1-9]$/.test(e.key)) {
@@ -343,14 +415,12 @@ export function TextWorkbench() {
           <h1 style={{ fontSize: "24px" }}>{project.name}</h1>
           <div style={{ fontSize: "13px" }}>
             {t("work:progress", { index: itemIndex + 1, total: items.length })}
-            {saveStatus === "saved" ? ` · ${t("common:saved")}` : ""}
+            {SAVE_LABEL[saveStatus] ? ` · ${t(SAVE_LABEL[saveStatus]!)}` : ""}
           </div>
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <Button onClick={handleExportSorotJson}>{t("work:exportMine")}</Button>
-          <Button onClick={() => setItemIndex((i) => Math.max(0, i - 1))} disabled={itemIndex === 0}>
-            {t("work:prev")}
-          </Button>
+          <RowNav index={itemIndex} total={items.length} lastSeen={lastSeen} disabled={submitting} onGo={goTo} />
         </div>
       </div>
 
@@ -404,7 +474,7 @@ export function TextWorkbench() {
                     h: b.h
                   }));
                   setDraftPayloads([...nonBox, ...mapped]);
-                  setSaveStatus("saved");
+                  touch();
                 }}
                 zoomFitLabel="0"
                 zoomInLabel="+"
@@ -413,7 +483,7 @@ export function TextWorkbench() {
               />
             </div>
           )}
-          {primaryType === "write" || primaryType === "correction" ? (
+          {writesText ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "4px" }}>
@@ -436,7 +506,7 @@ export function TextWorkbench() {
                 placeholder={t("work:writeHere")}
                 onChange={(e) => {
                   setWriteText(e.target.value);
-                  setSaveStatus("saved");
+                  touch();
                 }}
               />
               <div style={{ fontSize: "13px", display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
@@ -526,6 +596,7 @@ export function TextWorkbench() {
                           ...prev.filter((p) => p.type !== "scale"),
                           { type: "scale", name: "similarity", value: v }
                         ]);
+                        touch();
                       }}
                     />{" "}
                     {scaleVal}
@@ -539,7 +610,10 @@ export function TextWorkbench() {
                     className="sorot-input"
                     placeholder={t("work:question")}
                     value={qaQuestion}
-                    onChange={(e) => setQaQuestion(e.target.value)}
+                    onChange={(e) => {
+                      setQaQuestion(e.target.value);
+                      touch();
+                    }}
                   />
                   <label style={{ fontSize: "13px", display: "flex", gap: "6px", alignItems: "center" }}>
                     <input
@@ -548,6 +622,7 @@ export function TextWorkbench() {
                       onChange={(e) => {
                         setQaUnanswerable(e.target.checked);
                         if (e.target.checked) setQaAnswer("");
+                        touch();
                       }}
                     />
                     {t("work:unanswerable")}
@@ -557,7 +632,10 @@ export function TextWorkbench() {
                     placeholder={t("work:answer")}
                     value={qaAnswer}
                     disabled={qaUnanswerable}
-                    onChange={(e) => setQaAnswer(e.target.value)}
+                    onChange={(e) => {
+                      setQaAnswer(e.target.value);
+                      touch();
+                    }}
                   />
                 </div>
               )}
@@ -675,7 +753,7 @@ export function TextWorkbench() {
             </div>
 
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "14px" }}>
-              <Button variant={unsure ? "primary" : "default"} onClick={() => setUnsure((u) => !u)}>
+              <Button variant={unsure ? "primary" : "default"} onClick={toggleUnsure}>
                 {t("work:unsure")}
               </Button>
               <Button onClick={() => setSkipOpen((v) => !v)}>{t("work:skipWithReason")}</Button>
@@ -724,7 +802,10 @@ export function TextWorkbench() {
                   <input
                     className="sorot-input"
                     value={tagValues[f.id] ?? ""}
-                    onChange={(e) => setTagValues({ ...tagValues, [f.id]: e.target.value })}
+                    onChange={(e) => {
+                      setTagValues({ ...tagValues, [f.id]: e.target.value });
+                      touch();
+                    }}
                   />
                 </label>
               ))}

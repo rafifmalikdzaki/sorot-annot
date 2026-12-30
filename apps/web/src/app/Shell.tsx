@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Role } from "@sorot/core";
 import { useAppStore, type RouteKey } from "./store";
@@ -23,18 +23,66 @@ const ROUTE_LABEL_KEY: Record<RouteKey, string> = {
   account: "nav:account"
 };
 
-export function Shell({ children }: { children: ReactNode }) {
+export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
-  const { role, setRole, locale, setLocale, route, setRoute, store, actorName, setActorName } =
-    useAppStore();
-  const [menuOpen, setMenuOpen] = useState(false);
-
-  const visibleRoutes = NAV_BY_ROLE[role];
-
+  const { locale, setLocale } = useAppStore();
   const handleLang = (next: "id" | "en") => {
     setLocale(next);
     void i18n.changeLanguage(next);
   };
+
+  return (
+    <div role="group" aria-label={t("common:language")} style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
+      <button
+        type="button"
+        onClick={() => handleLang("id")}
+        aria-pressed={locale === "id"}
+        style={{
+          flex: 1,
+          padding: "4px 8px",
+          borderRadius: "6px",
+          border: "1px solid var(--sorot-line)",
+          background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          fontWeight: 700,
+          cursor: "pointer"
+        }}
+      >
+        ID
+      </button>
+      <button
+        type="button"
+        onClick={() => handleLang("en")}
+        aria-pressed={locale === "en"}
+        style={{
+          flex: 1,
+          padding: "4px 8px",
+          borderRadius: "6px",
+          border: "1px solid var(--sorot-line)",
+          background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          fontWeight: 700,
+          cursor: "pointer"
+        }}
+      >
+        EN
+      </button>
+    </div>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const { role, setRole, route, setRoute, store, actorName, setActorName } =
+    useAppStore();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { people, loadPeople, activeProjectId } = useAppStore();
+  const resetRequests = people.filter((p) => p.resetRequest).length;
+  useEffect(() => {
+    void loadPeople();
+    const timer = setInterval(() => void loadPeople(), 60_000);
+    return () => clearInterval(timer);
+  }, [loadPeople, activeProjectId, role, route === "home"]);
+
+  const visibleRoutes = NAV_BY_ROLE[role];
 
   const navigate = (r: RouteKey) => {
     setRoute(r);
@@ -53,7 +101,7 @@ export function Shell({ children }: { children: ReactNode }) {
           padding: "14px 12px",
           gap: "4px"
         }}
-        className={menuOpen ? "flex flex-col" : "hidden md:flex md:flex-col"}
+        className={`sorot-side ${menuOpen ? "flex flex-col" : "hidden md:flex md:flex-col"}`}
       >
         <div style={{ marginBottom: "14px", padding: "0 4px" }}>
           <span className="sorot-brand-mark">{t("common:appName")}</span>
@@ -72,15 +120,20 @@ export function Shell({ children }: { children: ReactNode }) {
                   textAlign: "left",
                   padding: "8px 12px",
                   borderRadius: "8px",
-                  border: active ? "2px solid var(--sorot-ink)" : "2px solid transparent",
+                  border: 0,
                   background: active ? "var(--sorot-active)" : "transparent",
                   color: "var(--sorot-ink)",
-                  fontWeight: active ? 700 : 500,
+                  fontWeight: 600,
                   cursor: "pointer",
                   fontSize: "15px"
                 }}
               >
                 {t(ROUTE_LABEL_KEY[r])}
+                {r === "home" && resetRequests > 0 && (
+                  <span className="sorot-count" aria-label={t("settings:resetRequests")}>
+                    {resetRequests}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -128,7 +181,7 @@ export function Shell({ children }: { children: ReactNode }) {
             {t("nav:account")}
           </button>
 
-          <label style={{ fontSize: "12px", fontWeight: 600, marginTop: "6px" }}>
+          {!store.capabilities.auth && <label style={{ fontSize: "12px", fontWeight: 600, marginTop: "6px" }}>
             {t("nav:viewAs")}
             <select
               value={role}
@@ -141,7 +194,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <option value="organizer">{t("common:roles.organizer")}</option>
               <option value="admin">{t("common:roles.admin")}</option>
             </select>
-          </label>
+          </label>}
 
           {!store.capabilities.auth && (
             <label style={{ fontSize: "12px", fontWeight: 600 }}>
@@ -156,47 +209,14 @@ export function Shell({ children }: { children: ReactNode }) {
             </label>
           )}
 
-          <div role="group" aria-label={t("common:language")} style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
-            <button
-              type="button"
-              onClick={() => handleLang("id")}
-              aria-pressed={locale === "id"}
-              style={{
-                flex: 1,
-                padding: "4px 8px",
-                borderRadius: "6px",
-                border: "2px solid var(--sorot-ink)",
-                background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-            >
-              ID
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLang("en")}
-              aria-pressed={locale === "en"}
-              style={{
-                flex: 1,
-                padding: "4px 8px",
-                borderRadius: "6px",
-                border: "2px solid var(--sorot-ink)",
-                background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-            >
-              EN
-            </button>
-          </div>
+          <LanguageSwitch />
         </div>
       </aside>
 
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <header
+          className={store.capabilities.serverEnforcedBlindMode ? "flex md:hidden" : "flex"}
           style={{
-            display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             padding: "8px 16px",
@@ -204,13 +224,13 @@ export function Shell({ children }: { children: ReactNode }) {
             background: "var(--sorot-surface)"
           }}
         >
-          <button
+          <div className="md:hidden"><button
             type="button"
-            className="md:hidden sorot-btn"
+            className="sorot-btn"
             onClick={() => setMenuOpen((v) => !v)}
           >
             {menuOpen ? t("nav:closeMenu") : t("nav:openMenu")}
-          </button>
+          </button></div>
           {!store.capabilities.serverEnforcedBlindMode && (
             <span style={{ fontSize: "12px", fontWeight: 600 }}>
               {t("common:browserOnlyNotice")}
@@ -218,7 +238,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </header>
 
-        <main style={{ flex: 1, padding: "20px", maxWidth: "1200px", width: "100%", margin: "0 auto" }}>
+        <main style={{ flex: 1, padding: "20px", maxWidth: "1480px", width: "100%" }}>
           {children}
         </main>
       </div>

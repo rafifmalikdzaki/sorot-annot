@@ -1,0 +1,121 @@
+{
+  "tabAgreement": "Agreement and download",
+  "tabCalculator": "Calculator",
+  "tabPicker": "Which metric?",
+  "calculatorTitle": "How far do two people agree?",
+  "source": {
+    "project": "This project",
+    "balanced": "Example: balanced",
+    "skewed": "Example: one label dominates",
+    "single": "Example: only one label"
+  },
+  "other": "Other labels",
+  "exampleLabel": "Label {name}",
+  "tableTitle": "Rows: first person. Columns: second person.",
+  "tableEmpty": "This fills in once two people have answered the same samples. Try an example meanwhile.",
+  "cell": "First person {a}, second person {b}",
+  "projectNote": "{count} samples answered by two people. Yellow: same answer.",
+  "exampleNote": "{count} items. These are example numbers; change them and watch the scores.",
+  "undefinedNote": "A dash means the score can't be calculated, for example when only one label was used.",
+  "name": {
+    "percent": "Percent agreement",
+    "cohen": "Cohen's kappa",
+    "alpha": "Krippendorff's alpha",
+    "ac1": "Gwet's AC1",
+    "pabak": "PABAK",
+    "weighted": "Weighted kappa",
+    "fleiss": "Fleiss' kappa",
+    "spanF1": "Span F1",
+    "iou": "IoU",
+    "icc": "ICC",
+    "cer": "CER and WER",
+    "f1": "Precision, recall, F1"
+  },
+  "about": {
+    "percent": "Easy to read, but doesn't correct for chance.",
+    "cohen": "Two people, labels without an order.",
+    "alpha": "Any number of people; missing answers are fine.",
+    "ac1": "Steadier when one label dominates.",
+    "pabak": "Kappa adjusted for bias and uneven labels."
+  },
+  "pickerTitle": "Pick a metric for your data",
+  "ask": {
+    "kind": "Kind of label",
+    "people": "Who labels",
+    "gaps": "The data"
+  },
+  "option": {
+    "category": "Category",
+    "score": "Ordered score",
+    "number": "Number",
+    "highlight": "Highlight",
+    "area": "Box or area",
+    "two": "2 people",
+    "many": "3 or more",
+    "full": "Complete",
+    "missing": "Some answers missing"
+  },
+  "useThis": "Use this",
+  "alongside": "Report alongside",
+  "notAlone": "Don't use alone",
+  "guideTitle": "Which metric for which data",
+  "column": {
+    "metric": "Metric",
+    "for": "Used for",
+    "how": "How it works",
+    "careful": "Watch out for"
+  },
+  "guide": {
+    "cohen": {
+      "for": "2 people, labels without an order.",
+      "how": "(po − pe) / (1 − pe), with pe from each person's own label counts",
+      "careful": "Drops when one label dominates."
+    },
+    "weighted": {
+      "for": "2 people, ordered scores such as 1 to 5.",
+      "how": "Bigger gaps count more",
+      "careful": "Say whether weights are linear or quadratic."
+    },
+    "fleiss": {
+      "for": "3 or more people, labels without an order.",
+      "how": "Share of agreeing pairs per item",
+      "careful": "Every item needs the same number of answers."
+    },
+    "alpha": {
+      "for": "Any number of people, with gaps allowed.",
+      "how": "1 − observed / expected disagreement",
+      "careful": "Choose the distance: nominal, ordinal or interval."
+    },
+    "ac1": {
+      "for": "Data where one label is far more common.",
+      "how": "Works out chance agreement differently from kappa",
+      "careful": "Explain why you chose it."
+    },
+    "spanF1": {
+      "for": "Highlights and named entities.",
+      "how": "F1 between two people, exact or overlapping match",
+      "careful": "Report which matching rule you used."
+    },
+    "iou": {
+      "for": "Boxes, polygons and areas.",
+      "how": "Shared area / combined area",
+      "careful": "State the threshold, such as 0.5."
+    },
+    "icc": {
+      "for": "Numbers measured by two or more people.",
+      "how": "Compares differences between items with differences between people",
+      "careful": "State which ICC form you used."
+    },
+    "cer": {
+      "for": "Transcribed text.",
+      "how": "Number of edits / length of the reference",
+      "careful": "Treat capitals and punctuation the same way."
+    },
+    "f1": {
+      "for": "Comparison with a final answer.",
+      "how": "Per label, then averaged",
+      "careful": "This is accuracy, not agreement."
+    }
+  },
+  "reading": "Landis and Koch (1977) call 0.61 to 0.80 substantial and above 0.80 almost perfect. Krippendorff suggests alpha of at least 0.80, or 0.667 for tentative conclusions. These are conventions: agree on yours before labelling."
+}

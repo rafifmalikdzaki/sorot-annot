@@ -28,5 +28,6 @@
   "useVersion": "Pakai versi ini",
   "returnWithChecks": "Kembalikan dengan catatan",
   "diffChar": "Beda per huruf",
-  "diffWord": "Beda per kata"
+  "diffWord": "Beda per kata",
+  "decideApproveOne": "Setujui {name}"
 }

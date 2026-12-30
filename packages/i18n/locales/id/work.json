@@ -44,5 +44,12 @@
     "tie_break": "Penengah",
     "approved": "Disetujui"
   },
-  "missingRequiredTag": "Lengkapi tag wajib sebelum kirim."
+  "missingRequiredTag": "Lengkapi tag wajib sebelum kirim.",
+  "first": "Pertama",
+  "next": "Berikutnya",
+  "lastSeen": "Terakhir dilihat",
+  "rowNav": "Pindah baris",
+  "saveDirty": "Belum tersimpan",
+  "saveSaving": "Menyimpan…",
+  "saveError": "Gagal menyimpan. Jawabanmu masih ada di halaman ini."
 }

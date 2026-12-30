@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { deriveItemStatus } from "@sorot/core";
+import { deriveItemStatus, isSubmitted } from "@sorot/core";
 import { BUILTIN_TEMPLATE_IDS, instantiateTemplate, type BuiltinTemplateId } from "@sorot/template";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
@@ -36,7 +36,7 @@ export function HomeScreen() {
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const mySubmittedItemIds = new Set(
-    revisions.filter((r) => r.actorId === actorId && r.submittedAt !== null).map((r) => r.itemId)
+    revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId)
   );
   const doneCount = items.filter((i) => mySubmittedItemIds.has(i.id)).length;
   const remaining = Math.max(0, items.length - doneCount);
