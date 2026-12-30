@@ -5,7 +5,7 @@ import type { Project } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 import { formatTime } from "../auth/LoginAndActivity";
-import { verifyCall, type Feed, type LabelCounts, type Summary } from "./api";
+import { verifyCall, type Feed, type LabelCounts, type MyWork, type Summary, type ThreadList } from "./api";
 import { useLabelColors } from "./RowPanel";
 import { openReviewAt, type ReviewTab } from "./reviewTab";
 import { FeedList } from "./VerifyFeed";
@@ -41,7 +41,7 @@ const DAY_MS = 86_400_000;
 const CHART_DAYS = 14;
 
 /** Rows checked per day, in the viewer's own time zone. */
-function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }>; open: number }) {
+function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }>; open?: number }) {
   const { t } = useTranslation();
   const locale = useAppStore((s) => s.locale);
   const dayOf = (at: Date) => at.toDateString();
@@ -60,7 +60,7 @@ function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }
   const pace = first < 0 ? 0 : sum / (week.length - first);
   return (
     <Card>
-      <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("verify:dailyTitle")}</h2>
+      <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t(open === undefined ? "verify:myDaily" : "verify:dailyTitle")}</h2>
       <ol className="sorot-days">
         {days.map((d) => (
           <li key={d.at.toISOString()} title={`${formatDate(d.at, locale)}: ${formatNumber(d.n, locale)}`}>
@@ -70,13 +70,13 @@ function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }
           </li>
         ))}
       </ol>
-      <p className="sorot-muted" style={{ marginTop: "8px" }}>
+      {open !== undefined && <p className="sorot-muted" style={{ marginTop: "8px" }}>
         {open === 0
           ? t("verify:paceDone")
           : sum < 20
           ? t("verify:paceEarly")
           : t("verify:pace", { count: formatNumber(Math.round(pace), locale), days: formatNumber(Math.ceil(open / pace), locale) })}
-      </p>
+      </p>}
     </Card>
   );
 }
@@ -108,9 +108,7 @@ function ProjectTitle() {
 
 export function VerifyHome() {
   const { t } = useTranslation();
-  const { setRoute, locale } = useAppStore();
   const { data, failed, reload } = useLoaded<Summary>("/summary", 20_000);
-  const num = (n: number) => formatNumber(n, locale);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <ProjectTitle />
@@ -119,18 +117,100 @@ export function VerifyHome() {
       ) : data.team ? (
         <Dashboard data={data} team={data.team} onReload={reload} />
       ) : (
-        <>
-          <Card style={{ background: "var(--sorot-active)" }}>
-            <h2 style={{ fontSize: "28px" }}>{t("verify:left", { count: num(data.open) })}</h2>
-            <p style={{ margin: "4px 0 14px" }}>{t("verify:mine", { count: num(data.mine) })}</p>
-            <Button variant="ink" onClick={() => setRoute("work")}>
-              {t("verify:startWork")}
-            </Button>
-          </Card>
-          <Pipeline data={data} />
-        </>
+        <MyHome data={data} />
       )}
     </div>
+  );
+}
+
+const FINDS = ["missed", "label", "visible", "boundary", "sentence"] as const;
+
+/** A reviewer's start page: their own work only, with no ranking and no speed, so nobody is pushed to rush. */
+function MyHome({ data }: { data: Summary }) {
+  const { t } = useTranslation();
+  const { setRoute, locale } = useAppStore();
+  const { data: my, failed, reload } = useLoaded<MyWork>("/me", 60_000);
+  const { data: talk } = useLoaded<ThreadList>("/threads?show=open", 60_000);
+  const num = (n: number) => formatNumber(n, locale);
+  if (!my) return <Waiting failed={failed} onRetry={() => void reload()} />;
+  const replies = (talk?.threads ?? []).filter((th) => th.comments.some((m) => m.mine) && !th.comments.at(-1)!.mine).length;
+  const { clean = 0, changed = 0, flagged = 0 } = my.outcomes;
+  const done = clean + changed + flagged;
+  const found = FINDS.filter((k) => my.finds[k] > 0);
+  const most = Math.max(...FINDS.map((k) => my.finds[k]));
+  const { same, other, learn } = my.decisions;
+  const mark = (m: { label: string; action: string } | null) => (m ? `${m.label}, ${t(m.action === "mask" ? "verify:myMasked" : "verify:myVisible")}` : t("verify:mapUnmarked"));
+  return (
+    <>
+      <Card style={{ background: "var(--sorot-active)" }}>
+        <h2 style={{ fontSize: "28px" }}>
+          {my.waiting > 0 ? t("verify:myBatchLeft", { count: num(my.waiting) }) : t(done === 0 ? "verify:batchFirst" : "verify:myBatchNew")}
+        </h2>
+        <p style={{ margin: "4px 0 14px" }}>{done === 0 ? t("verify:batchFirstBody") : t("verify:mine", { count: num(done) })}</p>
+        <Button variant="ink" onClick={() => setRoute("work")}>
+          {t(my.waiting > 0 && done > 0 ? "verify:myContinue" : "verify:startWork")}
+        </Button>
+      </Card>
+      {replies > 0 && (
+        <Card>
+          <button
+            type="button"
+            className="sorot-link"
+            onClick={() => {
+              openReviewAt("discuss");
+              setRoute("review");
+            }}
+          >
+            {t("verify:myReplies", { count: replies })}
+          </button>
+        </Card>
+      )}
+      {done === 0 ? (
+        <Card>
+          <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("verify:howTitle")}</h2>
+          <ol style={{ listStyle: "decimal", paddingLeft: "20px", display: "grid", gap: "8px" }}>
+            <li>{t("verify:how1")}</li>
+            <li>{t("verify:how2")}</li>
+            <li>{t("verify:how3")}</li>
+          </ol>
+        </Card>
+      ) : (
+        <div className="sorot-two">
+          <Card>
+            <h2 style={{ fontSize: "18px", marginBottom: "4px" }}>{t("verify:myFinds")}</h2>
+            <p className="sorot-muted" style={{ marginBottom: "10px" }}>{t("verify:myFindsHint", { count: num(clean), total: num(done) })}</p>
+            {found.length === 0 && <p>{t("verify:myFindsNone")}</p>}
+            {found.map((k) => (
+              <div key={k} className="sorot-bar-row">
+                <span>{t(`verify:find.${k}`)}</span>
+                <span className="sorot-track" aria-hidden="true">
+                  <span style={{ width: `${(100 * my.finds[k]) / most}%`, background: "var(--sorot-label-3)" }} />
+                </span>
+                <strong>{num(my.finds[k])}</strong>
+              </div>
+            ))}
+          </Card>
+          <DailyChecks hours={my.hours} />
+        </div>
+      )}
+      {same + other > 0 && (
+        <Card>
+          <h2 style={{ fontSize: "18px", marginBottom: "4px" }}>{t("verify:myDecisions")}</h2>
+          <p>{t("verify:myDecisionsSum", { same: num(same), other: num(other) })}</p>
+          {learn.map((x, i) => (
+            <div key={i} className="sorot-row-answer" style={{ marginTop: "12px" }}>
+              <p className="sorot-clamp" style={{ overflowWrap: "anywhere" }}>{x.text}</p>
+              {x.differences.map((d, j) => (
+                <p key={j} style={{ fontSize: "14px", overflowWrap: "anywhere" }}>
+                  <q className="sorot-quote">{d.text}</q> {mark(d.a) === mark(d.b) ? t("verify:myEdges") : t("verify:myVersus", { mine: mark(d.a), final: mark(d.b) })}
+                </p>
+              ))}
+            </div>
+          ))}
+        </Card>
+      )}
+      <Pipeline data={data} />
+    </>
   );
 }
 
@@ -138,7 +218,7 @@ function Pipeline({ data }: { data: Summary }) {
   const { t } = useTranslation();
   return (
     <Card>
-      <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("verify:progressTitle")}</h2>
+      <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t(data.team ? "verify:progressTitle" : "verify:myTeam")}</h2>
       <Bar name={t("verify:checkedRows")} value={data.total - data.open} total={data.total} color="var(--sorot-active)" />
       <Bar name={t("verify:verified")} value={data.verified} total={data.total} color="var(--sorot-label-1)" />
       {data.test.total > 0 && <Bar name={t("verify:testDone")} value={data.test.verified} total={data.test.total} color="var(--sorot-label-3)" />}

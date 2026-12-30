@@ -89,6 +89,30 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect(both.slice(20).every((r) => !r.done && r.latest)).toBe(true);
   });
 
+  it("shows each reviewer their own finds and final decisions, and nothing about anyone else", async () => {
+    await setup(1, 2);
+    const me = async (u: TestUser) => (await u.call("GET", `${base}/me`)).body;
+    expect(await me(ani)).toMatchObject({ waiting: 0, outcomes: {}, finds: { missed: 0 }, decisions: { same: 0, other: 0 } });
+    const [a, b] = await next(ani);
+    const [code, name] = a.item.content.entities.map(strip);
+    // One mark dropped, one with another label.
+    await submit(ani, a, { entities: [{ ...name, label: "USERNAME" }], maskOk: false, comment: "bukan" });
+    await submit(ani, b, { sentenceOk: false, comment: "salah ketik" });
+    expect(await me(ani)).toMatchObject({ waiting: 0, outcomes: { changed: 1, flagged: 1 }, finds: { missed: 0, label: 1, visible: 1, boundary: 0, sentence: 1 }, decisions: { same: 0, other: 0 } });
+    expect((await me(ani)).hours.reduce((n: number, h: any) => n + h.n, 0)).toBe(2);
+
+    const theirs = await next(budi);
+    expect(await me(budi)).toMatchObject({ waiting: 2, outcomes: {}, finds: { label: 0 }, decisions: { learn: [] } });
+    for (const task of theirs) await submit(budi, task);
+    const queue = (await admin.call("GET", `${base}/decisions`)).body.tasks;
+    const row = queue.find((x: any) => x.item.id === a.item.id);
+    const final = { id: createId(), action: "approve", reason: "", entities: [code, name], maskOk: true, sentenceOk: true, comment: "", basedOn: row.answers.map((x: any) => x.id) };
+    expect((await admin.call("POST", `${base}/items/${row.item.id}/decision`, final)).status).toBe(200);
+    expect((await me(ani)).decisions).toMatchObject({ same: 0, other: 1, learn: [{ text: a.item.content.text }] });
+    expect((await me(ani)).decisions.learn[0].differences).toHaveLength(2);
+    expect((await me(budi)).decisions).toMatchObject({ same: 1, other: 0, learn: [] });
+  });
+
   it("records text as not personal data, keeps it visible, and never masks it", async () => {
     await setup(0, 1);
     const [task] = await next(ani);

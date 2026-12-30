@@ -56,7 +56,7 @@ async function run() {
 
     await fits(bima, "account");
     await nav(bima, "Home");
-    await bima.getByText("3 rows left").waitFor();
+    await bima.getByText("How it works").waitFor();
     await fits(bima, "home");
     await nav(bima, "Label");
     await bima.getByRole("button", { name: "Get my first 20 rows" }).click();
@@ -205,6 +205,12 @@ async function run() {
     await nav(admin, "Home");
     await nav(admin, "Review");
     await admin.getByRole("button", { name: "Approve this result" }).click();
+
+    // The reviewer's own start page shows what they caught, and what was decided about it.
+    await nav(bima, "Home");
+    await bima.getByText("What you caught").waitFor();
+    await bima.getByText("Final decisions on your rows").waitFor();
+    await fits(bima, "my-home");
     await admin.getByText("No rows need your decision.").waitFor();
 
     await admin.getByRole("button", { name: "Disagreement map" }).click();

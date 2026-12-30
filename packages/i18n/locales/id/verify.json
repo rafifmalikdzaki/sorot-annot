@@ -210,5 +210,31 @@
   "versions": "Riwayat baris ini",
   "version": "Versi {number}",
   "dataset": "Dataset",
-  "versionSame": "Tandanya sama seperti sebelumnya."
+  "versionSame": "Tandanya sama seperti sebelumnya.",
+  "myBatchLeft": "Sisa baris di batch kamu: {count}",
+  "myBatchNew": "Siap ambil batch berikutnya?",
+  "myContinue": "Lanjutkan",
+  "myDaily": "Baris kamu per hari",
+  "myTeam": "Kemajuan seluruh tim",
+  "myReplies": "Diskusi dengan balasan baru untukmu: {count}",
+  "myFinds": "Yang kamu temukan",
+  "myFindsHint": "{count} dari {total} barismu memang sudah benar. Memastikan itu sama pentingnya.",
+  "myFindsNone": "Belum ada koreksi. Tidak apa-apa: baris yang benar memang harus dibiarkan.",
+  "find": {
+    "missed": "Data pribadi yang terlewat",
+    "label": "Label salah",
+    "visible": "Disamarkan padahal tidak perlu",
+    "boundary": "Tanda terlalu panjang atau pendek",
+    "sentence": "Kalimat yang keliru"
+  },
+  "myDecisions": "Keputusan akhir untuk barismu",
+  "myDecisionsSum": "Tanda tetap seperti jawabanmu: {same}. Diputuskan berbeda: {other}.",
+  "myVersus": "Kamu: {mine}. Akhirnya: {final}.",
+  "myMasked": "disamarkan",
+  "myVisible": "tetap terlihat",
+  "howTitle": "Cara kerjanya",
+  "how1": "Baca kalimatnya dan lihat bagian mana yang ditandai sebagai data pribadi.",
+  "how2": "Kalau semua sudah benar, tekan “Semua benar”. Kalau belum, betulkan tandanya atau usulkan kalimat yang lebih baik.",
+  "how3": "Ragu? Tanyakan lewat “Diskusikan baris ini”. Tidak ada batas waktu, dan teliti lebih penting daripada cepat.",
+  "myEdges": "Tanda akhirnya mulai atau selesai di tempat lain."
 }

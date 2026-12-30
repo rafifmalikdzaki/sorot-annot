@@ -286,6 +286,65 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     };
   }
 
+  const MAX_FINDS = 1000;
+  const LEARN_ROWS = 3;
+  /** What I did myself, for my own start page. Others' answers never appear here; decisions do, once they are final. */
+  route("get", "/me", "annotation.submit", async (c, ctx) => {
+    const me = [ctx.projectId, ctx.actor.id];
+    const latest = `SELECT * FROM (SELECT id, item_id, outcome, created_at, data_json,
+        ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY created_at DESC, id DESC) AS nth
+      FROM annotation_revisions WHERE project_id = ? AND actor_id = ? AND submitted = 1) x WHERE nth = 1`;
+    const since = new Date(Date.now() - CHART_DAYS * 86_400_000).toISOString();
+    const [outcomes, hours, waiting, corrected, decided] = await Promise.all([
+      db.all<{ outcome: string; n: number }>(`SELECT outcome, COUNT(*) AS n FROM (${latest}) l GROUP BY outcome`, me),
+      db.all<{ hour: string; n: number }>(
+        `SELECT SUBSTR(created_at, 1, 13) AS hour, COUNT(*) AS n FROM (${latest}) l WHERE created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY 1`,
+        [...me, since]
+      ),
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM assignments a WHERE a.project_id = ? AND a.annotator_id = ?
+           AND NOT EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = a.item_id AND r.actor_id = a.annotator_id AND r.submitted = 1)`,
+        me
+      ),
+      db.all<{ mine: string; item: string }>(
+        `SELECT l.data_json AS mine, i.data_json AS item FROM (${latest}) l JOIN items i ON i.id = l.item_id
+         WHERE l.outcome <> 'clean' ORDER BY l.created_at DESC LIMIT ${MAX_FINDS}`,
+        me
+      ),
+      db.all<{ mine: string; item: string; final: string }>(
+        `SELECT l.data_json AS mine, i.data_json AS item, d.data_json AS final FROM (${latest}) l
+         JOIN items i ON i.id = l.item_id JOIN decisions d ON d.item_id = l.item_id AND d.action = 'approve'
+         ORDER BY d.created_at DESC LIMIT ${MAX_FINDS}`,
+        me
+      )
+    ]);
+    const answerOf = (json: string) => fromPiiPayload((JSON.parse(json) as { payload?: AnnotationRevision["payload"] }).payload ?? []);
+    const finds = { missed: 0, label: 0, visible: 0, boundary: 0, sentence: 0 };
+    for (const row of corrected) {
+      const item = JSON.parse(row.item) as Item;
+      const mine = answerOf(row.mine);
+      if (mine.sentenceFix || mine.sentenceOk === false) finds.sentence += 1;
+      for (const d of comparePii({ ...mine, entities: originalEntities(item) }, mine).differences) {
+        const hides = (m: { action: string } | null) => m?.action === "mask";
+        if (hides(d.b) && !hides(d.a)) finds.missed += 1;
+        else if (hides(d.a) && !hides(d.b)) finds.visible += 1;
+        else if (d.a && d.b && d.a.label !== d.b.label) finds.label += 1;
+        else if (d.a && d.b) finds.boundary += 1;
+      }
+    }
+    const compared = decided
+      .filter((row) => (JSON.parse(row.final) as Decision).payload)
+      .map((row) => ({ text: String((JSON.parse(row.item) as Item).content.text ?? ""), ...comparePii(answerOf(row.mine), answerOf(row.final)) }));
+    const other = compared.filter((x) => x.differences.length > 0);
+    return c.json({
+      waiting: Number(waiting?.n ?? 0),
+      outcomes: Object.fromEntries(outcomes.map((o) => [o.outcome, Number(o.n)])),
+      hours: hours.map((h) => ({ hour: `${h.hour}:00:00.000Z`, n: Number(h.n) })),
+      finds,
+      decisions: { same: compared.length - other.length, other: other.length, learn: other.slice(0, LEARN_ROWS).map(({ text, differences }) => ({ text, differences })) }
+    });
+  });
+
   /** How many rows carry each label in the dataset itself. */
   route("get", "/label-counts", "project.manage", async (c, ctx) => {
     const rows = await oncePerImport(ctx.projectId, "labels", () =>

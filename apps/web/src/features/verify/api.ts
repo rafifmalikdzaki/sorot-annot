@@ -48,6 +48,16 @@ export interface Summary {
   } | null;
 }
 
+/** One reviewer's own work. */
+export interface MyWork {
+  waiting: number;
+  outcomes: { clean?: number; changed?: number; flagged?: number };
+  hours: Array<{ hour: string; n: number }>;
+  finds: { missed: number; label: number; visible: number; boundary: number; sentence: number };
+  /** Final decisions on rows I checked: the same marks as mine, or other ones. */
+  decisions: { same: number; other: number; learn: Array<{ text: string; differences: PiiDifference[] }> };
+}
+
 export interface Votes {
   yes: number;
   no: number;

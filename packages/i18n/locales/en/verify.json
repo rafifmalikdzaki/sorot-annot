@@ -210,5 +210,31 @@
   "versions": "Versions of this row",
   "version": "Version {number}",
   "dataset": "Dataset",
-  "versionSame": "Same marks as before."
+  "versionSame": "Same marks as before.",
+  "myBatchLeft": "Rows left in your batch: {count}",
+  "myBatchNew": "Ready for another batch?",
+  "myContinue": "Continue",
+  "myDaily": "Your rows per day",
+  "myTeam": "The whole team so far",
+  "myReplies": "Discussions with a new reply for you: {count}",
+  "myFinds": "What you caught",
+  "myFindsHint": "{count} of your {total} rows were already right. Confirming those matters just as much.",
+  "myFindsNone": "No corrections so far. That's fine: a correct row should stay as it is.",
+  "find": {
+    "missed": "Personal data that was missed",
+    "label": "Wrong label",
+    "visible": "Hidden without need",
+    "boundary": "Mark too long or too short",
+    "sentence": "Sentence with a mistake"
+  },
+  "myDecisions": "Final decisions on your rows",
+  "myDecisionsSum": "Marks kept as you had them: {same}. Decided differently: {other}.",
+  "myVersus": "You: {mine}. Final: {final}.",
+  "myMasked": "masked",
+  "myVisible": "kept visible",
+  "howTitle": "How it works",
+  "how1": "Read the sentence and see which parts are marked as personal data.",
+  "how2": "If everything is right, press “All correct”. If not, fix the marks or suggest a better sentence.",
+  "how3": "Not sure? Ask with “Discuss this row”. There is no time limit, and careful beats fast.",
+  "myEdges": "The final mark starts or ends in a different place."
 }
