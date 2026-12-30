@@ -157,6 +157,7 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
 
 /** Marks this reviewer added (+) or dropped (−) compared with the dataset. */
 function Diff({ original, answer }: { original: PiiAnswer; answer: PiiAnswer }) {
+  const { t } = useTranslation();
   const before = new Set(original.entities.map((e) => entitiesKey([e])));
   const after = new Set(answer.entities.map((e) => entitiesKey([e])));
   const added = answer.entities.filter((e) => !before.has(entitiesKey([e])));
@@ -165,10 +166,10 @@ function Diff({ original, answer }: { original: PiiAnswer; answer: PiiAnswer }) 
   return (
     <span style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
       {dropped.map((e) => (
-        <Badge key={`-${e.start}`} bg="var(--sorot-label-2)">{`− ${e.text}: ${e.label} (${e.action})`}</Badge>
+        <Badge key={`-${e.start}`} bg="var(--sorot-label-2)">{`− ${e.text}: ${e.label} (${t(`verify:${e.action}`)})`}</Badge>
       ))}
       {added.map((e) => (
-        <Badge key={`+${e.start}`} bg="var(--sorot-label-1)">{`+ ${e.text}: ${e.label} (${e.action})`}</Badge>
+        <Badge key={`+${e.start}`} bg="var(--sorot-label-1)">{`+ ${e.text}: ${e.label} (${t(`verify:${e.action}`)})`}</Badge>
       ))}
     </span>
   );

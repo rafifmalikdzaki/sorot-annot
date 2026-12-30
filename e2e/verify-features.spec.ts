@@ -61,9 +61,17 @@ async function run() {
     await nav(bima, "Label");
     await bima.getByRole("button", { name: "Get my first 20 rows" }).click();
 
+    // On a phone the submit button sits below the sentence; the next sentence must still open in view.
+    const inView = async (page: Page) => {
+      const y = await sentence(page).evaluate((el) => el.getBoundingClientRect().top);
+      return y >= 0 && y < 700;
+    };
+
     // Each row exercises different controls, in whatever order the queue gives them.
     for (let i = 0; i < 3; i += 1) {
       const text = (await sentence(bima).textContent())!;
+      await bima.setViewportSize({ width: 390, height: 800 });
+      expect(await inView(bima), `Row ${i + 1} opened with its sentence out of view`);
       if (text === TYPO) {
         // Refused until the complaint is explained.
         await answer(bima, "Were the original marks correct?", "Yes");

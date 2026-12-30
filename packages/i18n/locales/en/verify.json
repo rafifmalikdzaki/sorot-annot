@@ -101,5 +101,7 @@
   "batchStart": "Get my first 20 rows",
   "batchDone": "Batch finished. Thank you!",
   "batchDoneBody": "Take a break if you like. More rows come only when you ask for them.",
-  "batchNext": "Get 20 more rows"
+  "batchNext": "Get 20 more rows",
+  "labelCount": "Showing {shown} of {total} labels",
+  "labels": "Labels"
 }

@@ -211,8 +211,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <header
+          className={store.capabilities.serverEnforcedBlindMode ? "flex md:hidden" : "flex"}
           style={{
-            display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             padding: "8px 16px",

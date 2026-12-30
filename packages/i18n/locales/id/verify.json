@@ -101,5 +101,7 @@
   "batchStart": "Ambil 20 baris pertama",
   "batchDone": "Paket selesai. Terima kasih!",
   "batchDoneBody": "Istirahat dulu kalau mau. Baris baru hanya datang kalau kamu minta.",
-  "batchNext": "Ambil 20 baris lagi"
+  "batchNext": "Ambil 20 baris lagi",
+  "labelCount": "Menampilkan {shown} dari {total} label",
+  "labels": "Label"
 }

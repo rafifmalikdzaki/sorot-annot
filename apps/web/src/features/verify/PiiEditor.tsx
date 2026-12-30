@@ -314,7 +314,8 @@ export function PiiEditor({
               if (e.key === "Escape") close();
             }}
           />
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px", padding: "6px", maxHeight: "190px", overflowY: "auto" }}>
+          <p style={{ fontSize: "13px", marginTop: "8px" }}>{t("verify:labelCount", { shown: found.length, total: labels.length })}</p>
+          <div className="sorot-label-list" role="group" aria-label={t("verify:labels")}>
             {found.map((l) => (
               <button
                 key={l.id}

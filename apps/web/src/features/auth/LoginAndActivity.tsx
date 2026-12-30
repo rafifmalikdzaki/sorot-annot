@@ -89,6 +89,7 @@ export function LoginScreen() {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
+  const totpOn = authState?.user?.totpEnabled === true;
   const [busy, setBusy] = useState(false);
 
   const normalizedOtp = otp.replace(/\s+/g, "");
@@ -480,19 +481,22 @@ export function LoginScreen() {
       {flow === "second_factor" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:secondFactorTitle")}</strong>
-          {!totpSecret && !authState?.user?.totpEnabled && (
-            <Button disabled={busy} onClick={() => void handleSetupTotp()}>
-              {t("auth:setupTotpBtn")}
-            </Button>
+          {!totpSecret && !totpOn && (
+            <>
+              <p style={{ fontSize: "14px" }}>{t("auth:totpIntro")}</p>
+              <Button variant="primary" disabled={busy} onClick={() => void handleSetupTotp()}>
+                {t("auth:setupTotpBtn")}
+              </Button>
+            </>
           )}
           {totpSecret && (
             <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "10px", borderRadius: "8px" }}>
               <div>{t("auth:totpSecretLabel")}</div>
-              <a href={`otpauth://totp/Sorot?secret=${toBase32(totpSecret)}&issuer=Sorot`}>{t("auth:totpOpenApp")}</a>
-              <br />
               <code data-testid="totp-secret" style={{ wordBreak: "break-all", fontWeight: 700 }}>
                 {toBase32(totpSecret)}
               </code>
+              <br />
+              <a href={`otpauth://totp/Sorot?secret=${toBase32(totpSecret)}&issuer=Sorot`}>{t("auth:totpOpenApp")}</a>
               {recoveryCodes.length > 0 && (
                 <div style={{ marginTop: "8px" }}>
                   <strong>{t("auth:recoveryCodesTitle")}</strong>
@@ -501,6 +505,8 @@ export function LoginScreen() {
               )}
             </div>
           )}
+          {(totpSecret || totpOn) && (
+            <>
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
             {t("auth:totpLabel")}
             <input
@@ -512,6 +518,7 @@ export function LoginScreen() {
               onChange={(e) => setTotp(e.target.value)}
             />
           </label>
+          {totpOn && (
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
             {t("auth:useRecoveryLabel")}
             <input
@@ -521,9 +528,12 @@ export function LoginScreen() {
               onChange={(e) => setRecovery(e.target.value)}
             />
           </label>
+          )}
           <Button variant="primary" disabled={busy || (!totp && !recovery)} onClick={() => void handleVerifyTotp()}>
             {t("common:confirm")}
           </Button>
+            </>
+          )}
         </div>
       )}
     </Card>

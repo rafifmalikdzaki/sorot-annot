@@ -172,7 +172,7 @@ In **Browser-Only** mode, roles are local UI labels (explicitly noted on the Acc
 
 | Role | Onboarding | Login Methods | 2FA (TOTP) | Session (Idle / Max) | Access |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`admin`** | CLI / 1-hour setup link | Password (15–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
+| **`admin`** | CLI / 1-hour setup link | Password (8–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
 | **`organizer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Recommended | `12h` / `7d` | Own projects, data, labels, invites, webhooks, exports |
 | **`reviewer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Anonymized review (`A1`/`A2`), no self-review, no raw export |
 | **`annotator`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Own items only, server-enforced blind mode, hidden test Qs |

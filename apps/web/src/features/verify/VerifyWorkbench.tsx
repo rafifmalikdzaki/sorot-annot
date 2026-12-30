@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { entitiesKey, needsPiiComment, type PiiAnswer } from "@sorot/core";
 import { useAppStore } from "../../app/store";
@@ -48,9 +48,16 @@ export function VerifyWorkbench() {
   };
 
   const current = tasks?.[0];
+  const top = useRef<HTMLDivElement>(null);
+  const currentId = current?.item.id;
+  // On a phone the submit button is below the sentence, so the next one would open out of sight.
+  useEffect(() => {
+    if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView({ block: "start" });
+  }, [currentId]);
+  const firstBatch = mode === "queue" && tasks?.length === 0 && batch === 0 && !noneLeft;
   const checked = Math.max(0, batch - (tasks?.length ?? 0));
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+    <div ref={top} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
           <h1 style={{ fontSize: "24px" }}>{t(mode === "queue" ? "verify:title" : "verify:previous")}</h1>
@@ -61,9 +68,11 @@ export function VerifyWorkbench() {
             </>
           )}
         </div>
-        <Button onClick={() => switchTo(mode === "queue" ? "mine" : "queue")}>
-          {t(mode === "queue" ? "verify:previous" : "verify:backToQueue")}
-        </Button>
+        {!firstBatch && (
+          <Button onClick={() => switchTo(mode === "queue" ? "mine" : "queue")}>
+            {t(mode === "queue" ? "verify:previous" : "verify:backToQueue")}
+          </Button>
+        )}
       </div>
       {failed ? (
         <Card role="alert">

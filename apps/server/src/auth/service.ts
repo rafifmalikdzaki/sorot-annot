@@ -21,7 +21,34 @@ export interface AuthProvider {
   readonly available: boolean;
 }
 
+const MIN_PASSWORD_LENGTH = 8;
+/** The first ones anybody would try. */
 const LOCAL_BREACHED_PASSWORDS = new Set([
+  "12345678",
+  "123456789",
+  "1234567890",
+  "87654321",
+  "11111111",
+  "00000000",
+  "88888888",
+  "password",
+  "password1",
+  "password123",
+  "passw0rd",
+  "qwertyui",
+  "qwerty123",
+  "qwertyuiop",
+  "1q2w3e4r",
+  "abcd1234",
+  "abc12345",
+  "admin123",
+  "iloveyou",
+  "indonesia",
+  "indonesia123",
+  "bismillah",
+  "bismillah123",
+  "rahasia123",
+  "katasandi",
   "123456789012345",
   "password1234567",
   "qwertyuiopasdfg",
@@ -70,7 +97,7 @@ export function validatePasswordPolicy(
   options: { breachedSet?: ReadonlySet<string> } = {}
 ): PasswordCheckResult {
   const len = Array.from(password).length;
-  if (len < 15) return { ok: false, code: "passwordShort" };
+  if (len < MIN_PASSWORD_LENGTH) return { ok: false, code: "passwordShort" };
   if (len > 128) return { ok: false, code: "passwordTooLong" };
 
   const lower = password.toLowerCase();
