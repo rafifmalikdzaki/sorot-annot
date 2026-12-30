@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sorot — Labeli data bareng teman, tanpa spreadsheet berantakan</title>
+    <meta property="og:title" content="Sorot — Anotasi dan verifikasi data riset" />
+    <meta property="og:description" content="Labeli teks, gambar, dan dataset riset langsung di browser atau server lab sendiri." />
+    <link rel="alternate" hreflang="id" href="https://sorot.app/" />
+    <link rel="alternate" hreflang="en" href="https://sorot.app/en/" />
+    <link rel="alternate" hreflang="x-default" href="https://sorot.app/" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <div class="topbar">
+          <span class="brand">Sorot</span>
+          <a href="#cara">Cara kerja</a>
+          <a href="#fitur">Fitur</a>
+          <a href="/en/">EN</a>
+        </div>
+        <h1 class="hero-title">Labeli data bareng teman, tanpa spreadsheet berantakan</h1>
+        <a class="cta" href="https://app.sorot.local">Coba tanpa akun</a>
+
+        <div class="demo-sheet">
+          <div class="pens" role="group" aria-label="Pilih stabilo">
+            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 15q4 3 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
+              Positif
+            </button>
+            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 16q4-2 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
+              Negatif
+            </button>
+            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><line x1="8" y1="15" x2="16" y2="15" stroke="#17201d" stroke-width="2"/></svg>
+              Netral
+            </button>
+          </div>
+          <div id="demo-sentence" class="sentence"></div>
+          <button type="button" id="toggle-bima" class="btn" aria-pressed="false">Lihat jawaban Bima</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section id="cara" class="section">
+        <h2>Tiga langkah beres</h2>
+        <div class="steps">
+          <div class="card">
+            <h3>1. Impor data</h3>
+            <p>Unggah CSV, JSONL, Parquet, atau ambil sampel publik dari Hugging Face.</p>
+          </div>
+          <div class="card">
+            <h3>2. Sorot bareng</h3>
+            <p>Tiap orang melabeli di mode buta supaya tidak saling ikut.</p>
+          </div>
+          <div class="card">
+            <h3>3. Putuskan &amp; unduh</h3>
+            <p>Tinjau beda pendapat, salin angka Kappa, lalu unduh format siap latih.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="fitur" class="section">
+        <h2>Semua tugas dalam satu meja</h2>
+        <div class="bento">
+          <div class="card span-12"><h3>Caption terhubung ke gambar</h3><div class="mini">Pilih bagian gambar lalu sorot kata yang membicarakannya.</div></div>
+          <div class="card span-5"><h3>Sorot kata</h3><div class="mini">Tumpang tindih &amp; bersarang, pintasan 1–9.</div></div>
+          <div class="card ink span-7"><h3>Skema otomatis</h3><div class="mini">Tebak tipe kolom, sembunyikan PII, tanpa AI atau jaringan.</div></div>
+          <div class="card span-4"><h3>Kotak &amp; poligon</h3><div class="mini">Kotak miring, poligon berlubang, dan koordinat piksel asli.</div></div>
+          <div class="card span-4"><h3>Banding dua jawaban</h3><div class="mini">Urutan acak tanpa nama model, wajib alasan saat seri.</div></div>
+          <div class="card span-4"><h3>Tanya jawab gambar</h3><div class="mini">Bukti area gambar atau pilihan tak bisa dijawab.</div></div>
+          <div class="card span-7"><h3>Tag sampel</h3><div class="mini">Pisahkan konteks sampel dari label yang dinilai.</div></div>
+          <div class="card span-5"><h3>Baca tulisan (OCR)</h3><div class="mini">Potongan besar di atas kotak ketik, tak terbaca jadi ###.</div></div>
+          <div class="card ink span-6"><h3>Terjemah &amp; ringkas</h3><div class="mini">Peringatan angka berubah &amp; beda kata terhadap draf model.</div></div>
+          <div class="card span-6"><h3>Zoom sampai ke sudut</h3><div class="mini">100%–800% dengan kaca pembesar piksel asli.</div></div>
+          <div class="card span-5"><h3>Titik pose &amp; kuas</h3><div class="mini">Skeleton pose &amp; RLE COCO di kanvas asli.</div></div>
+          <div class="card span-7"><h3>Suara, video, sampai 3D</h3><div class="mini">Gelombang tumpang tindih, WebCodecs frame tepat, irisan medis, dan balok 3D.</div></div>
+          <div class="card span-5"><h3>Saran AI aman</h3><div class="mini">Agent hanya menyarankan, tidak pernah membaca label manusia.</div></div>
+          <div class="card span-7"><h3>Kerja tanpa internet</h3><div class="mini">Simpan di IndexedDB browser dan gabung file .sorot.json kapan saja.</div></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="card" style="background: var(--active)">
+          <h2>Kalimat Kappa siap salin</h2>
+          <p id="kappa-text" style="margin: 10px 0; font-weight: 600">
+            Kesepakatan dua annotator diukur pada kelompok acak sebanyak 200 sampel (20%), menghasilkan Cohen's kappa 0,74 (95% CI 0,68–0,80).
+          </p>
+          <button type="button" id="copy-kappa" class="cta">Salin kalimat</button>
+        </div>
+      </section>
+
+      <section class="section faq">
+        <h2>Pertanyaan umum</h2>
+        <details><summary>Apakah butuh server untuk mulai?</summary><p>Tidak. Mode browser jalan penuh secara statis tanpa akun.</p></details>
+        <details><summary>Apakah data dikirim ke luar?</summary><p>Tidak pernah tanpa tombol kirim yang kamu tekan sendiri.</p></details>
+        <details><summary>Bisa dipakai untuk skripsi kelompok?</summary><p>Ya. Ekspor dan gabungkan file .sorot.json atau pasang server lab SQLite.</p></details>
+        <details><summary>Bagaimana cara menghitung Kappa yang jujur?</summary><p>Kappa hanya dihitung dari kelompok sampel acak sebelum project dimulai.</p></details>
+      </section>
+    </main>
+
+    <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
+      <div class="wrap">
+        <h2>Siap merapikan anotasi risetmu?</h2>
+        <a class="cta" style="margin-top: 12px" href="https://app.sorot.local">Coba tanpa akun</a>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/demo.ts"></script>
+  </body>
+</html>

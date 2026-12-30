@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sorot — Label data with teammates, without messy spreadsheets</title>
+    <meta property="og:title" content="Sorot — Research data annotation and verification" />
+    <meta property="og:description" content="Label text, images, and multimodal datasets in your browser or on your own lab server." />
+    <link rel="alternate" hreflang="id" href="https://sorot.app/" />
+    <link rel="alternate" hreflang="en" href="https://sorot.app/en/" />
+    <link rel="alternate" hreflang="x-default" href="https://sorot.app/" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="wrap">
+        <div class="topbar">
+          <span class="brand">Sorot</span>
+          <a href="#how">How it works</a>
+          <a href="#features">Features</a>
+          <a href="/">ID</a>
+        </div>
+        <h1 class="hero-title">Label data with teammates, without messy spreadsheets</h1>
+        <a class="cta" href="https://app.sorot.local">Try without an account</a>
+
+        <div class="demo-sheet">
+          <div class="pens" role="group" aria-label="Pick a highlighter">
+            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">Positive</button>
+            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">Negative</button>
+            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">Neutral</button>
+          </div>
+          <div id="demo-sentence" class="sentence"></div>
+          <button type="button" id="toggle-bima" class="btn" aria-pressed="false">See Bima's answer</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section id="how" class="section">
+        <h2>Three simple steps</h2>
+        <div class="steps">
+          <div class="card"><h3>1. Import data</h3><p>Load CSV, JSONL, Parquet, or preview public Hugging Face datasets.</p></div>
+          <div class="card"><h3>2. Annotate blindly</h3><p>Everyone labels independently so answers stay unbiased.</p></div>
+          <div class="card"><h3>3. Review &amp; export</h3><p>Resolve conflicts, copy Kappa text, and download training-ready files.</p></div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
+        <h2>Every task on one desk</h2>
+        <div class="bento">
+          <div class="card span-12"><h3>Grounded image captions</h3><div class="mini">Link image regions directly to descriptive words.</div></div>
+          <div class="card span-5"><h3>Text spans</h3><div class="mini">Overlapping and nested highlights with 1–9 keys.</div></div>
+          <div class="card ink span-7"><h3>Auto schema</h3><div class="mini">Infers types and hides PII offline without AI.</div></div>
+          <div class="card span-4"><h3>Boxes &amp; polygons</h3><div class="mini">Rotated OBBs and polygons with holes in original pixels.</div></div>
+          <div class="card span-4"><h3>Model comparison</h3><div class="mini">Blind randomized order with required tie rationale.</div></div>
+          <div class="card span-4"><h3>Visual QA</h3><div class="mini">Mark evidence regions or unanswerable items.</div></div>
+          <div class="card span-7"><h3>Sample tags</h3><div class="mini">Keep metadata separate from evaluated labels.</div></div>
+          <div class="card span-5"><h3>OCR reading</h3><div class="mini">Enlarged crop preview; unreadable exports as ###.</div></div>
+          <div class="card ink span-6"><h3>Translate &amp; summarize</h3><div class="mini">Number drift warnings and live word diff against drafts.</div></div>
+          <div class="card span-6"><h3>Corner loupe zoom</h3><div class="mini">100%–800% zoom with original-pixel magnifier.</div></div>
+          <div class="card span-5"><h3>Pose &amp; masks</h3><div class="mini">Skeleton keypoints and COCO RLE brushes.</div></div>
+          <div class="card span-7"><h3>Audio, video &amp; 3D</h3><div class="mini">Overlapping tracks, exact frame stepping, medical slices, cuboids.</div></div>
+          <div class="card span-5"><h3>Safe AI suggestions</h3><div class="mini">Agents suggest only and never read human labels.</div></div>
+          <div class="card span-7"><h3>Offline-first</h3><div class="mini">Stores in browser IndexedDB and merges .sorot.json cleanly.</div></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="card" style="background: var(--active)">
+          <h2>Ready-to-copy Kappa sentence</h2>
+          <p id="kappa-text" style="margin: 10px 0; font-weight: 600">
+            Inter-annotator agreement on a pre-randomized set of 200 items (20%) yielded Cohen's kappa 0.74 (95% CI 0.68–0.80).
+          </p>
+          <button type="button" id="copy-kappa" class="cta">Copy sentence</button>
+        </div>
+      </section>
+
+      <section class="section faq">
+        <h2>FAQ</h2>
+        <details><summary>Do I need a server to start?</summary><p>No. Browser mode runs completely offline with no account.</p></details>
+        <details><summary>Does data leave my device?</summary><p>Never unless you explicitly click send.</p></details>
+        <details><summary>Can teams collaborate?</summary><p>Yes. Merge .sorot.json files or self-host the SQLite/Postgres server.</p></details>
+        <details><summary>How is Kappa kept unbiased?</summary><p>Agreement uses only a pre-randomized item set drawn before labeling starts.</p></details>
+      </section>
+    </main>
+
+    <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
+      <div class="wrap">
+        <h2>Ready to clean up your research labeling?</h2>
+        <a class="cta" style="margin-top: 12px" href="https://app.sorot.local">Try without an account</a>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/demo.ts"></script>
+  </body>
+</html>
