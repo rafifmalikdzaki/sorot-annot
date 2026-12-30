@@ -1,5 +1,7 @@
 import { openPostgresDb } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
+import { createS3FileStore } from "./files/s3.js";
+import { createNodemailerSender } from "./auth/service.js";
 import { createSorotApp } from "./app.js";
 
 export interface FunctionContext {
@@ -11,9 +13,10 @@ export interface FunctionContext {
  * Requires SOROT_URL, SOROT_SECRET, and a Postgres DATABASE_URL; rejects SQLite with clear error.
  */
 export function createFunctionHandler(env: Record<string, string | undefined> = process.env) {
-  let cachedFetch: ((req: Request) => Promise<Response> | Response) | null = null;
+  let cachedApp: ReturnType<typeof createSorotApp> | null = null;
+  let currentWaitUntil: ((p: Promise<unknown>) => void) | undefined;
 
-  return async function handle(req: Request, _ctx?: FunctionContext): Promise<Response> {
+  return async function handle(req: Request, ctx?: FunctionContext): Promise<Response> {
     const missing: string[] = [];
     if (!env.SOROT_URL) missing.push("SOROT_URL");
     if (!env.SOROT_SECRET) missing.push("SOROT_SECRET");
@@ -40,19 +43,40 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
       );
     }
 
-    if (!cachedFetch) {
+    currentWaitUntil = ctx?.waitUntil;
+
+    if (!cachedApp) {
       const db = openPostgresDb(env.DATABASE_URL!);
       await runMigrations(db);
-      const app = createSorotApp({
+      const files =
+        env.S3_ENDPOINT && env.S3_BUCKET
+          ? createS3FileStore({
+              endpoint: env.S3_ENDPOINT,
+              bucket: env.S3_BUCKET,
+              accessKeyId: env.S3_ACCESS_KEY ?? "",
+              secretAccessKey: env.S3_SECRET_KEY ?? "",
+              ...(env.S3_REGION ? { region: env.S3_REGION } : {})
+            })
+          : undefined;
+      const mailSender =
+        env.SMTP_URL && env.MAIL_FROM
+          ? createNodemailerSender(env.SMTP_URL, env.MAIL_FROM)
+          : null;
+
+      cachedApp = createSorotApp({
         db,
+        ...(files ? { files } : {}),
         authConfig: {
           publicUrl: env.SOROT_URL!,
-          serverSecret: env.SOROT_SECRET!
+          serverSecret: env.SOROT_SECRET!,
+          mailSender
+        },
+        waitUntil: (p) => {
+          if (currentWaitUntil) currentWaitUntil(p);
         }
       });
-      cachedFetch = (request) => app.fetch(request);
     }
 
-    return cachedFetch(req);
+    return cachedApp.fetch(req);
   };
 }

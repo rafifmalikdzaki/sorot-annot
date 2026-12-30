@@ -436,21 +436,50 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       deviceLabel: string
     ): Promise<
       | { ok: true; sessionToken: string; sessionId: string; user: UserRecord; requiresTotp: boolean }
-      | { ok: false; code: "invalidCredentials" }
+      | { ok: false; code: "invalidCredentials"; retryAfterMs?: number }
     > {
       const uname = rawUsername.trim().toLowerCase();
+      const failKey = `pwfail:${hashToken(uname)}`;
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+
+      // Check progressive per-account backoff (never locks out known devices permanently)
+      const failRow = await db.get<{ count: number; window_start: string }>(
+        "SELECT count, window_start FROM rate_counters WHERE key = ?",
+        [failKey]
+      );
+      if (failRow && failRow.count >= 5) {
+        const elapsed = now - new Date(failRow.window_start).getTime();
+        // Decay automatically after 15 minutes
+        if (elapsed < 15 * 60_000) {
+          const backoffMs = Math.min(30_000, 500 * 2 ** Math.min(failRow.count - 5, 6));
+          if (elapsed < backoffMs) {
+            return { ok: false, code: "invalidCredentials", retryAfterMs: backoffMs - elapsed };
+          }
+        }
+      }
+
       const user = await db.get<UserRecord>(
         "SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND active = 1",
         [uname, uname]
       );
       if (!user || !user.password_hash || !verifyPasswordScrypt(password, user.password_hash)) {
+        await db.tx(function* (q) {
+          yield q.run(
+            `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
+             ON CONFLICT(key) DO UPDATE SET count = rate_counters.count + 1, window_start = excluded.window_start`,
+            [failKey, nowIso]
+          );
+        });
         return { ok: false, code: "invalidCredentials" };
       }
 
-      const nowIso = new Date().toISOString();
+      // Reset failure counter on successful password verification
+      await db.run("DELETE FROM rate_counters WHERE key = ?", [failKey]);
+
       const sessionToken = randomBytes(32).toString("base64url");
       const sessionId = randomBytes(16).toString("hex");
-      const requiresTotp = user.role === "admin" && user.totp_enabled === 1;
+      const requiresTotp = user.role === "admin";
 
       await db.run(
         `INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, device_label, area_hint, auth_method, aal, recent_auth_at, revoked_at)
@@ -608,6 +637,351 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         [id, input.projectId, input.name, hashToken(rawToken), JSON.stringify(input.scopes), expiresAt, new Date().toISOString()]
       );
       return { id, rawToken, expiresAt };
+    },
+
+    async listAgentTokens(projectId?: string): Promise<
+      Array<{
+        id: string;
+        projectId: string;
+        name: string;
+        scopes: string[];
+        expiresAt: string;
+        revokedAt: string | null;
+        createdAt: string;
+      }>
+    > {
+      const rows = projectId
+        ? await db.all<{
+            id: string;
+            project_id: string;
+            name: string;
+            scopes_json: string;
+            expires_at: string;
+            revoked_at: string | null;
+            created_at: string;
+          }>("SELECT id, project_id, name, scopes_json, expires_at, revoked_at, created_at FROM agent_tokens WHERE project_id = ? ORDER BY created_at DESC", [projectId])
+        : await db.all<{
+            id: string;
+            project_id: string;
+            name: string;
+            scopes_json: string;
+            expires_at: string;
+            revoked_at: string | null;
+            created_at: string;
+          }>("SELECT id, project_id, name, scopes_json, expires_at, revoked_at, created_at FROM agent_tokens ORDER BY created_at DESC");
+      return rows.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        name: r.name,
+        scopes: JSON.parse(r.scopes_json) as string[],
+        expiresAt: r.expires_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at
+      }));
+    },
+
+    async revokeAgentToken(id: string): Promise<void> {
+      await db.run(
+        "UPDATE agent_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+        [new Date().toISOString(), id]
+      );
+    },
+
+    async redeemRecoveryCode(userId: string, sessionId: string, rawCode: string): Promise<boolean> {
+      const clean = rawCode.trim().toLowerCase();
+      const h = hashToken(clean);
+      const nowIso = new Date().toISOString();
+      const ok = await db.tx(function* (q) {
+        const res = (yield q.run(
+          "UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
+          [nowIso, userId, h]
+        )) as { changes: number };
+        if (res.changes !== 1) return false;
+        yield q.run("UPDATE sessions SET aal = 2, recent_auth_at = ? WHERE id = ?", [
+          nowIso,
+          sessionId
+        ]);
+        return true;
+      });
+      return ok;
+    },
+
+    hasRecentAuth(session: SessionRecord, maxMinutes = 10): boolean {
+      const elapsed = Date.now() - new Date(session.recent_auth_at).getTime();
+      return elapsed <= maxMinutes * 60_000;
+    },
+
+    async reauthenticateWithPassword(
+      userId: string,
+      sessionId: string,
+      password: string
+    ): Promise<boolean> {
+      const user = await db.get<UserRecord>("SELECT * FROM users WHERE id = ? AND active = 1", [userId]);
+      if (!user || !user.password_hash || !verifyPasswordScrypt(password, user.password_hash)) {
+        return false;
+      }
+      await db.run("UPDATE sessions SET recent_auth_at = ? WHERE id = ?", [
+        new Date().toISOString(),
+        sessionId
+      ]);
+      return true;
+    },
+
+    async listUserSessions(userId: string): Promise<
+      Array<{
+        id: string;
+        deviceLabel: string;
+        authMethod: string;
+        aal: number;
+        createdAt: string;
+        lastSeenAt: string;
+      }>
+    > {
+      const rows = await db.all<SessionRecord>(
+        "SELECT * FROM sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC",
+        [userId]
+      );
+      return rows.map((s) => ({
+        id: s.id,
+        deviceLabel: s.device_label,
+        authMethod: s.auth_method,
+        aal: s.aal,
+        createdAt: s.created_at,
+        lastSeenAt: s.last_seen_at
+      }));
+    },
+
+    async hasAnyAdmin(): Promise<boolean> {
+      const row = await db.get<{ c: number }>(
+        "SELECT COUNT(*) as c FROM users WHERE role = 'admin' AND active = 1"
+      );
+      return Number(row?.c ?? 0) > 0;
+    },
+
+    async createAdminSetupToken(): Promise<{ token: string; url: string; expiresAt: string }> {
+      const token = randomBytes(24).toString("base64url");
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const payload = JSON.stringify({ hash: hashToken(token), expiresAt, used: false });
+      await db.run(
+        `INSERT INTO auth_meta (key, value) VALUES ('admin_setup_token', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [payload]
+      );
+      return { token, url: `${baseUrl}/setup-admin#token=${token}`, expiresAt };
+    },
+
+    async redeemAdminSetupToken(input: {
+      token: string;
+      username: string;
+      password: string;
+      deviceLabel: string;
+    }): Promise<
+      | { ok: true; sessionToken: string; sessionId: string; user: UserRecord }
+      | { ok: false; code: string }
+    > {
+      const pwCheck = validatePasswordPolicy(input.password, input.username);
+      if (!pwCheck.ok) return { ok: false, code: pwCheck.code ?? "invalid_password" };
+
+      const nowIso = new Date().toISOString();
+      const uname = input.username.trim().toLowerCase();
+      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+
+      return db.tx(function* (q) {
+        const meta = (yield q.get<{ value: string }>(
+          "SELECT value FROM auth_meta WHERE key = 'admin_setup_token'"
+        )) as { value: string } | undefined;
+        if (!meta) return { ok: false as const, code: "invalid_or_used" };
+
+        const parsed = JSON.parse(meta.value) as { hash: string; expiresAt: string; used: boolean };
+        if (parsed.used || parsed.expiresAt < nowIso || parsed.hash !== hashToken(input.token)) {
+          return { ok: false as const, code: "invalid_or_used" };
+        }
+
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
+          | UserRecord
+          | undefined;
+        const pwHash = hashPasswordScrypt(input.password);
+        let userId: string;
+        if (existing) {
+          userId = existing.id;
+          yield q.run("UPDATE users SET password_hash = ?, role = 'admin', active = 1 WHERE id = ?", [
+            pwHash,
+            userId
+          ]);
+        } else {
+          userId = `usr_${randomBytes(10).toString("hex")}`;
+          yield q.run(
+            `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
+             VALUES (?, ?, NULL, 0, ?, 'admin', 1, ?)`,
+            [userId, uname, pwHash, nowIso]
+          );
+        }
+
+        yield q.run("UPDATE auth_meta SET value = ? WHERE key = 'admin_setup_token'", [
+          JSON.stringify({ ...parsed, used: true })
+        ]);
+
+        const sessionToken = randomBytes(32).toString("base64url");
+        const sessionId = randomBytes(16).toString("hex");
+        yield q.run(
+          `INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, device_label, area_hint, auth_method, aal, recent_auth_at, revoked_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, 'setup_token', 1, ?, NULL)`,
+          [sessionId, userId, hashToken(sessionToken), nowIso, nowIso, input.deviceLabel, nowIso]
+        );
+        const user = (yield q.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId])) as UserRecord;
+        return { ok: true as const, sessionToken, sessionId, user };
+      });
+    },
+
+    async listInvitations(projectId: string): Promise<
+      Array<{
+        id: string;
+        projectId: string;
+        email: string | null;
+        role: Role;
+        expiresAt: string;
+        acceptedAt: string | null;
+        revokedAt: string | null;
+        createdAt: string;
+      }>
+    > {
+      const rows = await db.all<{
+        id: string;
+        project_id: string;
+        email: string | null;
+        role: Role;
+        expires_at: string;
+        accepted_at: string | null;
+        revoked_at: string | null;
+        created_at: string;
+      }>(
+        "SELECT id, project_id, email, role, expires_at, accepted_at, revoked_at, created_at FROM invitations WHERE project_id = ? ORDER BY created_at DESC",
+        [projectId]
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        projectId: r.project_id,
+        email: r.email,
+        role: r.role,
+        expiresAt: r.expires_at,
+        acceptedAt: r.accepted_at,
+        revokedAt: r.revoked_at,
+        createdAt: r.created_at
+      }));
+    },
+
+    async revokeInvitation(id: string): Promise<void> {
+      await db.run(
+        "UPDATE invitations SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
+        [new Date().toISOString(), id]
+      );
+    },
+
+    async acceptInvitation(input: {
+      token: string;
+      username: string;
+      password: string;
+      displayName?: string;
+      deviceLabel: string;
+    }): Promise<
+      | { ok: true; sessionToken: string; sessionId: string; user: UserRecord; projectId: string }
+      | { ok: false; code: string }
+    > {
+      const pwCheck = validatePasswordPolicy(input.password, input.username);
+      if (!pwCheck.ok) return { ok: false, code: pwCheck.code ?? "invalid_password" };
+
+      const nowIso = new Date().toISOString();
+      const uname = input.username.trim().toLowerCase();
+      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+
+      return db.tx(function* (q) {
+        const inv = (yield q.get<{
+          id: string;
+          project_id: string;
+          email: string | null;
+          role: Role;
+          expires_at: string;
+          accepted_at: string | null;
+          revoked_at: string | null;
+        }>(
+          "SELECT * FROM invitations WHERE token_hash = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+          [hashToken(input.token)]
+        )) as
+          | {
+              id: string;
+              project_id: string;
+              email: string | null;
+              role: Role;
+              expires_at: string;
+              accepted_at: string | null;
+              revoked_at: string | null;
+            }
+          | undefined;
+
+        if (!inv) return { ok: false as const, code: "invalid_or_used" };
+        if (inv.expires_at < nowIso) return { ok: false as const, code: "expired" };
+
+        const claimed = (yield q.run(
+          "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+          [nowIso, inv.id]
+        )) as { changes: number };
+        if (claimed.changes !== 1) return { ok: false as const, code: "already_used" };
+
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
+          | UserRecord
+          | undefined;
+        if (existing) return { ok: false as const, code: "username_taken" };
+
+        const userId = `usr_${randomBytes(10).toString("hex")}`;
+        const pwHash = hashPasswordScrypt(input.password);
+        yield q.run(
+          `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
+           VALUES (?, ?, ?, 0, ?, ?, 1, ?)`,
+          [userId, uname, inv.email, pwHash, inv.role, nowIso]
+        );
+
+        const memberId = `mem_${randomBytes(10).toString("hex")}`;
+        const memberObj = {
+          id: memberId,
+          projectId: inv.project_id,
+          userId,
+          name: input.displayName?.trim() || uname,
+          role: inv.role,
+          createdAt: nowIso
+        };
+        yield q.run(
+          "INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?)",
+          [memberId, inv.project_id, JSON.stringify(memberObj)]
+        );
+
+        const sessionToken = randomBytes(32).toString("base64url");
+        const sessionId = randomBytes(16).toString("hex");
+        yield q.run(
+          `INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, device_label, area_hint, auth_method, aal, recent_auth_at, revoked_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, 'invitation', 1, ?, NULL)`,
+          [sessionId, userId, hashToken(sessionToken), nowIso, nowIso, input.deviceLabel, nowIso]
+        );
+        const user = (yield q.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId])) as UserRecord;
+        return { ok: true as const, sessionToken, sessionId, user, projectId: inv.project_id };
+      });
+    },
+
+    async sendTestEmail(to: string): Promise<{ ok: boolean; reason?: string }> {
+      if (!cfg.mailSender) return { ok: false, reason: "smtp_not_configured" };
+      await cfg.mailSender.sendTest(to);
+      await db.run(
+        `INSERT INTO auth_meta (key, value) VALUES ('smtp_verified_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [new Date().toISOString()]
+      );
+      return { ok: true };
+    },
+
+    async isSmtpVerified(): Promise<boolean> {
+      const row = await db.get<{ value: string }>(
+        "SELECT value FROM auth_meta WHERE key = 'smtp_verified_at'"
+      );
+      return Boolean(row?.value);
     }
   };
 }

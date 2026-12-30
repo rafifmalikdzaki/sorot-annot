@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { openSqliteDb } from "./db/sqlite.js";
 import { openPostgresDb } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { createDiskFileStore } from "./files/disk.js";
-import { createNodemailerSender } from "./auth/service.js";
+import { createS3FileStore } from "./files/s3.js";
+import { createAuthService, createNodemailerSender } from "./auth/service.js";
 import { createSorotApp } from "./app.js";
 
 export function loadOrCreateSecret(dataDir: string): string {
@@ -23,6 +24,20 @@ export function loadOrCreateSecret(dataDir: string): string {
   return created;
 }
 
+export function resolveWebDistDir(): string | undefined {
+  if (process.env.SOROT_WEB_DIR && existsSync(process.env.SOROT_WEB_DIR)) {
+    return resolve(process.env.SOROT_WEB_DIR);
+  }
+  const candidates = [
+    resolve(import.meta.dirname, "../../web/dist"),
+    resolve(process.cwd(), "apps/web/dist")
+  ];
+  for (const c of candidates) {
+    if (existsSync(join(c, "index.html"))) return c;
+  }
+  return undefined;
+}
+
 export async function startNodeServer() {
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
   const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
@@ -30,25 +45,75 @@ export async function startNodeServer() {
   const port = Number(process.env.PORT ?? "3000");
   const publicUrl = process.env.SOROT_URL ?? `http://${host}:${port}`;
 
+  const lockFile = join(dataDir, ".sorot.lock");
+  writeFileSync(lockFile, String(process.pid), { mode: 0o600 });
+  const cleanupLock = () => {
+    try {
+      if (existsSync(lockFile)) rmSync(lockFile);
+    } catch {
+      // Ignore cleanup errors on exit
+    }
+  };
+  process.on("exit", cleanupLock);
+  process.on("SIGINT", () => {
+    cleanupLock();
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    cleanupLock();
+    process.exit(0);
+  });
+
   const db = process.env.DATABASE_URL
     ? openPostgresDb(process.env.DATABASE_URL)
     : openSqliteDb(join(dataDir, "sorot.db"));
   await runMigrations(db);
 
-  const files = createDiskFileStore(join(dataDir, "files"));
+  const files =
+    process.env.S3_ENDPOINT && process.env.S3_BUCKET
+      ? createS3FileStore({
+          endpoint: process.env.S3_ENDPOINT,
+          bucket: process.env.S3_BUCKET,
+          accessKeyId: process.env.S3_ACCESS_KEY ?? "",
+          secretAccessKey: process.env.S3_SECRET_KEY ?? "",
+          ...(process.env.S3_REGION ? { region: process.env.S3_REGION } : {})
+        })
+      : createDiskFileStore(join(dataDir, "files"));
+
   const mailSender =
     process.env.SMTP_URL && process.env.MAIL_FROM
       ? createNodemailerSender(process.env.SMTP_URL, process.env.MAIL_FROM)
       : null;
 
+  const authConfig = {
+    publicUrl,
+    serverSecret: secret,
+    mailSender,
+    ...(process.env.SOROT_ALLOWED_DOMAINS
+      ? { allowedDomains: process.env.SOROT_ALLOWED_DOMAINS.split(",").map((d) => d.trim()).filter(Boolean) }
+      : {})
+  };
+
+  const auth = createAuthService(db, authConfig);
+  if (!(await auth.hasAnyAdmin())) {
+    const setup = await auth.createAdminSetupToken();
+    console.log("\n=== Sorot First-Time Admin Setup (valid for 1 hour, single-use) ===");
+    console.log(`Open: ${setup.url}`);
+    console.log("===================================================================\n");
+  }
+
+  const staticDir = resolveWebDistDir();
   const app = createSorotApp({
     db,
     files,
-    authConfig: { publicUrl, serverSecret: secret, mailSender }
+    authConfig,
+    ...(staticDir ? { staticDir } : {})
   });
 
   serve({ fetch: app.fetch, hostname: host, port });
-  console.log(`Sorot server listening at ${publicUrl} (db: ${db.dialect})`);
+  console.log(
+    `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
+  );
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

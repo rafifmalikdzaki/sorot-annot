@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { validateTemplate } from "@sorot/template";
 import { openSqliteDb } from "./db/sqlite.js";
 import { openPostgresDb } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
+import { createAuthService } from "./auth/service.js";
+import { loadOrCreateSecret } from "./node.js";
 import type { DbPort } from "./db/port.js";
 
 export interface DoctorCheck {
@@ -143,6 +145,39 @@ export async function backupSqlite(srcPath: string, outPath: string): Promise<{ 
   }
 }
 
+export async function restoreSqlite(
+  dataDir: string,
+  backupPath: string
+): Promise<{ previousBackup: string | null }> {
+  if (!existsSync(backupPath)) {
+    throw new Error(`Backup file not found: ${backupPath}`);
+  }
+  const lockFile = join(dataDir, ".sorot.lock");
+  if (existsSync(lockFile)) {
+    throw new Error("Refusing to restore while Sorot server is running (.sorot.lock present). Stop the server first.");
+  }
+  // Verify backup file integrity before touching live database
+  const testDb = openSqliteDb(backupPath);
+  try {
+    const integrity = await testDb.get<{ integrity_check: string }>("PRAGMA integrity_check;");
+    if (integrity?.integrity_check !== "ok") {
+      throw new Error("Backup file failed SQLite integrity_check");
+    }
+  } finally {
+    await testDb.close();
+  }
+
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const livePath = join(dataDir, "sorot.db");
+  let previousBackup: string | null = null;
+  if (existsSync(livePath)) {
+    previousBackup = join(dataDir, `sorot.db.before-restore-${Date.now()}`);
+    copyFileSync(livePath, previousBackup);
+  }
+  copyFileSync(backupPath, livePath);
+  return { previousBackup };
+}
+
 async function openByArg(spec: string): Promise<DbPort> {
   if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec);
   return openSqliteDb(spec);
@@ -172,6 +207,26 @@ async function main() {
     console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups.`);
     return;
   }
+  if (cmd === "restore" && arg1) {
+    const res = await restoreSqlite(dataDir, arg1);
+    console.log(
+      `Restored ${arg1} -> ${join(dataDir, "sorot.db")}${res.previousBackup ? ` (previous saved to ${res.previousBackup})` : ""}`
+    );
+    return;
+  }
+  if (cmd === "admin") {
+    const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
+    const publicUrl = process.env.SOROT_URL ?? `http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? "3000"}`;
+    const db = process.env.DATABASE_URL
+      ? openPostgresDb(process.env.DATABASE_URL)
+      : openSqliteDb(join(dataDir, "sorot.db"));
+    await runMigrations(db);
+    const auth = createAuthService(db, { publicUrl, serverSecret: secret });
+    const setup = await auth.createAdminSetupToken();
+    await db.close();
+    console.log(`One-time admin setup link (expires ${setup.expiresAt}):\n${setup.url}`);
+    return;
+  }
   if (cmd === "move" && arg1 && arg2) {
     const src = await openByArg(arg1);
     const dst = await openByArg(arg2);
@@ -186,7 +241,7 @@ async function main() {
     await startNodeServer();
     return;
   }
-  console.log("Usage: sorot <start|doctor|backup [file]|move <src> <dst>|template <file>>");
+  console.log("Usage: sorot <start|admin|doctor|backup [file]|restore <file>|move <src> <dst>|template <file>>");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

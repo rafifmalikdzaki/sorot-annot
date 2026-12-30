@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ import {
 import { recordActivity, sanitizeLogField, verifyLogChain } from "../src/audit.js";
 import { isPrivateOrReservedIp, signWebhookBody, validateWebhookUrl } from "../src/webhooks.js";
 import { createFunctionHandler } from "../src/function.js";
-import { backupSqlite, moveDatabase, runDoctor } from "../src/cli.js";
+import { backupSqlite, moveDatabase, restoreSqlite, runDoctor } from "../src/cli.js";
 
 // 1. Run shared @sorot/store-contract suite against live Hono + node:sqlite
 runStoreContractTests("ServerStore (Hono + node:sqlite)", async () => {
@@ -26,7 +26,8 @@ runStoreContractTests("ServerStore (Hono + node:sqlite)", async () => {
   await runMigrations(db);
   const app = createSorotApp({
     db,
-    authConfig: { publicUrl: "http://127.0.0.1:3000", serverSecret: "test-secret-key-32-chars-minimum!!" }
+    authConfig: { publicUrl: "http://127.0.0.1:3000", serverSecret: "test-secret-key-32-chars-minimum!!" },
+    allowUnauthenticatedContract: true
   });
   const baseStore = createServerStore({
     baseUrl: "http://127.0.0.1:3000",
@@ -205,7 +206,8 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
     });
     const app = createSorotApp({
       db,
-      authConfig: { publicUrl: "https://sorot.example", serverSecret: "secret-agent-test-key-0123456789" }
+      authConfig: { publicUrl: "https://sorot.example", serverSecret: "secret-agent-test-key-0123456789" },
+      allowUnauthenticatedContract: true
     });
 
     const projId = createId();
@@ -272,5 +274,183 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
     const r2 = await sqliteHandler(new Request("https://sorot.app/api/health"));
     expect(r2.status).toBe(503);
     expect(((await r2.json()) as { error: string }).error).toBe("sqlite_unsupported_in_function_mode");
+  });
+
+  it("enforces full HTTP auth, Admin TOTP gate, RBAC, invites, CSRF origin, webhooks, agent tokens, restore, and SPA serving", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "sorot-e2e-http-"));
+    try {
+      const staticDir = join(tmp, "web-dist");
+      writeFileSync(join(tmp, "dummy.txt"), "ok");
+      const dbPath = join(tmp, "sorot.db");
+      const db = openSqliteDb(dbPath);
+      await runMigrations(db);
+
+      const authCfg = {
+        publicUrl: "http://127.0.0.1:3000",
+        serverSecret: "http-e2e-secret-key-minimum-32-chars!"
+      };
+      const auth = createAuthService(db, authCfg);
+
+      // Minimal SPA dir
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(staticDir, { recursive: true });
+      writeFileSync(join(staticDir, "index.html"), "<!doctype html><html><body>Sorot SPA</body></html>");
+
+      const app = createSorotApp({ db, authConfig: authCfg, staticDir });
+
+      // 1. Unauthenticated access to store & activity is rejected with 401
+      expect((await app.request("/api/store/projects")).status).toBe(401);
+      expect((await app.request("/api/activity")).status).toBe(401);
+
+      // 2. Cross-origin POST rejected with 403 invalid_origin
+      const badOrigin = await app.request("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.example" },
+        body: JSON.stringify({ username: "admin", password: "x" })
+      });
+      expect(badOrigin.status).toBe(403);
+
+      // 3. First-admin bootstrap via one-time token
+      const setupTok = await auth.createAdminSetupToken();
+      const bootRes = await app.request("/api/auth/setup-admin", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: setupTok.token,
+          username: "labadmin",
+          password: "kopi malang pagi enak banget 2026"
+        })
+      });
+      expect(bootRes.status).toBe(200);
+      const adminCookie = bootRes.headers.get("set-cookie")!.split(";")[0]!;
+
+      // Admin blocked until TOTP verified (aal < 2)
+      const blocked = await app.request("/api/store/projects", {
+        headers: { cookie: adminCookie }
+      });
+      expect(blocked.status).toBe(403);
+      expect(((await blocked.json()) as { error: string }).error).toBe("totp_required");
+
+      // Setup + verify TOTP
+      const totpSetupRes = await app.request("/api/auth/totp/setup", {
+        method: "POST",
+        headers: { cookie: adminCookie }
+      });
+      expect(totpSetupRes.status).toBe(200);
+      const totpSetup = (await totpSetupRes.json()) as { secretHex: string; recoveryCodes: string[] };
+      expect(totpSetup.recoveryCodes).toHaveLength(10);
+
+      const code = computeTotpCode(totpSetup.secretHex, Math.floor(Date.now() / 30_000));
+      const totpVerRes = await app.request("/api/auth/totp/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ code })
+      });
+      expect(totpVerRes.status).toBe(200);
+
+      // Now admin can create a project
+      const projId = createId();
+      const createProj = await app.request(`/api/store/projects/${projId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({
+          id: projId,
+          workspaceId: "ws1",
+          name: "Skripsi NLP",
+          description: "",
+          templateId: "sentiment",
+          templateVersion: 1,
+          perItem: 2,
+          blindMode: true,
+          createdAt: new Date().toISOString()
+        })
+      });
+      expect(createProj.status).toBe(200);
+
+      // Invite annotator & accept invitation
+      const invRes = await app.request("/api/invitations", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ projectId: projId, role: "annotator", email: "bima@ub.ac.id" })
+      });
+      expect(invRes.status).toBe(200);
+      const invBody = (await invRes.json()) as { token: string; inviteUrl: string };
+      expect(invBody.inviteUrl).toContain("/undang#token=");
+
+      const accRes = await app.request("/api/invitations/accept", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: invBody.token,
+          username: "bima",
+          password: "kopi tubruk malang pagi 2026",
+          displayName: "Bima"
+        })
+      });
+      expect(accRes.status).toBe(200);
+      const annCookie = accRes.headers.get("set-cookie")!.split(";")[0]!;
+
+      // Annotator can list their project, cannot create invitations (403) or read outsider project (404)
+      const annProjects = await app.request("/api/store/projects", { headers: { cookie: annCookie } });
+      expect(annProjects.status).toBe(200);
+      expect(((await annProjects.json()) as Array<{ id: string }>).map((p) => p.id)).toEqual([projId]);
+
+      const annForbidden = await app.request("/api/invitations", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: annCookie },
+        body: JSON.stringify({ projectId: projId, role: "annotator" })
+      });
+      expect(annForbidden.status).toBe(403);
+
+      const outsiderNotFound = await app.request("/api/store/projects/other-proj/items", {
+        headers: { cookie: annCookie }
+      });
+      expect(outsiderNotFound.status).toBe(404);
+
+      // Webhook SSRF check via HTTP
+      const badWh = await app.request(`/api/projects/${projId}/webhooks`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ url: "http://127.0.0.1:9999/hook" })
+      });
+      expect(badWh.status).toBe(400);
+
+      // Admin agent token create + revoke
+      const tokRes = await app.request("/api/admin/agent-tokens", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ projectId: projId, name: "colab-bot", scopes: ["read_items", "suggest"] })
+      });
+      expect(tokRes.status).toBe(200);
+      const tokBody = (await tokRes.json()) as { id: string; rawToken: string };
+      expect(tokBody.rawToken.startsWith("sorot_")).toBe(true);
+      expect(
+        (
+          await app.request(`/api/admin/agent-tokens/${tokBody.id}`, {
+            method: "DELETE",
+            headers: { cookie: adminCookie }
+          })
+        ).status
+      ).toBe(200);
+
+      // SPA serving + Referrer-Policy: no-referrer on /masuk
+      const spaRes = await app.request("/masuk");
+      expect(spaRes.status).toBe(200);
+      expect(spaRes.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(await spaRes.text()).toContain("Sorot SPA");
+
+      // Backup + restoreSqlite (blocked when lock exists, succeeds after lock removed)
+      await db.close();
+      const bakPath = join(tmp, "backup.db");
+      await backupSqlite(dbPath, bakPath);
+      const lockPath = join(tmp, ".sorot.lock");
+      writeFileSync(lockPath, "12345");
+      await expect(restoreSqlite(tmp, bakPath)).rejects.toThrow(/running/i);
+      rmSync(lockPath);
+      const restored = await restoreSqlite(tmp, bakPath);
+      expect(restored.previousBackup).not.toBeNull();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
