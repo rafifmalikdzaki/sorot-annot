@@ -17,6 +17,7 @@ export type LoginFlowState =
   | "setup_admin"
   | "accept_invite"
   | "forgot"
+  | "reset_requested"
   | "reset";
 
 /** Authenticator apps take keys in base32, not hex. */
@@ -25,7 +26,7 @@ function toBase32(hex: string): string {
   return (bits.match(/.{1,5}/g) ?? []).map((b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(b.padEnd(5, "0"), 2)]).join("");
 }
 
-const formatTime = (iso: string) =>
+export const formatTime = (iso: string) =>
   new Date(iso).toLocaleString(document.documentElement.lang || "id", { dateStyle: "medium", timeStyle: "short" });
 
 /** "Firefox, Linux" reads better in the device list than a raw browser signature. */
@@ -100,6 +101,15 @@ export function LoginScreen() {
     await client.requestLink({ email: username, deviceLabel: deviceLabel() });
     setBusy(false);
     setFlow("check_email");
+  };
+
+  const handleRequestReset = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.requestReset({ email: username });
+    setBusy(false);
+    if (res.ok) setFlow("reset_requested");
+    else setErrorCode(res.data.error ?? "unknown");
   };
 
   const handleRedeemOtp = async () => {
@@ -378,25 +388,44 @@ export function LoginScreen() {
       {flow === "forgot" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <h2 style={{ fontSize: "20px" }}>{t("auth:forgotPassword")}</h2>
+          <p>{t(emailSignIn ? "auth:forgotByEmail" : "auth:forgotAsk")}</p>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:emailLabel")}
+            <input
+              type="email"
+              autoComplete="username"
+              className="sorot-input"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </label>
           {emailSignIn && (
-            <>
-              <p>{t("auth:forgotByEmail")}</p>
-              <label style={{ fontSize: "13px", fontWeight: 600 }}>
-                {t("auth:emailLabel")}
-                <input
-                  type="email"
-                  autoComplete="username"
-                  className="sorot-input"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                />
-              </label>
-              <Button variant="primary" disabled={busy || !isEmail(username)} onClick={() => void handleRequestLink()}>
-                {t("auth:requestLink")}
-              </Button>
-            </>
+            <Button variant="primary" disabled={busy || !isEmail(username)} onClick={() => void handleRequestLink()}>
+              {t("auth:requestLink")}
+            </Button>
           )}
-          <p>{t(emailSignIn ? "auth:forgotNoEmail" : "auth:forgotAsk")}</p>
+          <Button
+            variant={emailSignIn ? "default" : "primary"}
+            disabled={busy || !isEmail(username)}
+            onClick={() => void handleRequestReset()}
+          >
+            {t("auth:requestReset")}
+          </Button>
+          <Button
+            onClick={() => {
+              setForgot(false);
+              setFlow("initial");
+            }}
+          >
+            {t("common:back")}
+          </Button>
+        </div>
+      )}
+
+      {flow === "reset_requested" && (
+        <div role="status" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <h2 style={{ fontSize: "20px" }}>{t("auth:resetRequested")}</h2>
+          <p>{t("auth:resetRequestedBody")}</p>
           <Button
             onClick={() => {
               setForgot(false);

@@ -40,11 +40,25 @@ async function run() {
   let failed = true;
   try {
     const bima = await invite("bima");
+    // Someone who is locked out asks; the request waits on the admin's dashboard.
+    const locked = await (await browser.newContext({ locale: "en-US" })).newPage();
+    locked.setDefaultTimeout(10_000);
+    await locked.goto(baseUrl, { waitUntil: "networkidle" });
+    await locked.getByRole("button", { name: "Forgot your password?" }).click();
+    await locked.getByLabel("Email").fill("bima@uji.test");
+    await locked.getByRole("button", { name: "Send reset request" }).click();
+    await locked.getByRole("heading", { name: "Request sent" }).waitFor();
+    await fits(locked, "reset-requested");
     await nav(admin, "Settings");
-    await admin.getByRole("button", { name: "Team & Invites" }).click();
+    await nav(admin, "Home");
+    await admin.getByRole("heading", { name: "Password reset requests" }).waitFor();
     await admin.getByRole("listitem").filter({ hasText: "bima@uji.test" }).getByRole("button", { name: "Create reset link" }).click();
     const url = (await admin.getByTestId("reset-url").textContent())!.trim();
-    await fits(admin, "people");
+    await admin.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseUrl });
+    await admin.getByRole("button", { name: "Copy link" }).click();
+    await admin.getByText("Link copied.").waitFor();
+    expect((await admin.evaluate(() => navigator.clipboard.readText())) === url, "The copied link differs from the shown one");
+    await fits(admin, "reset-inbox");
 
     const phone = await (await browser.newContext({ locale: "en-US" })).newPage();
     phone.setDefaultTimeout(10_000);
@@ -61,6 +75,10 @@ async function run() {
     await phone.getByLabel("Password").fill("sambal matah enak sekali 2026");
     await phone.getByRole("button", { name: "Sign in", exact: true }).click();
     await phone.getByText("Ready for your first batch?").waitFor();
+    // Using the link closed the request.
+    await nav(admin, "Settings");
+    await nav(admin, "Home");
+    await admin.getByRole("heading", { name: "Password reset requests" }).waitFor({ state: "detached" });
     // The reset signed the old device out.
     await bima.reload({ waitUntil: "networkidle" });
     await bima.getByRole("heading", { name: "Sign in to Sorot" }).waitFor();

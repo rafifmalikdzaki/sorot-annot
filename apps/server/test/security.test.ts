@@ -36,7 +36,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     });
 
   it("answers no data route without a session", async () => {
-    const open = new Set(["/api/health", "/api/auth/me", "/api/auth/logout"]);
+    const open = new Set(["/api/health", "/api/auth/me", "/api/auth/logout", "/api/auth/request-reset"]);
     const refused: string[] = [];
     for (const r of srv.app.routes) {
       if (r.method === "ALL" || !r.path.startsWith("/api/") || open.has(r.path)) continue;
@@ -143,6 +143,37 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     const login = (password: string) => post("/api/auth/login", { username: "rina@uji.test", password });
     expect((await login("kopi tubruk malang pagi 2026")).status).toBe(401);
     expect((await login("sambal matah enak sekali 2026")).status).toBe(200);
+  });
+
+  it("sends a reset request only to people who may act on it, and tells the sender nothing", async () => {
+    const lead = await srv.member(pid, "organizer", "ketua@uji.test");
+    const rina = await srv.member(pid, "reviewer", "rina@uji.test");
+    const ask = (email: string) => post("/api/auth/request-reset", { email });
+    const stranger = await (await ask("asing@uji.test")).text();
+    expect(await (await ask("Rina@uji.test")).text()).toBe(stranger);
+    await ask("ketua@uji.test");
+    const waiting = async (by: TestUser) => {
+      const res = await by.call("GET", `/api/projects/${pid}/people`);
+      return (res.body.people as { email: string; resetRequest: unknown }[]).filter((p) => p.resetRequest).map((p) => p.email).sort();
+    };
+    await expect.poll(() => waiting(admin)).toEqual(["ketua@uji.test", "rina@uji.test"]);
+    expect(await waiting(lead)).toEqual(["rina@uji.test"]);
+    expect((await rina.call("GET", `/api/projects/${pid}/people`)).status).toBe(403);
+
+    const dismiss = (by: TestUser, id: string) => by.call("DELETE", `/api/projects/${pid}/people/${id}/reset-request`);
+    expect((await dismiss(rina, rina.id)).status).toBe(403);
+    expect((await dismiss(lead, lead.id)).status).toBe(403);
+    expect((await dismiss(admin, lead.id)).status).toBe(200);
+    expect(await waiting(admin)).toEqual(["rina@uji.test"]);
+
+    // Using the link closes the request.
+    const url = (await lead.call("POST", `/api/projects/${pid}/people/${rina.id}/reset-link`)).body.url as string;
+    await post("/api/auth/reset-password", { token: decodeURIComponent(url.split("#token=")[1]!), password: "sambal matah" });
+    expect(await waiting(lead)).toEqual([]);
+
+    let last = 200;
+    for (let i = 0; i < 10; i += 1) last = (await ask("asing@uji.test")).status;
+    expect(last).toBe(429);
   });
 
   it("changes your own password only with the current one", async () => {

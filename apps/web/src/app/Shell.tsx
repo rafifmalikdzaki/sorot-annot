@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Role } from "@sorot/core";
 import { useAppStore, useIsVerifyProject, type RouteKey } from "./store";
@@ -81,6 +81,13 @@ export function Shell({ children }: { children: ReactNode }) {
   const { role, setRole, route, setRoute, store, actorName, setActorName } =
     useAppStore();
   const [menuOpen, setMenuOpen] = useState(false);
+  const { people, loadPeople, activeProjectId } = useAppStore();
+  const resetRequests = people.filter((p) => p.resetRequest).length;
+  useEffect(() => {
+    void loadPeople();
+    const timer = setInterval(() => void loadPeople(), 60_000);
+    return () => clearInterval(timer);
+  }, [loadPeople, activeProjectId, role, route]);
 
   const isVerify = useIsVerifyProject();
   const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role];
@@ -130,6 +137,11 @@ export function Shell({ children }: { children: ReactNode }) {
                 }}
               >
                 {t(ROUTE_LABEL_KEY[r])}
+                {r === "home" && resetRequests > 0 && (
+                  <span className="sorot-count" aria-label={t("settings:resetRequests")}>
+                    {resetRequests}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -40,5 +40,12 @@
   "resetHint": "Ada yang lupa kata sandi? Kirim link sekali pakai. Mereka sendiri yang membuat kata sandi barunya.",
   "resetPassword": "Buat link reset",
   "resetReady": "Kirim hanya ke {name}. Berlaku sekali, selama 24 jam. Kata sandi lama tetap berlaku sampai link dipakai.",
-  "resetFailed": "Link gagal dibuat. Coba lagi."
+  "resetFailed": "Link gagal dibuat. Coba lagi.",
+  "resetRequests": "Permintaan reset kata sandi",
+  "askedAt": "Diminta {time}.",
+  "linkExists": "Link sudah pernah dibuat. Link baru akan membatalkannya.",
+  "dismiss": "Abaikan",
+  "copyLink": "Salin link",
+  "copied": "Link tersalin.",
+  "copyFailed": "Gagal menyalin. Pilih link lalu salin manual."
 }

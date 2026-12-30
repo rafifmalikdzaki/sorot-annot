@@ -4,6 +4,7 @@ import { Shell } from "./Shell";
 import { useAppStore, useIsVerifyProject } from "./store";
 import { WelcomeScreen } from "../features/auth/WelcomeScreen";
 import { VerifyDecisions } from "../features/verify/VerifyDecisions";
+import { ResetInbox } from "../features/settings/PeoplePanel";
 import { VerifyHome, VerifyItems, VerifyResults } from "../features/verify/VerifyOverview";
 import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
 
@@ -43,6 +44,7 @@ export function App() {
   return (
     <Shell>
       <Suspense fallback={<p style={{ fontWeight: 600 }}>{t("common:loading")}</p>}>
+      {route === "home" && <ResetInbox />}
       {route === "home" && (isVerify ? <VerifyHome key={activeProjectId} /> : <HomeScreen />)}
       {route === "data" && (isVerify ? <VerifyItems key={activeProjectId} /> : <DataScreen />)}
       {route === "work" && (isVerify ? <VerifyWorkbench key={activeProjectId} /> : <TextWorkbench />)}

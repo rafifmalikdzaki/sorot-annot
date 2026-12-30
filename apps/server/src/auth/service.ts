@@ -597,7 +597,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
     },
 
     /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */
-    async allowTry(kind: "2fa" | "pwchange", userId: string): Promise<boolean> {
+    async allowTry(kind: "2fa" | "pwchange" | "resetreq", who: string): Promise<boolean> {
       const now = Date.now();
       const row = await db.get<{ count: number }>(
         `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
@@ -606,7 +606,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
            window_start = CASE WHEN rate_counters.window_start < ? THEN excluded.window_start ELSE rate_counters.window_start END
          RETURNING count`,
         [
-          `${kind}:${userId}`,
+          `${kind}:${who}`,
           new Date(now).toISOString(),
           new Date(now - TRY_WINDOW_MS).toISOString(),
           new Date(now - TRY_WINDOW_MS).toISOString()
@@ -646,6 +646,41 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return false;
     },
 
+    /** Leaves a note for whoever may reset this account. Says nothing about whether it exists. */
+    async requestPasswordReset(email: string): Promise<void> {
+      const name = email.trim().toLowerCase();
+      const user = await db.get<{ id: string }>(
+        "SELECT id FROM users WHERE (username = ? OR email = ?) AND active = 1",
+        [name, name]
+      );
+      if (!user) return;
+      await db.run(
+        "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [`resetreq:${user.id}`, new Date().toISOString()]
+      );
+    },
+
+    async dismissResetRequest(userId: string): Promise<void> {
+      await db.run("DELETE FROM auth_meta WHERE key = ?", [`resetreq:${userId}`]);
+    },
+
+    /** Open requests by user, and whether a link that still works was already made for them. */
+    async resetRequests(): Promise<Map<string, { at: string; linkCreated: boolean }>> {
+      const rows = await db.all<{ key: string; value: string }>(
+        "SELECT key, value FROM auth_meta WHERE key LIKE 'resetreq:%' OR key LIKE 'pwreset:%'"
+      );
+      const values = new Map(rows.map((r) => [r.key, r.value]));
+      const now = new Date().toISOString();
+      const open = new Map<string, { at: string; linkCreated: boolean }>();
+      for (const [key, at] of values) {
+        if (!key.startsWith("resetreq:")) continue;
+        const userId = key.slice("resetreq:".length);
+        const link = values.get(`pwreset:${userId}`);
+        open.set(userId, { at, linkCreated: !!link && (JSON.parse(link) as { expiresAt: string }).expiresAt > now });
+      }
+      return open;
+    },
+
     /** A one-time link to choose a new password. A newer link replaces the older one. */
     async createPasswordReset(userId: string): Promise<{ url: string; expiresAt: string }> {
       const token = `${userId}.${randomBytes(24).toString("base64url")}`;
@@ -677,6 +712,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         const used = (yield q.run("DELETE FROM auth_meta WHERE key = ? AND value = ?", [key, meta.value])) as { changes: number };
         if (used.changes !== 1) return false;
         yield q.run("UPDATE users SET password_hash = ? WHERE id = ?", [pwHash, userId]);
+        yield q.run("DELETE FROM auth_meta WHERE key = ?", [`resetreq:${userId}`]);
         yield q.run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [new Date().toISOString(), userId]);
         yield q.run("DELETE FROM rate_counters WHERE key = ?", [`pwfail:${hashToken(user.username ?? "")}`]);
         return true;
@@ -705,6 +741,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       const policy = validatePasswordPolicy(next, user.username ?? "");
       if (!policy.ok) return { ok: false, code: policy.code ?? "invalid_password" };
       await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPasswordScrypt(next), user.id]);
+      await this.dismissResetRequest(user.id);
       await this.revokeOtherSessions(user.id, session.id);
       return { ok: true };
     },

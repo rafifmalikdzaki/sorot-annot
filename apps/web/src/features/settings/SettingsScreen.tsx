@@ -296,7 +296,7 @@ export function SettingsScreen() {
         </Card>
       )}
 
-      {tab === "team" && store.capabilities.auth && activeProjectId && <PeoplePanel projectId={activeProjectId} />}
+      {tab === "team" && store.capabilities.auth && activeProjectId && <PeoplePanel />}
       {tab === "team" && store.capabilities.auth && activeProjectId && (
         <Card>
           <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>

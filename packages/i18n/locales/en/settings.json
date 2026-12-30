@@ -40,5 +40,12 @@
   "resetHint": "Forgot a password? Send that person a one-time link. They choose the new password themselves.",
   "resetPassword": "Create reset link",
   "resetReady": "Send this only to {name}. It works once, for 24 hours. Their old password still works until they use it.",
-  "resetFailed": "Couldn't create the link. Try again."
+  "resetFailed": "Couldn't create the link. Try again.",
+  "resetRequests": "Password reset requests",
+  "askedAt": "Asked {time}.",
+  "linkExists": "A link was already created. A new one cancels it.",
+  "dismiss": "Dismiss",
+  "copyLink": "Copy link",
+  "copied": "Link copied.",
+  "copyFailed": "Couldn't copy. Select the link and copy it."
 }

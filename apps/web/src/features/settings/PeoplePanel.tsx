@@ -1,62 +1,114 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createAuthClient, type Person } from "@sorot/store-server";
+import { formatTime } from "../auth/LoginAndActivity";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 
-/** Who is on the project, with a one-time reset link for anyone who forgot their password. */
-export function PeoplePanel({ projectId }: { projectId: string }) {
+function PersonRow({ person }: { person: Person }) {
   const { t } = useTranslation();
-  const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
-  const [people, setPeople] = useState<Person[]>([]);
-  const [link, setLink] = useState<{ userId: string; url: string | null } | null>(null);
+  const { apiBaseUrl, activeProjectId, loadPeople } = useAppStore();
+  const [url, setUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const request = person.resetRequest;
 
-  useEffect(() => {
-    void createAuthClient(apiBaseUrl)
-      .listPeople(projectId)
-      .then((res) => {
-        if (res.ok) setPeople(res.data.people);
-      });
-  }, [apiBaseUrl, projectId]);
-
-  const reset = async (userId: string) => {
-    const res = await createAuthClient(apiBaseUrl).createResetLink(projectId, userId);
-    setLink({ userId, url: res.data.url ?? null });
+  const createLink = async () => {
+    setMessage(null);
+    const res = await createAuthClient(apiBaseUrl).createResetLink(activeProjectId!, person.id);
+    setUrl(res.data.url ?? null);
+    if (!res.data.url) setMessage(t("settings:resetFailed"));
+  };
+  const dismiss = async () => {
+    await createAuthClient(apiBaseUrl).dismissResetRequest(activeProjectId!, person.id);
+    await loadPeople();
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url!);
+      setMessage(t("settings:copied"));
+    } catch {
+      setMessage(t("settings:copyFailed"));
+    }
   };
 
+  return (
+    <li style={{ padding: "10px 0", borderTop: "1px solid var(--sorot-border)", overflowWrap: "anywhere" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+        <div>
+          <strong>{person.name}</strong>
+          <p style={{ fontSize: "13px" }}>
+            {t(`common:roles.${person.role}`)}
+            {person.email && person.email !== person.name && `, ${person.email}`}
+          </p>
+          {request && (
+            <p style={{ fontSize: "13px", fontWeight: 600 }}>
+              {t("settings:askedAt", { time: formatTime(request.at) })}
+              {request.linkCreated && !url && ` ${t("settings:linkExists")}`}
+            </p>
+          )}
+        </div>
+        {person.mayReset && (
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <Button variant={request ? "primary" : "default"} onClick={() => void createLink()}>
+              {t("settings:resetPassword")}
+            </Button>
+            {request && <Button onClick={() => void dismiss()}>{t("settings:dismiss")}</Button>}
+          </div>
+        )}
+      </div>
+      {url && (
+        <div style={{ marginTop: "8px", fontSize: "13px" }}>
+          <p>{t("settings:resetReady", { name: person.name })}</p>
+          <code data-testid="reset-url" style={{ display: "block", margin: "6px 0" }}>
+            {url}
+          </code>
+          <Button onClick={() => void copy()}>{t("settings:copyLink")}</Button>
+        </div>
+      )}
+      {message && (
+        <p role="status" style={{ marginTop: "6px", fontSize: "13px", fontWeight: 600 }}>
+          {message}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function PeopleList({ people }: { people: Person[] }) {
+  return (
+    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      {people.map((p) => (
+        <PersonRow key={p.id} person={p} />
+      ))}
+    </ul>
+  );
+}
+
+/** Who is on the project, with a one-time reset link for anyone who forgot their password. */
+export function PeoplePanel() {
+  const { t } = useTranslation();
+  const people = useAppStore((s) => s.people);
   return (
     <Card>
       <h2 style={{ fontSize: "17px", marginBottom: "4px" }}>{t("settings:people")}</h2>
       <p style={{ fontSize: "13px", marginBottom: "8px" }}>{t("settings:resetHint")}</p>
       {people.length === 0 && <p>{t("settings:peopleEmpty")}</p>}
-      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-        {people.map((p) => (
-          <li key={p.id} style={{ padding: "10px 0", borderTop: "1px solid var(--sorot-border)", overflowWrap: "anywhere" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <div>
-                <strong>{p.name}</strong>
-                <p style={{ fontSize: "13px" }}>
-                  {t(`common:roles.${p.role}`)}
-                  {p.email && p.email !== p.name && `, ${p.email}`}
-                </p>
-              </div>
-              {p.mayReset && <Button onClick={() => void reset(p.id)}>{t("settings:resetPassword")}</Button>}
-            </div>
-            {link?.userId === p.id && (
-              <div role="status" style={{ marginTop: "8px", fontSize: "13px" }}>
-                {link.url ? (
-                  <>
-                    <p>{t("settings:resetReady", { name: p.name })}</p>
-                    <code data-testid="reset-url">{link.url}</code>
-                  </>
-                ) : (
-                  t("settings:resetFailed")
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      <PeopleList people={people} />
     </Card>
+  );
+}
+
+/** Password reset requests waiting for this organizer or admin. Shown only when there are some. */
+export function ResetInbox() {
+  const { t } = useTranslation();
+  const waiting = useAppStore((s) => s.people).filter((p) => p.resetRequest);
+  if (waiting.length === 0) return null;
+  return (
+    <div style={{ marginBottom: "16px" }}>
+      <Card>
+        <h2 style={{ fontSize: "18px", marginBottom: "8px" }}>{t("settings:resetRequests")}</h2>
+        <PeopleList people={waiting} />
+      </Card>
+    </div>
   );
 }

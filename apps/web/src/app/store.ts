@@ -18,7 +18,7 @@ import {
   type Thread,
   type Workspace
 } from "@sorot/core";
-import { createAuthClient, createServerStore, type AuthMeResponse } from "@sorot/store-server";
+import { createAuthClient, type Person, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
 
@@ -70,6 +70,9 @@ export interface AppState {
   completeTour: () => void;
   resetTour: () => void;
   hydrate: () => Promise<void>;
+  /** People on the active project, for organizers and admins. Includes open password reset requests. */
+  people: Person[];
+  loadPeople: () => Promise<void>;
   refreshAuth: (early?: Awaited<ReturnType<ReturnType<typeof createAuthClient>["me"]>>) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input: {
@@ -153,6 +156,7 @@ function makeHash(text: string): string {
 }
 
 const SIGNED_OUT = {
+  people: [],
   projects: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
   guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: [], ready: true
 } satisfies Partial<AppState>;
@@ -225,6 +229,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetTour() {
     writeStorage(TOUR_KEY, "0");
     set({ tourCompleted: false, route: "tour" });
+  },
+
+  people: [],
+  async loadPeople() {
+    const { apiBaseUrl, activeProjectId, role, store } = get();
+    if (!store.capabilities.auth || !activeProjectId || !["admin", "organizer"].includes(role)) return;
+    const res = await createAuthClient(apiBaseUrl).listPeople(activeProjectId);
+    if (res.ok && get().activeProjectId === activeProjectId) set({ people: res.data.people });
   },
 
   async refreshAuth(early) {

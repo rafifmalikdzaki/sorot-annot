@@ -368,6 +368,18 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return c.json({ ok: true });
   });
 
+  app.post("/api/auth/request-reset", async (c) => {
+    const body = (await c.req.json()) as { email?: string };
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    if (!(await auth.allowTry("resetreq", ip))) return c.json({ error: "too_many_requests" }, 429);
+    // Answered before the lookup finishes, so the reply never reveals who has an account.
+    const saving = auth
+      .requestPasswordReset(String(body.email ?? ""))
+      .catch((err: unknown) => console.error("Password reset request failed:", err));
+    if (opts.waitUntil) opts.waitUntil(saving);
+    return c.json({ ok: true });
+  });
+
   app.post("/api/auth/redeem", async (c) => {
     const body = (await c.req.json()) as {
       token?: string;
@@ -610,28 +622,47 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!guard.ok) return guard.response;
     const { user } = guard;
     const names = await memberNames(db);
+    const requests = await auth.resetRequests();
     return c.json({
-      people: (await projectPeople(projectId)).map((p) => ({
-        id: p.id,
-        name: names.get(p.id) ?? p.username,
-        email: p.username,
-        role: p.role,
-        mayReset: user !== null && mayReset(user, p)
-      }))
+      people: (await projectPeople(projectId)).map((p) => {
+        const allowed = user !== null && mayReset(user, p);
+        return {
+          id: p.id,
+          name: names.get(p.id) ?? p.username,
+          email: p.username,
+          role: p.role,
+          mayReset: allowed,
+          resetRequest: allowed ? (requests.get(p.id) ?? null) : null
+        };
+      })
     });
   });
 
-  app.post("/api/projects/:id/people/:uid/reset-link", async (c) => {
-    const projectId = c.req.param("id");
+  async function resetTarget(c: Context) {
+    const projectId = c.req.param("id") ?? "";
     const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
-    if (!guard.ok) return guard.response;
-    if (!guard.user) return c.json({ error: "unauthenticated" }, 401);
+    if (!guard.ok) return guard;
+    if (!guard.user) return { ok: false as const, response: c.json({ error: "unauthenticated" }, 401) };
     const target = (await projectPeople(projectId)).find((p) => p.id === c.req.param("uid"));
-    if (!target) return c.json({ error: "not_found" }, 404);
-    if (!mayReset(guard.user, target)) return c.json({ error: "forbidden" }, 403);
-    const link = await auth.createPasswordReset(target.id);
-    await accountEvent(guard.user, "password.reset_link_created", true, guard.session?.id ?? null, target.id);
+    if (!target) return { ok: false as const, response: c.json({ error: "not_found" }, 404) };
+    if (!mayReset(guard.user, target)) return { ok: false as const, response: c.json({ error: "forbidden" }, 403) };
+    return { ok: true as const, user: guard.user, sessionId: guard.session?.id ?? null, target };
+  }
+
+  app.post("/api/projects/:id/people/:uid/reset-link", async (c) => {
+    const r = await resetTarget(c);
+    if (!r.ok) return r.response;
+    const link = await auth.createPasswordReset(r.target.id);
+    await accountEvent(r.user, "password.reset_link_created", true, r.sessionId, r.target.id);
     return c.json(link);
+  });
+
+  app.delete("/api/projects/:id/people/:uid/reset-request", async (c) => {
+    const r = await resetTarget(c);
+    if (!r.ok) return r.response;
+    await auth.dismissResetRequest(r.target.id);
+    await accountEvent(r.user, "password.reset_request_dismissed", true, r.sessionId, r.target.id);
+    return c.json({ ok: true });
   });
 
   app.post("/api/auth/reauth", async (c) => {

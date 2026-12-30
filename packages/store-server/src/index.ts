@@ -205,6 +205,8 @@ export interface Person {
   email: string | null;
   role: "admin" | "organizer" | "annotator" | "reviewer";
   mayReset: boolean;
+  /** Set only for people this viewer may reset. */
+  resetRequest: { at: string; linkCreated: boolean } | null;
 }
 
 export interface AuthMeResponse {
@@ -295,6 +297,13 @@ export function createAuthClient(
       call<{ error?: string }>("/api/auth/password", { method: "POST", body: JSON.stringify(body) }),
     resetPassword: (body: { token: string; password: string }) =>
       call<{ error?: string }>("/api/auth/reset-password", { method: "POST", body: JSON.stringify(body) }),
+    requestReset: (body: { email: string }) =>
+      call<{ error?: string }>("/api/auth/request-reset", { method: "POST", body: JSON.stringify(body) }),
+    dismissResetRequest: (projectId: string, userId: string) =>
+      call<{ error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-request`,
+        { method: "DELETE" }
+      ),
     listPeople: (projectId: string) =>
       call<{ people: Person[] }>(`/api/projects/${encodeURIComponent(projectId)}/people`),
     createResetLink: (projectId: string, userId: string) =>
