@@ -1,11 +1,18 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Role } from "@sorot/core";
-import { useAppStore, type RouteKey } from "./store";
+import { useAppStore, useIsVerifyProject, type RouteKey } from "./store";
 
 const NAV_BY_ROLE: Record<Role, RouteKey[]> = {
   annotator: ["home", "work"],
   reviewer: ["home", "review", "results"],
+  organizer: ["home", "data", "work", "review", "results", "settings"],
+  admin: ["home", "data", "work", "review", "results", "settings"]
+};
+
+const VERIFY_NAV_BY_ROLE: Record<Role, RouteKey[]> = {
+  annotator: ["home", "work"],
+  reviewer: ["home", "work", "review", "results"],
   organizer: ["home", "data", "work", "review", "results", "settings"],
   admin: ["home", "data", "work", "review", "results", "settings"]
 };
@@ -29,7 +36,8 @@ export function Shell({ children }: { children: ReactNode }) {
     useAppStore();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const visibleRoutes = NAV_BY_ROLE[role];
+  const isVerify = useIsVerifyProject();
+  const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role];
 
   const handleLang = (next: "id" | "en") => {
     setLocale(next);
@@ -128,7 +136,7 @@ export function Shell({ children }: { children: ReactNode }) {
             {t("nav:account")}
           </button>
 
-          <label style={{ fontSize: "12px", fontWeight: 600, marginTop: "6px" }}>
+          {!store.capabilities.auth && <label style={{ fontSize: "12px", fontWeight: 600, marginTop: "6px" }}>
             {t("nav:viewAs")}
             <select
               value={role}
@@ -141,7 +149,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <option value="organizer">{t("common:roles.organizer")}</option>
               <option value="admin">{t("common:roles.admin")}</option>
             </select>
-          </label>
+          </label>}
 
           {!store.capabilities.auth && (
             <label style={{ fontSize: "12px", fontWeight: 600 }}>

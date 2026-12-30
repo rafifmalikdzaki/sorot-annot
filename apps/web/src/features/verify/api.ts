@@ -1,0 +1,104 @@
+import type { Item, PiiAnswer, PiiEntity } from "@sorot/core";
+import { useAppStore } from "../../app/store";
+
+export type RowState = "open" | "decision" | "verified";
+
+export interface Task {
+  item: Item;
+  parentId: string | null;
+  saved: { answer: PiiAnswer; submitted: boolean } | null;
+  returnedReason: string | null;
+}
+
+export interface DecisionTask {
+  item: Item;
+  answers: Array<{ id: string; name: string; answer: PiiAnswer }>;
+}
+
+export interface Summary {
+  total: number;
+  open: number;
+  decision: number;
+  verified: number;
+  test: { total: number; verified: number };
+  mine: number;
+  people: Array<{ id: string; name: string; n: number }>;
+}
+
+export interface Votes {
+  yes: number;
+  no: number;
+  split: number;
+}
+
+export interface Agreement {
+  pairs: number;
+  enough: boolean;
+  minPairs: number;
+  exactSpans: number | null;
+  spanF1: number | null;
+  mask: Votes;
+  sentence: Votes;
+}
+
+export interface RowSummary {
+  id: string;
+  externalId: string | null;
+  split: string;
+  text: string;
+  state: RowState;
+}
+
+/** The server answered and refused; retrying the same request will not help. */
+export class VerifyError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export function verifyUrl(path: string): string {
+  const { apiBaseUrl, activeProjectId } = useAppStore.getState();
+  return `${apiBaseUrl}/api/verify/${activeProjectId}${path}`;
+}
+
+export async function verifyCall<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(verifyUrl(path), {
+    credentials: "include",
+    ...(body === undefined
+      ? {}
+      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (res.status >= 500) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new VerifyError(data.error ?? "unknown");
+  return data as T;
+}
+
+const KNOWN_ERRORS = new Set([
+  "changed_elsewhere",
+  "already_decided",
+  "comment_required",
+  "incomplete_answer",
+  "self_review",
+  "not_assigned"
+]);
+
+export function errorKey(err: unknown): string {
+  return `verify:errors.${err instanceof VerifyError && KNOWN_ERRORS.has(err.code) ? err.code : "unknown"}`;
+}
+
+export function itemText(item: Item): string {
+  return String(item.content.text ?? "");
+}
+
+export function itemEntities(item: Item): PiiEntity[] {
+  return ((item.content.entities as PiiEntity[] | undefined) ?? []).map(({ start, end, label, text, action }) => ({
+    start,
+    end,
+    label,
+    text,
+    action
+  }));
+}

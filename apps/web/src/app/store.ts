@@ -20,7 +20,7 @@ import {
 } from "@sorot/core";
 import { createBrowserStore } from "@sorot/store-browser";
 import { createAuthClient, createServerStore, type AuthMeResponse } from "@sorot/store-server";
-import { instantiateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
+import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
 
 export type RouteKey =
@@ -86,7 +86,7 @@ export interface AppState {
   saveThread: (thread: Thread) => Promise<void>;
   saveNewLabelSet: (labels: Label[], sampleFields: SampleField[]) => Promise<void>;
   saveNewGuideline: (markdown: string) => Promise<void>;
-  saveTemplate: (tpl: ProjectTemplate) => void;
+  saveTemplate: (tpl: ProjectTemplate) => Promise<void>;
   appendSampleFieldRevision: (rev: SampleFieldRevision) => Promise<void>;
   mergeBundleData: (data: {
     items: Item[];
@@ -292,7 +292,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async selectProject(projectId) {
-    const { store } = get();
+    const { store, projects, templates } = get();
+    const project = projects.find((p) => p.id === projectId) ?? (await store.getProject(projectId));
+    if (project?.template !== undefined) {
+      const checked = validateTemplate(project.template);
+      if (checked.ok) set({ templates: { ...templates, [projectId]: checked.value } });
+    }
+    if (project?.workflow === "pii_verify") {
+      // Too many rows to load at once: the verification screens page through the server instead.
+      const [labelSets, guidelines, members] = await Promise.all([
+        store.listLabelSetVersions(projectId),
+        store.listGuidelineVersions(projectId),
+        store.listMembers(projectId)
+      ]);
+      set({
+        activeProjectId: projectId, labelSets, guidelines, members,
+        items: [], revisions: [], decisions: [], threads: [], sampleFieldRevisions: [], recipes: [], quarantineRows: []
+      });
+      return;
+    }
     const [items, revisions, decisions, threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] =
       await Promise.all([
         store.listItems(projectId),
@@ -339,6 +357,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeLabelSetVersion: 1,
       activeGuidelineVersion: 1,
       templateVersion: 1,
+      template: tpl,
       createdAt: now,
       archivedAt: null
     };
@@ -545,9 +564,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ guidelines: await store.listGuidelineVersions(activeProjectId) });
   },
 
-  saveTemplate(tpl) {
-    const { activeProjectId, templates } = get();
+  async saveTemplate(tpl) {
+    const { store, projects, activeProjectId, templates } = get();
     if (!activeProjectId) return;
+    const proj = projects.find((p) => p.id === activeProjectId);
+    if (proj) {
+      const updated = { ...proj, template: tpl };
+      await store.putProject(updated);
+      set({ projects: projects.map((p) => (p.id === activeProjectId ? updated : p)) });
+    }
     const next = { ...templates, [activeProjectId]: tpl };
     writeStorage(TPL_KEY, JSON.stringify(next));
     set({ templates: next });
@@ -595,3 +620,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { addedItems: newItems.length, addedRevisions };
   }
 }));
+
+export function useIsVerifyProject(): boolean {
+  return useAppStore(
+    (s) => s.store.capabilities.auth && s.projects.find((p) => p.id === s.activeProjectId)?.workflow === "pii_verify"
+  );
+}

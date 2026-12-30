@@ -1,0 +1,341 @@
+import { useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { buildMaskedText, codePointLength, entitiesKey, toCodePoints, type Item, type PiiAnswer, type PiiEntity } from "@sorot/core";
+import { useAppStore } from "../../app/store";
+import { Badge, Button, Card } from "../../ui/primitives";
+import { itemEntities, itemText } from "./api";
+import { nudge, placeMark, touchedMark, trimRange, type TextRange } from "./spans";
+
+/** Offset, in characters, of a DOM position inside the sentence. */
+function charOffset(node: Node, offset: number): number | null {
+  const el = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>("[data-start]");
+  if (!el) return null;
+  const before = node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "").slice(0, offset) : offset > 0 ? (el.textContent ?? "") : "";
+  return Number(el.dataset.start) + codePointLength(before);
+}
+
+export function PiiEditor({
+  item,
+  value,
+  onChange
+}: {
+  item: Item;
+  value: PiiAnswer;
+  onChange: (next: PiiAnswer) => void;
+}) {
+  const { t } = useTranslation();
+  const labelSets = useAppStore((s) => s.labelSets);
+  const text = itemText(item);
+  const original = useMemo(() => itemEntities(item), [item]);
+  const chars = useMemo(() => toCodePoints(text), [text]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [pending, setPending] = useState<TextRange | null>(null);
+  const [query, setQuery] = useState("");
+  const box = useRef<HTMLParagraphElement>(null);
+
+  const labels = (labelSets[labelSets.length - 1]?.labels ?? []).filter((l) => !l.archived);
+  const colors = new Map(labels.map((l) => [l.name, l.color]));
+  const { entities } = value;
+  const current = selected === null ? undefined : entities[selected];
+  const changed = entitiesKey(original) !== entitiesKey(entities);
+
+  const setEntities = (next: PiiEntity[]) => {
+    const isChanged = entitiesKey(original) !== entitiesKey(next);
+    onChange({ ...value, entities: next, maskOk: isChanged ? false : changed ? null : value.maskOk });
+  };
+  const close = () => {
+    setSelected(null);
+    setPending(null);
+    setQuery("");
+  };
+
+  const handleSelect = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return;
+    if (!box.current?.contains(sel.anchorNode) || !box.current.contains(sel.focusNode)) return;
+    const a = charOffset(sel.anchorNode, sel.anchorOffset);
+    const b = charOffset(sel.focusNode, sel.focusOffset);
+    if (a === null || b === null) return;
+    const range = trimRange(text, { start: Math.min(a, b), end: Math.max(a, b) });
+    if (!range) return;
+    sel.removeAllRanges();
+    const touched = touchedMark(entities, range);
+    if (touched !== null) {
+      const mark = entities[touched]!;
+      const next = placeMark(text, entities, range, mark.label, mark.action, touched);
+      setEntities(next);
+      setPending(null);
+      setSelected(next.findIndex((e) => e.start === range.start));
+    } else {
+      setSelected(null);
+      setPending(range);
+    }
+  };
+
+  const pickLabel = (label: string) => {
+    const range = pending ?? current;
+    if (!range) return;
+    const next = placeMark(
+      text,
+      entities,
+      { start: range.start, end: range.end },
+      label,
+      current?.action ?? "mask",
+      pending ? null : selected
+    );
+    setEntities(next);
+    close();
+  };
+
+  const parts: Array<{ start: number; end: number; index: number | null }> = [];
+  let cursor = 0;
+  entities.forEach((e, index) => {
+    if (e.start > cursor) parts.push({ start: cursor, end: e.start, index: null });
+    parts.push({ start: e.start, end: e.end, index });
+    cursor = e.end;
+  });
+  if (cursor < chars.length) parts.push({ start: cursor, end: chars.length, index: null });
+
+  const hints = (item.content.hard_negatives as Array<{ value: string; kind: string }> | undefined) ?? [];
+  const found = labels.filter((l) => l.name.toLowerCase().replaceAll("_", " ").includes(query.trim().toLowerCase().replaceAll("_", " ")));
+  const move = (edge: "start" | "end", by: 1 | -1) => {
+    if (selected === null) return;
+    const next = nudge(text, entities, selected, edge, by);
+    if (next) setEntities(next);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "8px" }}>
+          <p style={{ fontSize: "14px" }}>{t("verify:selectHint")}</p>
+          {changed && (
+            <Button
+              onClick={() => {
+                setEntities(original);
+                close();
+              }}
+            >
+              {t("verify:reset")}
+            </Button>
+          )}
+        </div>
+        <p
+          ref={box}
+          aria-label={t("verify:sentence")}
+          data-testid="pii-sentence"
+          onMouseUp={handleSelect}
+          onTouchEnd={handleSelect}
+          style={{ fontSize: "20px", lineHeight: 2, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+        >
+          {parts.map((p) => {
+            const content = chars.slice(p.start, p.end).join("");
+            if (p.index === null) {
+              return (
+                <span key={p.start} data-start={p.start}>
+                  {content}
+                </span>
+              );
+            }
+            const e = entities[p.index]!;
+            const index = p.index;
+            const open = () => {
+              if (window.getSelection()?.isCollapsed === false) return;
+              setPending(null);
+              setQuery("");
+              setSelected(index);
+            };
+            return (
+              <mark
+                key={p.start}
+                role="button"
+                tabIndex={0}
+                data-start={p.start}
+                data-label={e.label}
+                aria-label={`${content}, ${e.label}, ${t(`verify:${e.action}`)}`}
+                aria-pressed={selected === index}
+                className={`sorot-pii-mark${e.action === "keep" ? " sorot-pii-keep" : ""}`}
+                style={{ "--mark": colors.get(e.label) ?? "var(--sorot-active)" } as React.CSSProperties}
+                onClick={open}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    open();
+                  }
+                }}
+              >
+                {content}
+              </mark>
+            );
+          })}
+        </p>
+        {hints.length > 0 && (
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginTop: "10px", fontSize: "13px" }}>
+            <span>{t("verify:hints")}</span>
+            {hints.map((h, i) => (
+              <Badge key={i}>{`${h.value} (${h.kind})`}</Badge>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {(pending || current) && (
+        <Card style={{ background: "var(--sorot-paper)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "center", marginBottom: "10px" }}>
+            <strong style={{ overflowWrap: "anywhere" }}>
+              {pending
+                ? t("verify:newMark", { text: chars.slice(pending.start, pending.end).join("") })
+                : t("verify:editMark", { text: current!.text })}
+            </strong>
+            <Button onClick={close}>{t("verify:close")}</Button>
+          </div>
+          {current && !pending && (
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>
+              {(["mask", "keep"] as const).map((action) => (
+                <Button
+                  key={action}
+                  variant={current.action === action ? "primary" : "default"}
+                  aria-pressed={current.action === action}
+                  onClick={() => setEntities(entities.map((e, i) => (i === selected ? { ...e, action } : e)))}
+                >
+                  {t(`verify:${action}`)}
+                </Button>
+              ))}
+              {(["start", "end"] as const).map((edge) => (
+                <span key={edge} style={{ display: "inline-flex", gap: "4px", alignItems: "center", fontSize: "13px" }}>
+                  {t(`verify:${edge}`)}
+                  <Button aria-label={t(`verify:${edge}Back`)} onClick={() => move(edge, -1)}>
+                    ←
+                  </Button>
+                  <Button aria-label={t(`verify:${edge}Forward`)} onClick={() => move(edge, 1)}>
+                    →
+                  </Button>
+                </span>
+              ))}
+              <Button
+                onClick={() => {
+                  setEntities(entities.filter((_, i) => i !== selected));
+                  close();
+                }}
+              >
+                {t("verify:remove")}
+              </Button>
+            </div>
+          )}
+          <input
+            className="sorot-input"
+            autoFocus={pending !== null}
+            placeholder={t("verify:findLabel")}
+            aria-label={t("verify:findLabel")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && found[0] && query.trim()) {
+                e.preventDefault();
+                pickLabel(found[0].name);
+              }
+              if (e.key === "Escape") close();
+            }}
+          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px", maxHeight: "190px", overflowY: "auto" }}>
+            {found.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                className="sorot-pii-label"
+                aria-pressed={!pending && current?.label === l.name}
+                style={{ background: l.color }}
+                onClick={() => pickLabel(l.name)}
+              >
+                {l.name}
+              </button>
+            ))}
+            {found.length === 0 && <span style={{ fontSize: "14px" }}>{t("verify:noLabel")}</span>}
+          </div>
+        </Card>
+      )}
+
+      <Card style={{ background: "var(--sorot-paper)" }}>
+        <h2 style={{ fontSize: "15px", marginBottom: "6px" }}>{t("verify:preview")}</h2>
+        <p data-testid="pii-preview" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {buildMaskedText(text, entities)}
+        </p>
+      </Card>
+    </div>
+  );
+}
+
+function YesNo({
+  legend,
+  value,
+  onChange,
+  locked
+}: {
+  legend: string;
+  value: boolean | null;
+  onChange: (v: boolean) => void;
+  locked?: string | undefined;
+}) {
+  const { t } = useTranslation();
+  return (
+    <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+      <legend style={{ fontWeight: 600, marginBottom: "6px" }}>{legend}</legend>
+      {locked ? (
+        <p style={{ fontSize: "14px" }}>{locked}</p>
+      ) : (
+        <div style={{ display: "flex", gap: "8px" }}>
+          {([true, false] as const).map((v) => (
+            <Button
+              key={String(v)}
+              variant={value === v ? "primary" : "default"}
+              aria-pressed={value === v}
+              onClick={() => onChange(v)}
+            >
+              {t(v ? "verify:yes" : "verify:no")}
+            </Button>
+          ))}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+export function PiiQuestions({
+  item,
+  value,
+  onChange
+}: {
+  item: Item;
+  value: PiiAnswer;
+  onChange: (next: PiiAnswer) => void;
+}) {
+  const { t } = useTranslation();
+  const changed = entitiesKey(itemEntities(item)) !== entitiesKey(value.entities);
+  const needsComment = value.sentenceOk === false || (value.maskOk === false && !changed);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <YesNo
+        legend={t("verify:maskQuestion")}
+        value={value.maskOk}
+        locked={changed ? t("verify:maskChanged") : undefined}
+        onChange={(maskOk) => onChange({ ...value, maskOk })}
+      />
+      <YesNo
+        legend={t("verify:sentenceQuestion")}
+        value={value.sentenceOk}
+        onChange={(sentenceOk) => onChange({ ...value, sentenceOk })}
+      />
+      <label style={{ fontWeight: 600 }}>
+        {t(needsComment ? "verify:commentNeeded" : "verify:comment")}
+        <textarea
+          className="sorot-input"
+          rows={3}
+          maxLength={4000}
+          style={{ marginTop: "6px", fontWeight: 400 }}
+          value={value.comment}
+          onChange={(e) => onChange({ ...value, comment: e.target.value })}
+        />
+      </label>
+    </div>
+  );
+}

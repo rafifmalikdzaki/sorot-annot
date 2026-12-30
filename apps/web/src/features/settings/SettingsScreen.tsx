@@ -68,7 +68,7 @@ export function SettingsScreen() {
     ]);
   };
 
-  const handleSaveTemplate = () => {
+  const handleSaveTemplate = async () => {
     try {
       const parsed: unknown = JSON.parse(tplJson);
       const res = validateTemplate(parsed);
@@ -76,7 +76,7 @@ export function SettingsScreen() {
         setTplMsg(res.errors.map((e) => `${e.path}: ${e.message} (${e.fix})`).join(" | "));
         return;
       }
-      saveTemplate(res.value);
+      await saveTemplate(res.value);
       setTplMsg(t("settings:templateValid"));
     } catch (err) {
       setTplMsg(err instanceof Error ? err.message : t("settings:templateInvalid"));
@@ -285,7 +285,7 @@ export function SettingsScreen() {
           />
           {tplMsg && <p style={{ fontSize: "13px", marginTop: "8px" }}>{tplMsg}</p>}
           <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
-            <Button variant="primary" onClick={handleSaveTemplate}>
+            <Button variant="primary" onClick={() => void handleSaveTemplate()}>
               {t("common:save")}
             </Button>
             <Button onClick={handleDownloadTemplate}>{t("settings:downloadTemplate")}</Button>
