@@ -87,5 +87,6 @@
     "self_review": "You can't decide on a row you checked yourself.",
     "not_assigned": "This row is no longer in your queue.",
     "unknown": "Something went wrong. Try again."
-  }
+  },
+  "marks": "Marks in this sentence"
 }

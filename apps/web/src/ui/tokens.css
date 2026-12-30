@@ -171,8 +171,7 @@ select:focus-visible {
   outline: 2px dashed var(--sorot-ink);
 }
 
-.sorot-pii-mark[aria-pressed="true"],
-.sorot-pii-mark:focus-visible {
+.sorot-pii-mark[data-selected="true"] {
   outline: 3px solid var(--sorot-ink);
 }
 

@@ -49,6 +49,12 @@ export function PiiEditor({
     setQuery("");
   };
 
+  const openMark = (index: number) => {
+    setPending(null);
+    setQuery("");
+    setSelected(index);
+  };
+
   const handleSelect = () => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return;
@@ -139,29 +145,18 @@ export function PiiEditor({
             }
             const e = entities[p.index]!;
             const index = p.index;
-            const open = () => {
-              if (window.getSelection()?.isCollapsed === false) return;
-              setPending(null);
-              setQuery("");
-              setSelected(index);
-            };
+            // Not focusable: browsers cannot drag a selection out of a focusable element.
+            // The buttons below give keyboard access.
             return (
               <mark
                 key={p.start}
-                role="button"
-                tabIndex={0}
                 data-start={p.start}
                 data-label={e.label}
-                aria-label={`${content}, ${e.label}, ${t(`verify:${e.action}`)}`}
-                aria-pressed={selected === index}
+                data-selected={selected === index}
                 className={`sorot-pii-mark${e.action === "retain" ? " sorot-pii-keep" : ""}`}
                 style={{ "--mark": colors.get(e.label) ?? "var(--sorot-active)" } as React.CSSProperties}
-                onClick={open}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Enter" || ev.key === " ") {
-                    ev.preventDefault();
-                    open();
-                  }
+                onClick={() => {
+                  if (window.getSelection()?.isCollapsed !== false) openMark(index);
                 }}
               >
                 {content}
@@ -169,6 +164,22 @@ export function PiiEditor({
             );
           })}
         </p>
+        {entities.length > 0 && (
+          <div role="group" aria-label={t("verify:marks")} style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "10px" }}>
+            {entities.map((e, index) => (
+              <button
+                key={e.start}
+                type="button"
+                className="sorot-pii-label"
+                aria-pressed={selected === index}
+                style={{ background: "var(--sorot-surface)" }}
+                onClick={() => openMark(index)}
+              >
+                {`${e.text} · ${e.label} · ${t(`verify:${e.action}`)}`}
+              </button>
+            ))}
+          </div>
+        )}
         {hints.length > 0 && (
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginTop: "10px", fontSize: "13px" }}>
             <span>{t("verify:hints")}</span>

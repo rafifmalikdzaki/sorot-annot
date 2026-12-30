@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Label, Role, SampleField } from "@sorot/core";
 import { createAuthClient } from "@sorot/store-server";
 import { validateTemplate } from "@sorot/template";
-import { useAppStore } from "../../app/store";
+import { useAppStore, useIsVerifyProject } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
@@ -26,7 +26,8 @@ export function SettingsScreen() {
   } = useAppStore();
 
   const [tab, setTab] = useState<"labels" | "guideline" | "tags" | "template" | "team" | "webhooks" | "agents">("labels");
-  const [inviteRole, setInviteRole] = useState<Role>("annotator");
+  const isVerify = useIsVerifyProject();
+  const [inviteRole, setInviteRole] = useState<Role>(isVerify ? "reviewer" : "annotator");
   const [inviteEmail, setInviteEmail] = useState("");
   const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
@@ -300,6 +301,7 @@ export function SettingsScreen() {
               {t("settings:inviteRole")}
               <select
                 className="sorot-input"
+                data-testid="invite-role"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as Role)}
               >

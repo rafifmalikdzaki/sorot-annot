@@ -87,5 +87,6 @@
     "self_review": "Kamu tidak bisa memutuskan baris yang kamu periksa sendiri.",
     "not_assigned": "Baris ini sudah tidak ada di antrean kamu.",
     "unknown": "Ada yang gagal. Coba lagi."
-  }
+  },
+  "marks": "Tanda di kalimat ini"
 }
