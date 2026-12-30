@@ -39,14 +39,14 @@ function totp(secretHex: string): string {
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
-async function seed(dataDir: string) {
+async function seed(dataDir: string, texts?: string[]) {
   register(new URL("../apps/server/bin/ts-loader.mjs", import.meta.url));
   const { openSqliteDb } = await import("../apps/server/src/db/sqlite.ts");
   const { runMigrations } = await import("../apps/server/src/db/migrations.ts");
   const { seedProject } = await import("../apps/server/test/seed.ts");
   const db = openSqliteDb(join(dataDir, "sorot.db"));
   await runMigrations(db);
-  await seedProject(db, "Uji");
+  await seedProject(db, "Uji", texts);
   await db.close();
 }
 
@@ -54,9 +54,9 @@ export async function shot(page: Page, name: string) {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
 }
 
-export async function startServer(extraEnv: Record<string, string> = {}) {
+export async function startServer(extraEnv: Record<string, string> = {}, texts?: string[]) {
   const dataDir = mkdtempSync(join(tmpdir(), "sorot-e2e-"));
-  await seed(dataDir);
+  await seed(dataDir, texts);
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const { DATABASE_URL: _unused, ...env } = process.env;

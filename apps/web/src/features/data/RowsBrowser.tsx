@@ -1,0 +1,263 @@
+import { useDeferredValue, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { formatNumber } from "@sorot/i18n";
+import type { Item } from "@sorot/core";
+import { useAppStore } from "../../app/store";
+import { Badge, Button, Card } from "../../ui/primitives";
+import { useLabels, useRows } from "../overview/hooks";
+import { openReviewAt } from "../overview/reviewStart";
+import { MarkedText, RowPanel, STATE_COLOR } from "../overview/RowPanel";
+import { ROW_STATES, countLabels, type RowState } from "../overview/rows";
+import { filterItemsFuzzy } from "./fuzzy";
+
+const PAGE = 50;
+const NO_FILTER = { split: "", state: "" as RowState | "", label: "" };
+
+/** First, last and the pages around the current one; null marks a gap. */
+function pageList(page: number, pages: number): Array<number | null> {
+  const near = [1, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages);
+  const list = [...new Set(near)].sort((a, b) => a - b);
+  return list.flatMap((n, i) => (i > 0 && n - list[i - 1]! > 1 ? [null, n] : [n]));
+}
+
+function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, value: string) => Promise<void> }) {
+  const { t } = useTranslation();
+  const labelSets = useAppStore((s) => s.labelSets);
+  const fields = (labelSets[labelSets.length - 1]?.sampleFields ?? []).filter((f) => !f.archived);
+  const [picked, setPicked] = useState("");
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const field = fields.find((f) => f.id === picked) ?? fields[0];
+  if (!field) return null;
+  const apply = async () => {
+    setBusy(true);
+    await onTag(field.id, value.trim());
+    setValue("");
+    setBusy(false);
+  };
+  return (
+    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+      <select className="sorot-input" style={{ width: "auto" }} aria-label={t("data:tagsBulkTitle")} value={field.id} onChange={(e) => setPicked(e.target.value)}>
+        {fields.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.name}
+          </option>
+        ))}
+      </select>
+      <input className="sorot-input" style={{ width: "160px" }} aria-label={field.name} value={value} onChange={(e) => setValue(e.target.value)} />
+      <Button disabled={busy || !value.trim() || count === 0} onClick={() => void apply()}>
+        {t("overview:tagRows", { count })}
+      </Button>
+    </div>
+  );
+}
+
+export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: string) => Promise<void> }) {
+  const { t } = useTranslation();
+  const { locale, setRoute } = useAppStore();
+  const rows = useRows();
+  const labels = useLabels();
+  const [typed, setTyped] = useState("");
+  const query = useDeferredValue(typed);
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [wanted, setPage] = useState(1);
+  const [picked, setPicked] = useState<string | null>(null);
+  const num = (n: number) => formatNumber(n, locale);
+
+  const splits = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(r.split, (counts.get(r.split) ?? 0) + 1);
+    return [...counts];
+  }, [rows]);
+  const counts = useMemo(() => countLabels(rows), [rows]);
+  const matching = useMemo(
+    () =>
+      filterItemsFuzzy(
+        rows.filter(
+          (r) =>
+            (!filter.split || r.split === filter.split) &&
+            (!filter.state || r.state === filter.state) &&
+            (!filter.label || r.labels.includes(filter.label))
+        ),
+        query,
+        (r) => `${r.text} ${r.item.externalId ?? ""}`
+      ),
+    [rows, filter, query]
+  );
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE));
+  const page = Math.min(wanted, pages);
+  const shown = matching.slice((page - 1) * PAGE, page * PAGE);
+  const open = rows.find((r) => r.item.id === picked);
+  const most = counts[0]?.n ?? 1;
+  const review = (itemId: string) => {
+    openReviewAt("queue", itemId);
+    setRoute("review");
+  };
+  const change = (next: Partial<typeof NO_FILTER>) => {
+    setFilter({ ...filter, ...next });
+    setPage(1);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+      {splits.length > 1 && (
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          {[["", rows.length] as const, ...splits].map(([name, n]) => (
+            <button key={name} type="button" className="sorot-pill" aria-pressed={filter.split === name} onClick={() => change({ split: name })}>
+              {name || t("overview:allParts")} · {num(n)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        <input
+          className="sorot-input"
+          style={{ flex: "1 1 260px", width: "auto" }}
+          placeholder={t("data:searchPlaceholder")}
+          aria-label={t("common:search")}
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            setPage(1);
+          }}
+        />
+        <select
+          className="sorot-input"
+          style={{ width: "auto" }}
+          aria-label={t("data:tableStatus")}
+          value={filter.state}
+          onChange={(e) => change({ state: e.target.value as RowState | "" })}
+        >
+          <option value="">{t("overview:anyState")}</option>
+          {ROW_STATES.map((s) => (
+            <option key={s} value={s}>
+              {t(`overview:state.${s}`)}
+            </option>
+          ))}
+        </select>
+        {counts.length > 0 && (
+          <select
+            className="sorot-input"
+            style={{ width: "auto", maxWidth: "100%" }}
+            aria-label={t("overview:labels")}
+            value={filter.label}
+            onChange={(e) => change({ label: e.target.value })}
+          >
+            <option value="">{t("overview:anyLabel")}</option>
+            {counts.map((l) => (
+              <option key={l.label} value={l.label}>
+                {labels.name(l.label)} ({num(l.n)})
+              </option>
+            ))}
+          </select>
+        )}
+        {(typed || filter.split || filter.state || filter.label) && (
+          <Button
+            onClick={() => {
+              setTyped("");
+              change(NO_FILTER);
+            }}
+          >
+            {t("overview:clearFilters")}
+          </Button>
+        )}
+      </div>
+      <TagRows count={matching.length} onTag={(fieldId, value) => onTag(matching.map((r) => r.item), fieldId, value)} />
+
+      <div className={open ? "sorot-split" : undefined}>
+        <Card className="sorot-flush">
+          <div style={{ overflowX: "auto" }}>
+            <table className="sorot-table">
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">
+                    {t("data:tableText")}
+                    <small>{t("overview:matching", { count: num(matching.length) })}</small>
+                  </th>
+                  <th scope="col">
+                    {t("overview:labels")}
+                    <small>{t("overview:labelKinds", { count: counts.length })}</small>
+                    <span className="sorot-histogram">
+                      {counts.slice(0, 16).map((l) => (
+                        <button
+                          key={l.label}
+                          type="button"
+                          title={`${labels.name(l.label)}: ${num(l.n)}`}
+                          aria-label={`${labels.name(l.label)}: ${num(l.n)}`}
+                          aria-pressed={filter.label === l.label}
+                          onClick={() => change({ label: filter.label === l.label ? "" : l.label })}
+                        >
+                          <span style={{ height: `${Math.max(8, (100 * l.n) / most)}%`, background: labels.color(l.label) }} />
+                        </button>
+                      ))}
+                    </span>
+                  </th>
+                  <th scope="col">
+                    {t("data:tableStatus")}
+                    <small>{t("overview:doneOf", { done: num(rows.filter((r) => r.state === "done").length), total: num(rows.length) })}</small>
+                    <span className="sorot-meter" aria-hidden="true">
+                      {ROW_STATES.map((s) => {
+                        const n = rows.filter((r) => r.state === s).length;
+                        return <span key={s} style={{ flexGrow: n, minWidth: n && s !== "open" ? "3px" : 0, background: STATE_COLOR[s] }} />;
+                      })}
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={r.item.id} aria-selected={picked === r.item.id} onClick={() => setPicked(r.item.id)}>
+                    <td>
+                      <button type="button" className="sorot-link" aria-label={t("overview:openRow", { number: r.number })}>
+                        {num(r.number)}
+                      </button>
+                    </td>
+                    <td>
+                      <span className="sorot-clamp">
+                        <MarkedText text={r.text} answer={r.answer} limit={280} />
+                      </span>
+                    </td>
+                    <td>
+                      <span style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                        {r.labels.slice(0, 3).map((l) => (
+                          <span key={l} className="sorot-chip" style={{ background: labels.color(l) }}>
+                            {labels.name(l)}
+                          </span>
+                        ))}
+                        {r.labels.length > 3 && <span className="sorot-chip">+{r.labels.length - 3}</span>}
+                      </span>
+                    </td>
+                    <td>
+                      <Badge bg={STATE_COLOR[r.state]}>{t(`overview:state.${r.state}`)}</Badge>
+                      {r.submitted.length > 0 && <small>{t("overview:answersOnRow", { count: r.submitted.length })}</small>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {shown.length === 0 && <p style={{ padding: "16px" }}>{t("overview:noMatch")}</p>}
+          <nav aria-label={t("overview:pages")} className="sorot-pager">
+            <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              {t("work:prev")}
+            </Button>
+            {pageList(page, pages).map((n, i) =>
+              n === null ? (
+                <span key={`gap-${i}`}>…</span>
+              ) : (
+                <Button key={n} variant={n === page ? "primary" : "default"} aria-current={n === page ? "page" : undefined} onClick={() => setPage(n)}>
+                  {num(n)}
+                </Button>
+              )
+            )}
+            <Button disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              {t("work:next")}
+            </Button>
+          </nav>
+        </Card>
+        {open && <RowPanel key={open.item.id} row={open} onClose={() => setPicked(null)} onReview={review} />}
+      </div>
+    </div>
+  );
+}

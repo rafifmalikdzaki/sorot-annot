@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createId, deriveItemStatus } from "@sorot/core";
+import { createId, type Item } from "@sorot/core";
 import { importSorotJson } from "@sorot/format";
 import { applySchema, inferSchema, type InferredRole, type RawRow, type SchemaInferenceResult } from "@sorot/schema";
 import { createHuggingFaceSource, createLocalBytesSource } from "@sorot/sources";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { filterItemsFuzzy } from "./fuzzy";
+import { Tabs } from "../../ui/Tabs";
+import { RowsBrowser } from "./RowsBrowser";
 
 const ALL_ROLES: InferredRole[] = [
   "main_text",
@@ -28,8 +29,6 @@ export function DataScreen() {
     activeProjectId,
     items,
     revisions,
-    decisions,
-    labelSets,
     quarantineRows,
     actorId,
     appendItems,
@@ -46,17 +45,9 @@ export function DataScreen() {
   const [hfLicense, setHfLicense] = useState<string | null>(null);
   const [hfFallback, setHfFallback] = useState<string[]>([]);
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [bulkTagId, setBulkTagId] = useState("fakultas");
-  const [bulkTagVal, setBulkTagVal] = useState("FILKOM");
+  const [picked, setPicked] = useState<"rows" | "add" | null>(null);
+  const tab = picked ?? (items.length > 0 ? "rows" : "add");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const activeLabelSet = labelSets[labelSets.length - 1];
-
-  const filteredItems = useMemo(
-    () => filterItemsFuzzy(items, searchQuery, (it) => String(it.content.text ?? "")),
-    [items, searchQuery]
-  );
 
   const handleLocalUpload = async (file: File) => {
     setErrorMsg(null);
@@ -152,6 +143,7 @@ export function DataScreen() {
     await appendItems(res.items, res.quarantineRows, res.recipe);
     setPendingRows(null);
     setInferred(null);
+    setPicked("rows");
   };
 
   const handleDownloadQuarantine = () => {
@@ -171,16 +163,16 @@ export function DataScreen() {
     URL.revokeObjectURL(url);
   };
 
-  const handleBulkTag = async () => {
+  const tagRows = async (rows: Item[], fieldId: string, value: string) => {
     if (!activeProjectId) return;
-    for (const item of filteredItems) {
+    for (const item of rows) {
       await appendSampleFieldRevision({
         id: createId(),
         projectId: activeProjectId,
         itemId: item.id,
-        fieldId: bulkTagId,
+        fieldId,
         actorId,
-        value: bulkTagVal,
+        value,
         createdAt: new Date().toISOString()
       });
     }
@@ -188,7 +180,16 @@ export function DataScreen() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      <h1 style={{ fontSize: "26px" }}>{t("data:title")}</h1>
+      <Tabs
+        label={t("data:title")}
+        value={tab}
+        onChange={setPicked}
+        tabs={[
+          { key: "rows" as const, name: t("overview:rowsTab") },
+          { key: "add" as const, name: t("overview:addData") }
+        ]}
+      />
+      <h1 style={{ fontSize: "26px" }}>{t("overview:dataTitle")}</h1>
 
       {errorMsg && (
         <Card style={{ background: "var(--sorot-label-2)" }} role="alert">
@@ -199,7 +200,8 @@ export function DataScreen() {
         <Card style={{ background: "var(--sorot-label-1)" }}>{mergeNotice}</Card>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "14px" }}>
+      {tab === "add" && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "14px" }}>
         <Card>
           <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("data:importLocal")}</h2>
           <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("data:importLocalHint")}</p>
@@ -263,8 +265,9 @@ export function DataScreen() {
           </div>
         </Card>
       </div>
+      )}
 
-      {inferred && pendingRows && (
+      {tab === "add" && inferred && pendingRows && (
         <Card style={{ background: "var(--sorot-paper)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
             <div>
@@ -340,7 +343,7 @@ export function DataScreen() {
         </Card>
       )}
 
-      {quarantineRows.length > 0 && (
+      {tab === "add" && quarantineRows.length > 0 && (
         <Card style={{ background: "var(--sorot-unsure)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong>{t("data:quarantineCount", { count: quarantineRows.length })}</strong>
@@ -349,81 +352,7 @@ export function DataScreen() {
         </Card>
       )}
 
-      <Card>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", justifyContent: "space-between", marginBottom: "12px" }}>
-          <input
-            className="sorot-input"
-            style={{ maxWidth: "340px" }}
-            placeholder={t("data:searchPlaceholder")}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {activeLabelSet && activeLabelSet.sampleFields.length > 0 && (
-            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <select
-                value={bulkTagId}
-                onChange={(e) => setBulkTagId(e.target.value)}
-                className="sorot-input"
-                style={{ width: "auto" }}
-              >
-                {activeLabelSet.sampleFields.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={bulkTagVal}
-                onChange={(e) => setBulkTagVal(e.target.value)}
-                className="sorot-input"
-                style={{ width: "140px" }}
-              />
-              <Button onClick={() => void handleBulkTag()}>{t("data:applyTag")}</Button>
-            </div>
-          )}
-        </div>
-
-        {filteredItems.length === 0 ? (
-          <p>{t("data:tableEmpty")}</p>
-        ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "14px" }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "2px solid var(--sorot-ink)" }}>
-                  <th style={{ padding: "8px" }}>{t("data:tableId")}</th>
-                  <th style={{ padding: "8px" }}>{t("data:tableText")}</th>
-                  <th style={{ padding: "8px" }}>{t("data:tableStatus")}</th>
-                  <th style={{ padding: "8px" }}>{t("data:tableTags")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredItems.slice(0, 100).map((item) => {
-                  const status = deriveItemStatus(
-                    revisions.filter((r) => r.itemId === item.id),
-                    decisions.filter((d) => d.itemId === item.id)
-                  );
-                  return (
-                    <tr key={item.id} style={{ borderBottom: "1px solid var(--sorot-border)" }}>
-                      <td style={{ padding: "8px", fontFamily: "monospace", fontSize: "12px" }}>
-                        {item.externalId ?? item.id.slice(-6)}
-                      </td>
-                      <td style={{ padding: "8px" }}>{String(item.content.text ?? "")}</td>
-                      <td style={{ padding: "8px" }}>
-                        <Badge>{t(`work:status.${status}`)}</Badge>
-                      </td>
-                      <td style={{ padding: "8px", fontSize: "12px" }}>
-                        {Object.entries(item.datasetTags)
-                          .map(([k, v]) => `${k}: ${String(v ?? "")}`)
-                          .join(", ")}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+      {tab === "rows" && (items.length > 0 ? <RowsBrowser key={activeProjectId} onTag={tagRows} /> : <Card>{t("data:tableEmpty")}</Card>)}
     </div>
   );
 }

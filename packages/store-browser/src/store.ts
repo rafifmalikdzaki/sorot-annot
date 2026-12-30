@@ -109,14 +109,14 @@ export function createBrowserStore(dbName = "sorot-browser-db"): StorePort {
       });
     },
 
-    async listRevisions(projectId, itemId) {
+    async listRevisions(projectId, itemId, since = "") {
       if (itemId) {
         return db.revisions
           .where("[projectId+itemId]")
           .equals([projectId, itemId])
           .sortBy("createdAt");
       }
-      return db.revisions.where("projectId").equals(projectId).sortBy("createdAt");
+      return db.revisions.where("projectId").equals(projectId).filter((r) => r.createdAt >= since).sortBy("createdAt");
     },
 
     async listVisibleRevisions(projectId, itemId, viewer) {
@@ -157,14 +157,14 @@ export function createBrowserStore(dbName = "sorot-browser-db"): StorePort {
       });
     },
 
-    async listDecisions(projectId, itemId) {
+    async listDecisions(projectId, itemId, since = "") {
       if (itemId) {
         return db.decisions
           .where("[projectId+itemId]")
           .equals([projectId, itemId])
           .sortBy("createdAt");
       }
-      return db.decisions.where("projectId").equals(projectId).sortBy("createdAt");
+      return db.decisions.where("projectId").equals(projectId).filter((r) => r.createdAt >= since).sortBy("createdAt");
     },
 
     async appendSampleFieldRevision(rev) {

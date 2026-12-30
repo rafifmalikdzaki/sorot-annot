@@ -1533,8 +1533,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           [projectId, itemId]
         )
       : await db.all<{ data_json: string }>(
-          "SELECT data_json FROM annotation_revisions WHERE project_id = ? ORDER BY created_at ASC",
-          [projectId]
+          "SELECT data_json FROM annotation_revisions WHERE project_id = ? AND created_at >= ? ORDER BY created_at ASC",
+          [projectId, c.req.query("since") ?? ""]
         );
     const all = rows.map((r) => JSON.parse(r.data_json) as AnnotationRevision);
     // Server-enforced blind mode: annotators only ever receive their own revisions
@@ -1621,8 +1621,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           [projectId, itemId]
         )
       : await db.all<{ data_json: string }>(
-          "SELECT data_json FROM decisions WHERE project_id = ? ORDER BY created_at ASC",
-          [projectId]
+          "SELECT data_json FROM decisions WHERE project_id = ? AND created_at >= ? ORDER BY created_at ASC",
+          [projectId, c.req.query("since") ?? ""]
         );
     const visible = await othersVisible(guard.actor, projectId);
     const all = rows.map((r) => JSON.parse(r.data_json) as { itemId: string });

@@ -21,5 +21,13 @@ export async function seedProject(db: DbPort, name: string, texts = ["Kantinnya 
       item.id, project.id, item.externalId, JSON.stringify(item)
     ]);
   }
+  const labels = [["pos", "Positif", "#B8F28A"], ["neg", "Negatif", "#FF9DB8"]].map(([id, label, color], order) => ({
+    id, name: label, meaning: "", color, key: String(order + 1), order, archived: false
+  }));
+  const field = { id: "asal", name: "Asal", meaning: "", kind: "text", options: [], filledBy: "organizer", order: 0 };
+  const labelSet = { id: createId(), projectId: project.id, version: 1, labels, sampleFields: [field], createdAt: now };
+  await db.run("INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, 1, ?)", [
+    labelSet.id, project.id, JSON.stringify(labelSet)
+  ]);
   return project.id;
 }

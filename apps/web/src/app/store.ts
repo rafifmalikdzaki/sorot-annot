@@ -76,6 +76,8 @@ export interface AppState {
   loadPeople: () => Promise<void>;
   refreshAuth: (early?: Awaited<ReturnType<ReturnType<typeof createAuthClient>["me"]>>) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
+  /** Adds answers, decisions and comments that arrived since the project was loaded. */
+  refreshActivity: () => Promise<void>;
   createProject: (input: {
     name: string;
     description: string;
@@ -369,6 +371,38 @@ export const useAppStore = create<AppState>((set, get) => ({
       quarantineRows,
       members
     });
+  },
+
+  async refreshActivity() {
+    const { store, activeProjectId: projectId, revisions, decisions } = get();
+    if (!projectId) return;
+    // Times come from each person's device, so look back an hour past the newest one known.
+    const newest = [...revisions, ...decisions].reduce((max, r) => (r.createdAt > max ? r.createdAt : max), "");
+    const since = newest ? new Date(Date.parse(newest) - 3_600_000).toISOString() : undefined;
+    const loaded = await Promise.all([
+      store.listRevisions(projectId, undefined, since),
+      store.listDecisions(projectId, undefined, since),
+      store.listThreads(projectId)
+    ]).catch(() => null);
+    if (!loaded || get().activeProjectId !== projectId) return;
+    const added = <T extends { id: string }>(known: T[], next: T[]) => {
+      const ids = new Set(known.map((x) => x.id));
+      const fresh = next.filter((x) => !ids.has(x.id));
+      return fresh.length > 0 ? [...known, ...fresh] : known;
+    };
+    const comments = (threads: Thread[]) => threads.reduce((n, th) => n + th.comments.length, 0);
+    set((now) => ({
+      revisions: added(now.revisions, loaded[0]),
+      decisions: added(now.decisions, loaded[1]),
+      threads: comments(loaded[2]) > comments(now.threads) ? loaded[2] : now.threads
+    }));
+    // Someone who joined after this page was opened has no name here yet.
+    const named = new Set([...get().people.map((p) => p.id), ...get().members.map((m) => m.userId), get().actorId]);
+    if (store.capabilities.auth && get().revisions.some((r) => !named.has(r.actorId))) {
+      const members = await store.listMembers(projectId).catch(() => null);
+      if (members && get().activeProjectId === projectId) set({ members });
+      await get().loadPeople();
+    }
   },
 
   async createProject(input) {

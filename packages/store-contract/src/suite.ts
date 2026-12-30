@@ -180,6 +180,8 @@ export function runStoreContractTests(
       };
       await store.appendRevision(r2);
       expect(await store.listRevisions(proj.id, item.id)).toHaveLength(2);
+      expect(await store.listRevisions(proj.id, undefined, "2000-01-01T00:00:00.000Z")).toHaveLength(2);
+      expect(await store.listRevisions(proj.id, undefined, "9999-01-01T00:00:00.000Z")).toEqual([]);
     });
 
     it("filters revisions in blind mode and blocks self-review decisions", async () => {
@@ -248,6 +250,7 @@ export function runStoreContractTests(
       };
       await store.appendDecision(validDecision);
       expect(await store.listDecisions(proj.id, item.id)).toEqual([validDecision]);
+      expect(await store.listDecisions(proj.id, undefined, "9999-01-01T00:00:00.000Z")).toEqual([]);
     });
 
     it("supports threads, sample field revisions, recipes, quarantine, and outbox lifecycle", async () => {

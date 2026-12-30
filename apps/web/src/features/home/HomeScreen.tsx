@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { deriveItemStatus, isSubmitted } from "@sorot/core";
+import { isSubmitted } from "@sorot/core";
 import { BUILTIN_TEMPLATE_IDS, instantiateTemplate, type BuiltinTemplateId } from "@sorot/template";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { Dashboard } from "../overview/Dashboard";
+import { useRows } from "../overview/hooks";
 
 export function HomeScreen() {
   const { t } = useTranslation();
@@ -13,7 +15,6 @@ export function HomeScreen() {
     activeProjectId,
     items,
     revisions,
-    decisions,
     actorId,
     locale,
     setRoute,
@@ -41,14 +42,9 @@ export function HomeScreen() {
   const doneCount = items.filter((i) => mySubmittedItemIds.has(i.id)).length;
   const remaining = Math.max(0, items.length - doneCount);
 
-  const statuses = items.map((item) =>
-    deriveItemStatus(
-      revisions.filter((r) => r.itemId === item.id),
-      decisions.filter((d) => d.itemId === item.id)
-    )
-  );
-  const needsReviewCount = statuses.filter((s) => s === "needs_review" || s === "tie_break").length;
-  const approvedCount = statuses.filter((s) => s === "approved").length;
+  const rows = useRows();
+  const needsReviewCount = rows.filter((r) => r.state === "decision").length;
+  const manages = role === "admin" || role === "organizer";
 
   const previewTemplate = instantiateTemplate(templateId, templateLocale);
 
@@ -67,13 +63,6 @@ export function HomeScreen() {
     setStep(0);
     setRoute(role === "annotator" ? "work" : "data");
   };
-
-  const heroBg =
-    role === "annotator"
-      ? "var(--sorot-active)"
-      : role === "reviewer"
-        ? "var(--sorot-label-2)"
-        : "var(--sorot-label-1)";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
@@ -254,41 +243,23 @@ export function HomeScreen() {
         </div>
       ) : activeProject ? (
         <>
-          <Card style={{ background: heroBg }}>
-            <h2 style={{ fontSize: "24px", marginBottom: "6px" }}>
-              {role === "annotator"
-                ? t("home:annotatorHeading", { remaining })
-                : role === "reviewer"
-                  ? t("home:reviewerHeading", { waiting: needsReviewCount })
-                  : t("home:organizerHeading", { total: items.length })}
-            </h2>
-            <p style={{ fontSize: "15px", marginBottom: "16px" }}>
-              {role === "annotator"
-                ? t("home:annotatorSummary", {
-                    project: activeProject.name,
-                    done: doneCount,
-                    total: items.length
-                  })
-                : role === "reviewer"
-                  ? t("home:reviewerSummary")
-                  : t("home:organizerSummary", {
-                      approved: approvedCount,
-                      needsReview: needsReviewCount
-                    })}
-            </p>
-            <Button
-              variant="ink"
-              onClick={() =>
-                setRoute(role === "annotator" ? "work" : role === "reviewer" ? "review" : "data")
-              }
-            >
-              {role === "annotator"
-                ? t("home:annotatorCta")
-                : role === "reviewer"
-                  ? t("home:reviewerCta")
-                  : t("home:organizerCta")}
-            </Button>
-          </Card>
+          {manages ? (
+            <Dashboard />
+          ) : (
+            <Card style={{ background: role === "annotator" ? "var(--sorot-active)" : "var(--sorot-label-2)" }}>
+              <h2 style={{ fontSize: "24px", marginBottom: "6px" }}>
+                {role === "annotator" ? t("home:annotatorHeading", { remaining }) : t("home:reviewerHeading", { waiting: needsReviewCount })}
+              </h2>
+              <p style={{ fontSize: "15px", marginBottom: "16px" }}>
+                {role === "annotator"
+                  ? t("home:annotatorSummary", { project: activeProject.name, done: doneCount, total: items.length })
+                  : t("home:reviewerSummary")}
+              </p>
+              <Button variant="ink" onClick={() => setRoute(role === "annotator" ? "work" : "review")}>
+                {t(role === "annotator" ? "home:annotatorCta" : "home:reviewerCta")}
+              </Button>
+            </Card>
+          )}
 
           <Card>
             <h3 style={{ fontSize: "18px", marginBottom: "12px" }}>{t("home:needsLook")}</h3>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { busiestPair, deriveItemStatus, latestSubmitted, type AnnotationRevision } from "@sorot/core";
+import { busiestPair, type AnnotationRevision } from "@sorot/core";
 import {
   buildCocoJson,
   buildConllBio,
@@ -24,6 +24,7 @@ import { agreementSet, watch } from "@sorot/quality";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { Tabs } from "../../ui/Tabs";
+import { useLabels, useRows } from "../overview/hooks";
 import { MetricCalculator, MetricPicker } from "./MetricTools";
 import { buildPyodideSandboxConfig } from "../formulas/PyodideSandbox";
 
@@ -128,10 +129,11 @@ export function ResultsScreen() {
     return agreementSet(ids, { size: Math.max(ids.length, 1), project: project.id });
   }, [items, project]);
 
+  const rows = useRows();
+  const labels = useLabels();
+  const shownLabel = (id: string) => (id === "__empty__" ? t("overview:noLabel") : labels.name(id));
   const pairedRows = useMemo(() => {
-    const answered = items
-      .filter((item) => fixedAgreementIds.has(item.id))
-      .map((item) => ({ item, latest: latestSubmitted(revisions.filter((r) => r.itemId === item.id)) }));
+    const answered = rows.filter((r) => fixedAgreementIds.has(r.item.id)).map((r) => ({ item: r.item, latest: r.submitted }));
     const pair = busiestPair(answered.map((x) => x.latest.map((r) => r.actorId)));
     const out: Array<{ itemId: string; A: string; B: string; fakultas: string; gVer: number }> = [];
     if (!pair) return out;
@@ -150,7 +152,7 @@ export function ResultsScreen() {
       });
     }
     return out;
-  }, [items, revisions, fixedAgreementIds]);
+  }, [rows, fixedAgreementIds]);
 
   const kappaMetric = useMemo(
     () =>
@@ -175,13 +177,7 @@ export function ResultsScreen() {
     [pairedRows]
   );
 
-  const statuses = items.map((item) =>
-    deriveItemStatus(
-      revisions.filter((r) => r.itemId === item.id),
-      decisions.filter((d) => d.itemId === item.id)
-    )
-  );
-  const approvedCount = statuses.filter((s) => s === "approved").length;
+  const approvedCount = rows.filter((r) => r.state === "done").length;
   const watchSample = watch(approvedCount, Math.max(items.length, 0));
 
   if (!project || !workspace || !activeTemplate) {
@@ -328,7 +324,7 @@ export function ResultsScreen() {
           { key: "picker" as const, name: t("metrics:tabPicker") }
         ]}
       />
-      {tab === "calculator" && <MetricCalculator answers={pairedRows} />}
+      {tab === "calculator" && <MetricCalculator answers={pairedRows.map((r) => ({ A: shownLabel(r.A), B: shownLabel(r.B) }))} />}
       {tab === "picker" && <MetricPicker />}
       {tab === "agreement" && (
         <>
