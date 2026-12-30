@@ -1,0 +1,76 @@
+import pg from "pg";
+import { toPostgresPlaceholders, type AsyncTxQuery, type DbPort, type SqlParam } from "./port.js";
+
+const ADVISORY_LOCK_KEY = 73849201;
+
+/**
+ * Plain Postgres 14+ driver using `pg` with zero provider-specific extensions or RLS.
+ * Uses transaction-scoped advisory locks (`pg_advisory_xact_lock`) so it remains safe behind poolers.
+ */
+export function openPostgresDb(connectionString: string): DbPort {
+  const pool = new pg.Pool({ connectionString });
+
+  return {
+    dialect: "postgres",
+    async get<T>(sql: string, params: readonly SqlParam[] = []) {
+      const res = await pool.query(toPostgresPlaceholders(sql), [...params]);
+      return res.rows[0] as T | undefined;
+    },
+    async all<T>(sql: string, params: readonly SqlParam[] = []) {
+      const res = await pool.query(toPostgresPlaceholders(sql), [...params]);
+      return res.rows as T[];
+    },
+    async run(sql: string, params: readonly SqlParam[] = []) {
+      const res = await pool.query(toPostgresPlaceholders(sql), [...params]);
+      return { changes: res.rowCount ?? 0 };
+    },
+    async exec(sql: string) {
+      await pool.query(sql);
+    },
+    async tx<T>(fn: (q: AsyncTxQuery) => Generator<Promise<unknown>, T, unknown>): Promise<T> {
+      const client = await pool.connect();
+      const q: AsyncTxQuery = {
+        async get<R>(sql: string, params: readonly SqlParam[] = []) {
+          const res = await client.query(toPostgresPlaceholders(sql), [...params]);
+          return res.rows[0] as R | undefined;
+        },
+        async all<R>(sql: string, params: readonly SqlParam[] = []) {
+          const res = await client.query(toPostgresPlaceholders(sql), [...params]);
+          return res.rows as R[];
+        },
+        async run(sql: string, params: readonly SqlParam[] = []) {
+          const res = await client.query(toPostgresPlaceholders(sql), [...params]);
+          return { changes: res.rowCount ?? 0 };
+        }
+      };
+
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCK_KEY]);
+        const gen = fn(q);
+        let step = gen.next();
+        while (!step.done) {
+          const resolved = await step.value;
+          step = gen.next(resolved);
+        }
+        await client.query("COMMIT");
+        return step.value;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async columns(table: string) {
+      const res = await pool.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = $1 ORDER BY ordinal_position",
+        [table]
+      );
+      return res.rows.map((r: { column_name: string }) => r.column_name);
+    },
+    async close() {
+      await pool.end();
+    }
+  };
+}

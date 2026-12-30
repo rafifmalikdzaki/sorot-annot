@@ -1,0 +1,19 @@
+{
+  "name": "@sorot/store-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sorot/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@sorot/store-contract": "workspace:*"
+  }
+}

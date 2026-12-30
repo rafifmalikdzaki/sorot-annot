@@ -1,0 +1,194 @@
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { validateTemplate } from "@sorot/template";
+import { openSqliteDb } from "./db/sqlite.js";
+import { openPostgresDb } from "./db/postgres.js";
+import { runMigrations } from "./db/migrations.js";
+import { verifyLogChain } from "./audit.js";
+import type { DbPort } from "./db/port.js";
+
+export interface DoctorCheck {
+  name: string;
+  status: "BERES" | "PERLU" | "INFO";
+  detail: string;
+}
+
+export async function runDoctor(dataDir: string): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  const [maj, min] = process.versions.node.split(".").map(Number);
+  checks.push({
+    name: "Node.js",
+    status: (maj ?? 0) > 22 || ((maj ?? 0) === 22 && (min ?? 0) >= 13) ? "BERES" : "PERLU",
+    detail: `v${process.versions.node} (minimal >= 22.13)`
+  });
+
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  checks.push({
+    name: "Data folder",
+    status: existsSync(dataDir) ? "BERES" : "PERLU",
+    detail: `${dataDir} writable`
+  });
+
+  const dbPath = join(dataDir, "sorot.db");
+  if (existsSync(dbPath)) {
+    const db = openSqliteDb(dbPath);
+    const chain = await verifyLogChain(db);
+    checks.push({
+      name: "Activity hash chain",
+      status: chain.ok ? "BERES" : "PERLU",
+      detail: chain.ok ? `${chain.checked} rows verified` : `Broken at ${chain.brokenAtId}`
+    });
+    await db.close();
+  } else {
+    checks.push({ name: "Database", status: "INFO", detail: "Will be initialized on first start" });
+  }
+
+  checks.push({
+    name: "SMTP email",
+    status: process.env.SMTP_URL ? "BERES" : "INFO",
+    detail: process.env.SMTP_URL
+      ? "Configured (run test email before enabling invitations)"
+      : "Not configured; password sign-in remains active"
+  });
+
+  checks.push({
+    name: "HTTPS URL",
+    status: process.env.SOROT_URL?.startsWith("https://") ? "BERES" : "INFO",
+    detail: process.env.SOROT_URL ? "Configured (secret values redacted)" : "Defaults to http://127.0.0.1:3000"
+  });
+
+  return checks;
+}
+
+const MIGRATE_TABLES = [
+  "workspaces",
+  "projects",
+  "members",
+  "label_set_versions",
+  "guideline_versions",
+  "items",
+  "assignments",
+  "annotation_revisions",
+  "decisions",
+  "sample_field_revisions",
+  "threads",
+  "import_recipes",
+  "quarantine_rows",
+  "users",
+  "sessions",
+  "recovery_codes",
+  "invitations",
+  "agent_tokens",
+  "agent_suggestions",
+  "webhooks",
+  "webhook_outbox",
+  "activity_events"
+];
+
+/**
+ * Copies every Sorot table atomically from src to an empty dst database
+ * (SQLite <-> Postgres or SQLite <-> SQLite) and verifies the activity log hash chain afterward.
+ */
+export async function moveDatabase(src: DbPort, dst: DbPort): Promise<{ rowsMoved: number; chainOk: boolean }> {
+  await runMigrations(dst);
+  let rowsMoved = 0;
+
+  await dst.tx(function* (q) {
+    for (const table of MIGRATE_TABLES) {
+      const existing = (yield q.get<{ c: number }>(`SELECT COUNT(*) as c FROM ${table}`)) as
+        | { c: number }
+        | undefined;
+      if (Number(existing?.c ?? 0) > 0) {
+        throw new Error(`Destination table "${table}" is not empty.`);
+      }
+    }
+    return true;
+  });
+
+  for (const table of MIGRATE_TABLES) {
+    const rows = await src.all<Record<string, unknown>>(`SELECT * FROM ${table}`);
+    if (rows.length === 0) continue;
+    const cols = Object.keys(rows[0]!);
+    const placeholders = cols.map(() => "?").join(", ");
+    await dst.tx(function* (q) {
+      for (const row of rows) {
+        yield q.run(
+          `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`,
+          cols.map((c) => (row[c] as string | number | null) ?? null)
+        );
+      }
+      return rows.length;
+    });
+    rowsMoved += rows.length;
+  }
+
+  const verified = await verifyLogChain(dst);
+  return { rowsMoved, chainOk: verified.ok };
+}
+
+export async function backupSqlite(srcPath: string, outPath: string): Promise<{ size: number }> {
+  const db = openSqliteDb(srcPath);
+  try {
+    const safeOut = outPath.replaceAll("'", "''");
+    await db.exec(`VACUUM INTO '${safeOut}';`);
+    const backup = openSqliteDb(outPath);
+    const integrity = await backup.get<{ integrity_check: string }>("PRAGMA integrity_check;");
+    await backup.close();
+    if (integrity?.integrity_check !== "ok") {
+      throw new Error("Backup integrity check failed");
+    }
+    return { size: statSync(outPath).size };
+  } finally {
+    await db.close();
+  }
+}
+
+async function openByArg(spec: string): Promise<DbPort> {
+  if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec);
+  return openSqliteDb(spec);
+}
+
+async function main() {
+  const [, , cmd, arg1, arg2] = process.argv;
+  const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
+
+  if (cmd === "doctor") {
+    const checks = await runDoctor(dataDir);
+    for (const c of checks) console.log(`[${c.status}] ${c.name}: ${c.detail}`);
+    return;
+  }
+  if (cmd === "template" && arg1) {
+    const res = validateTemplate(JSON.parse(readFileSync(arg1, "utf8")));
+    if (!res.ok) {
+      console.error(res.errors);
+      process.exit(1);
+    }
+    console.log("Template valid.");
+    return;
+  }
+  if (cmd === "backup") {
+    const out = arg1 ?? join(dataDir, `backup-${Date.now()}.db`);
+    const res = await backupSqlite(join(dataDir, "sorot.db"), out);
+    console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups.`);
+    return;
+  }
+  if (cmd === "move" && arg1 && arg2) {
+    const src = await openByArg(arg1);
+    const dst = await openByArg(arg2);
+    const res = await moveDatabase(src, dst);
+    await src.close();
+    await dst.close();
+    console.log(`Moved ${res.rowsMoved} rows. Hash chain ok: ${res.chainOk}`);
+    return;
+  }
+  if (cmd === "start") {
+    const { startNodeServer } = await import("./node.js");
+    await startNodeServer();
+    return;
+  }
+  console.log("Usage: sorot <start|doctor|backup [file]|move <src> <dst>|template <file>>");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  void main();
+}

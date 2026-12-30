@@ -1,0 +1,35 @@
+{
+  "name": "@sorot/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "sorot": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:bin": "bun build --compile ./src/node.ts --outfile ./dist/sorot"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@sorot/core": "workspace:*",
+    "@sorot/format": "workspace:*",
+    "@sorot/quality": "workspace:*",
+    "@sorot/template": "workspace:*",
+    "better-auth": "1.7.32",
+    "hono": "5.0.6",
+    "nodemailer": "11.4.1",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@sorot/store-contract": "workspace:*",
+    "@sorot/store-server": "workspace:*",
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1"
+  }
+}
