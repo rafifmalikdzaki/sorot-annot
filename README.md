@@ -108,7 +108,7 @@ Any Postgres 14+ works; these steps use Supabase.
 1. Import the repository in Vercel. The root `vercel.json` already holds the build settings.
 2. Set `DATABASE_URL` (Supabase's **transaction pooler** string, port `6543`), `SOROT_URL` (your public address) and `SOROT_SECRET` (32 or more random characters). Set `DATABASE_CA_CERT` to Supabase's downloadable certificate so the connection is verified. Set `SOROT_VERCEL_REGION` to the Vercel region nearest the database, such as `lhr1`.
 3. Deploy. The first request creates the tables.
-4. With the same three variables set on your laptop, run `pnpm sorot admin` for the first admin link.
+4. With the same variables set on your laptop (including `DATABASE_CA_CERT`), run `pnpm sorot admin` for the first admin link.
 
 Sorot does not use Supabase's Data API, so turn it off. Sorot also enables row-level security on all its tables, which blocks that API even when it is on. Give preview deployments their own database.
 
@@ -129,6 +129,8 @@ client = sorot.Client("http://127.0.0.1:3000")
 ## Verify a PII Dataset
 
 The importer expects Parquet files with `record_id`, `text`, `masked_text` and `entities` (`start`, `end`, `label`, `text`, `action`), where offsets count Unicode characters and `action` is `mask` or `retain`.
+
+To import into a hosted database, set `DATABASE_URL` and `DATABASE_CA_CERT` first.
 
 ```bash
 pnpm sorot import-pii train.parquet test.parquet \
