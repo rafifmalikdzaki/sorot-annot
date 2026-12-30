@@ -5,18 +5,18 @@ import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 import { LoginScreen } from "./LoginAndActivity";
 
-/** An invented Indonesian row, shown as is in both languages because the data is Indonesian. */
-const EXAMPLE: Array<[text: string, label?: string]> = [
-  ["Pesanan "],
-  ["ZX-1042", "ORDER_ID"],
-  [" belum tiba, kata "],
-  ["Sari", "PERSON"]
-];
+type Example = Array<[text: string, label?: string]>;
+
+/** Invented Indonesian sentences, shown as is in both languages. */
+const LABELS: Example = [["Makanannya enak", "Positif"], [", tapi "], ["antrenya lama", "Negatif"], ["."]];
+const MASKS: Example = [["Pesanan "], ["ZX-1042", "ORDER_ID"], [" belum tiba, kata "], ["Sari", "PERSON"]];
 
 /** The only thing a visitor sees before signing in: what Sorot is, and the way in. */
 export function WelcomeScreen() {
   const { t } = useTranslation();
-  const { authState, serverDown } = useAppStore();
+  const { authState, serverDown, welcome, locale } = useAppStore();
+  const masks = welcome?.example === "masks";
+  const example = masks ? MASKS : LABELS;
   // Someone finishing an invite or their second step needs the form, not the introduction.
   const [fromLink] = useState(() => window.location.hash.startsWith("#token="));
   const intro = !fromLink && !authState?.authenticated;
@@ -32,13 +32,13 @@ export function WelcomeScreen() {
       <main className={intro ? "sorot-welcome-grid" : "sorot-welcome-form"}>
         {intro && (
           <section key="intro">
-            <h1>{t("auth:welcomeTitle")}</h1>
-            <p className="sorot-welcome-lead">{t("auth:welcomeLead")}</p>
-            <div className="sorot-welcome-example" role="img" aria-label={t("auth:welcomeExample")}>
+            <h1>{welcome?.title[locale] ?? t("auth:welcomeTitle")}</h1>
+            <p className="sorot-welcome-lead">{welcome?.lead[locale] ?? t("auth:welcomeLead")}</p>
+            <div className="sorot-welcome-example" role="img" aria-label={t(masks ? "auth:welcomeExampleMasks" : "auth:welcomeExample")}>
               <p>
-                {EXAMPLE.map(([text, label]) => (label ? <mark key={text} data-label={label}>{text}</mark> : text))}
+                {example.map(([text, label]) => (label ? <mark key={text} data-label={label}>{text}</mark> : text))}
               </p>
-              <p>{EXAMPLE.map(([text, label]) => (label ? `[${label}]` : text)).join("")}</p>
+              {masks && <p>{example.map(([text, label]) => (label ? `[${label}]` : text)).join("")}</p>}
             </div>
           </section>
         )}

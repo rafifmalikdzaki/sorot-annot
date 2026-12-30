@@ -35,7 +35,13 @@ async function run() {
   const { admin, browser, baseUrl, invite, nav, stop } = await startVerification(
     [inventedRow(1, "Pesanan ZX-77 tiba.", [["ZX-77", "ORDER_ID"]])],
     0,
-    { SMTP_URL: `smtp://127.0.0.1:${(smtp.address() as { port: number }).port}`, MAIL_FROM: "sorot@uji.test" }
+    {
+      SOROT_WELCOME: JSON.stringify({
+        title: { id: "Periksa ulasan", en: "Check our reviews" },
+        lead: { id: "Contoh.", en: "For the lab team." },
+        example: "masks"
+      }),
+      SMTP_URL: `smtp://127.0.0.1:${(smtp.address() as { port: number }).port}`, MAIL_FROM: "sorot@uji.test" }
   );
   let failed = true;
   try {
@@ -44,6 +50,8 @@ async function run() {
     const locked = await (await browser.newContext({ locale: "en-US" })).newPage();
     locked.setDefaultTimeout(10_000);
     await locked.goto(baseUrl, { waitUntil: "networkidle" });
+    // This server sets its own first-screen text.
+    await locked.getByRole("heading", { name: "Check our reviews" }).waitFor();
     await locked.getByRole("button", { name: "Forgot your password?" }).click();
     await locked.getByLabel("Email").fill("bima@uji.test");
     await locked.getByRole("button", { name: "Send reset request" }).click();

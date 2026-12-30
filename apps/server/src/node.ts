@@ -1,3 +1,4 @@
+import { readWelcome } from "./welcome.js";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -111,6 +112,7 @@ export async function startNodeServer() {
 
   const staticDir = resolveWebDistDir();
   const app = createSorotApp({
+    welcome: readWelcome(process.env.SOROT_WELCOME),
     db,
     files,
     authConfig,

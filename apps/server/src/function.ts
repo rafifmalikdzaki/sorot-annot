@@ -1,3 +1,4 @@
+import { readWelcome } from "./welcome.js";
 import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { createS3FileStore } from "./files/s3.js";
@@ -77,6 +78,7 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
         db,
         ...(files ? { files } : {}),
         ...(corsOrigins.length > 0 ? { corsOrigins } : {}),
+        welcome: readWelcome(env.SOROT_WELCOME),
         authConfig: {
           publicUrl: env.SOROT_URL!,
           serverSecret: env.SOROT_SECRET!,

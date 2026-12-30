@@ -19,6 +19,7 @@ import {
   type Thread
 } from "@sorot/core";
 import { forBrowser, plant } from "@sorot/quality";
+import type { Welcome } from "./welcome.js";
 import { validateTemplate } from "@sorot/template";
 import type { AsyncTxQuery, DbPort, SqlParam } from "./db/port.js";
 import type { FileStorePort } from "./files/port.js";
@@ -40,6 +41,8 @@ export interface SorotAppOptions {
   db: DbPort;
   files?: FileStorePort;
   authConfig: AuthConfig;
+  /** Text for the first screen; null or missing keeps the general one. */
+  welcome?: Welcome | null;
   hmacKey?: string;
   /** Optional additional allowed browser origins for CORS + CSRF (e.g. SOROT_CORS_ORIGINS). */
   corsOrigins?: string[];
@@ -246,6 +249,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     c.json({
       ok: true,
       dialect: db.dialect,
+      welcome: opts.welcome ?? null,
       authProviders: auth.providers(),
       hasAdmin: await auth.hasAnyAdmin(),
       smtpVerified: await auth.isSmtpVerified()

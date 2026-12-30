@@ -199,6 +199,13 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
   };
 }
 
+/** First-screen text set by whoever runs the server. */
+export interface WelcomeText {
+  title: { id: string; en: string };
+  lead: { id: string; en: string };
+  example?: "masks";
+}
+
 export interface Person {
   id: string;
   name: string;
@@ -271,7 +278,7 @@ export function createAuthClient(
   }
 
   return {
-    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean; authProviders?: Array<{ id: string; available: boolean }> }>("/api/health"),
+    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean; welcome?: WelcomeText | null; authProviders?: Array<{ id: string; available: boolean }> }>("/api/health"),
     me: () => call<AuthMeResponse>("/api/auth/me"),
     setupAdmin: (body: { token: string; username: string; password: string; deviceLabel?: string }) =>
       call<{ ok?: boolean; error?: string; requiresTotp?: boolean }>("/api/auth/setup-admin", {

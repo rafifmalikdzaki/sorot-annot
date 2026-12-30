@@ -7,6 +7,7 @@ import { computeTotpCode } from "../src/auth/service.js";
 import { createDiskFileStore } from "../src/files/disk.js";
 import { validateWebhookUrl } from "../src/webhooks.js";
 import { importPii } from "../src/verify/import.js";
+import { readWelcome } from "../src/welcome.js";
 import { runMigrations } from "../src/db/migrations.js";
 import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
 
@@ -272,6 +273,14 @@ it("asks admins for an authenticator unless the server turns it off", async () =
   expect(await open()).toBe(403);
   expect(await open(false)).toBe(200);
   await srv.close();
+});
+
+it("ignores broken first-screen settings instead of failing", () => {
+  const text = { id: "Halo", en: "Hello" };
+  expect(readWelcome(JSON.stringify({ title: text, lead: text }))).toEqual({ title: text, lead: text });
+  for (const bad of ["{", "null", "[]", JSON.stringify({ title: text }), JSON.stringify({ title: { id: "Halo" }, lead: text })]) {
+    expect(readWelcome(bad)).toBeNull();
+  }
 });
 
 it("starts again on a database it has already upgraded", async () => {

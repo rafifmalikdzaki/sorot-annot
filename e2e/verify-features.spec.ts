@@ -23,7 +23,7 @@ async function run() {
     const visitor = await (await browser.newContext({ locale: "en-US" })).newPage();
     for (const path of ["/", "/settings", "/masuk"]) {
       await visitor.goto(baseUrl + path, { waitUntil: "networkidle" });
-      await visitor.getByRole("heading", { name: "Check personal data together" }).waitFor();
+      await visitor.getByRole("heading", { name: "Label data together" }).waitFor();
       expect((await visitor.getByRole("navigation").count()) === 0, `${path} shows the app without signing in`);
     }
     await fits(visitor, "welcome");

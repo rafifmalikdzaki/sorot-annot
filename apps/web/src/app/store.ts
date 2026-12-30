@@ -18,7 +18,7 @@ import {
   type Thread,
   type Workspace
 } from "@sorot/core";
-import { createAuthClient, type Person, createServerStore, type AuthMeResponse } from "@sorot/store-server";
+import { createAuthClient, type Person, type WelcomeText, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
 
@@ -41,6 +41,7 @@ export interface AppState {
   /** The server answers but cannot work right now; never fall back to browser-only data then. */
   serverDown: boolean;
   emailSignIn: boolean;
+  welcome: WelcomeText | null;
   locale: SupportedLocale;
   role: Role;
   actorId: string;
@@ -174,6 +175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   authState: null,
   serverDown: false,
   emailSignIn: false,
+  welcome: null,
   locale: detectInitialLocale(
     readStorage(LANG_KEY),
     typeof navigator !== "undefined" ? navigator.language : "id"
@@ -294,6 +296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({
             store: serverStore,
             apiBaseUrl: baseUrl,
+            welcome: h.data.welcome ?? null,
             emailSignIn: h.data.authProviders?.some((p) => p.id === "email" && p.available) ?? false
           });
           // An invite or sign-in link is handled first, even when someone is already signed in here.
