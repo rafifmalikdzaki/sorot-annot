@@ -67,6 +67,24 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     await expect(importPii(srv.db, [{ split: "test", rows: [bad] }], { ...opts, projectName: "B" })).rejects.toThrow(/rec99/);
   });
 
+  it("carries a proposed sentence through the decision into the export, leaving the text alone", async () => {
+    await setup(0, 1);
+    const [task] = await next(ani);
+    const text = task.item.content.text as string;
+    expect((await submit(ani, task, { sentenceOk: false, sentenceFix: text })).body.error).toBe("comment_required");
+    expect((await submit(ani, task, { sentenceOk: false, sentenceFix: "Halo, pesanan saya belum tiba." })).status).toBe(200);
+    const [open] = (await budi.call("GET", `${base}/decisions`)).body.tasks;
+    const { id, answer: proposed } = open.answers[0];
+    expect(proposed.sentenceFix).toBe("Halo, pesanan saya belum tiba.");
+    const decided = await budi.call("POST", `${base}/items/${task.item.id}/decision`, {
+      ...proposed, id: createId(), action: "approve", reason: "", basedOn: [id]
+    });
+    expect(decided.status).toBe(200);
+    const line = JSON.parse((await admin.call("GET", `${base}/export`)).text);
+    expect(line.text).toBe(text);
+    expect(line.verification).toMatchObject({ sentence_ok: false, suggested_text: "Halo, pesanan saya belum tiba." });
+  });
+
   it("lets a reviewer add a label that everyone can then use", async () => {
     await setup(0);
     const added = await ani.call("POST", `${base}/labels`, { name: "nomor meja" });

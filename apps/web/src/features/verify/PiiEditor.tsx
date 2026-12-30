@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { buildMaskedText, codePointLength, entitiesKey, toCodePoints, type Item, type LabelSetVersion, type PiiAnswer, type PiiEntity } from "@sorot/core";
+import { buildMaskedText, codePointLength, entitiesKey, needsPiiComment, toCodePoints, type Item, type LabelSetVersion, type PiiAnswer, type PiiEntity } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { errorKey, itemEntities, itemText, verifyCall } from "./api";
@@ -45,6 +45,7 @@ export function PiiEditor({
   const [query, setQuery] = useState("");
   const box = useRef<HTMLParagraphElement>(null);
 
+  const [touched, setTouched] = useState<TextRange | null>(null);
   const [labelError, setLabelError] = useState<string | null>(null);
 
   useLayoutEffect(() => {
@@ -79,20 +80,35 @@ export function PiiEditor({
     setSelected(index);
   };
 
-  const handleSelect = () => {
+  const readSelection = (): TextRange | null => {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return;
-    if (!box.current?.contains(sel.anchorNode) || !box.current.contains(sel.focusNode)) return;
+    if (!sel || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) return null;
+    if (!box.current?.contains(sel.anchorNode) || !box.current.contains(sel.focusNode)) return null;
     const a = charOffset(sel.anchorNode, sel.anchorOffset);
     const b = charOffset(sel.focusNode, sel.focusOffset);
-    if (a === null || b === null) return;
-    const range = trimRange(text, { start: Math.min(a, b), end: Math.max(a, b) });
-    if (!range) return;
-    sel.removeAllRanges();
-    const touched = touchedMark(entities, range);
-    if (touched !== null) {
-      const mark = entities[touched]!;
-      const next = placeMark(text, entities, range, mark.label, mark.action, touched);
+    return a === null || b === null ? null : trimRange(text, { start: Math.min(a, b), end: Math.max(a, b) });
+  };
+
+  // On touch screens people adjust the selection handles first, so marking waits for a button.
+  const readRef = useRef(readSelection);
+  readRef.current = readSelection;
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) return;
+    const onChange = () => {
+      const range = readRef.current();
+      if (range) setTouched(range);
+    };
+    document.addEventListener("selectionchange", onChange);
+    return () => document.removeEventListener("selectionchange", onChange);
+  }, []);
+
+  const applyRange = (range: TextRange) => {
+    window.getSelection()?.removeAllRanges();
+    setTouched(null);
+    const hit = touchedMark(entities, range);
+    if (hit !== null) {
+      const mark = entities[hit]!;
+      const next = placeMark(text, entities, range, mark.label, mark.action, hit);
       setEntities(next);
       setPending(null);
       setSelected(next.findIndex((e) => e.start === range.start));
@@ -100,6 +116,11 @@ export function PiiEditor({
       setSelected(null);
       setPending(range);
     }
+  };
+  const handleMouseUp = () => {
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    const range = readSelection();
+    if (range) applyRange(range);
   };
 
   const pickLabel = (label: string) => {
@@ -167,8 +188,7 @@ export function PiiEditor({
           ref={box}
           aria-label={t("verify:sentence")}
           data-testid="pii-sentence"
-          onMouseUp={handleSelect}
-          onTouchEnd={handleSelect}
+          onMouseUp={handleMouseUp}
           style={{ fontSize: "20px", lineHeight: 2.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
         >
           {parts.map((p) => {
@@ -202,6 +222,14 @@ export function PiiEditor({
             );
           })}
         </p>
+        {touched && (
+          <div className="sorot-pii-touchbar">
+            <Button variant="primary" onClick={() => applyRange(touched)}>
+              {t("verify:markSelection", { text: chars.slice(touched.start, touched.end).join("") })}
+            </Button>
+            <Button onClick={() => setTouched(null)}>{t("common:cancel")}</Button>
+          </div>
+        )}
         {entities.length > 0 && (
           <div role="group" aria-label={t("verify:marks")} style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "10px" }}>
             {entities.map((e, index) => (
@@ -366,7 +394,8 @@ export function PiiQuestions({
 }) {
   const { t } = useTranslation();
   const changed = entitiesKey(itemEntities(item)) !== entitiesKey(value.entities);
-  const needsComment = value.sentenceOk === false || (value.maskOk === false && !changed);
+  const needsComment = needsPiiComment(itemEntities(item), { ...value, comment: "" });
+  const text = itemText(item);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <YesNo
@@ -378,8 +407,22 @@ export function PiiQuestions({
       <YesNo
         legend={t("verify:sentenceQuestion")}
         value={value.sentenceOk}
-        onChange={(sentenceOk) => onChange({ ...value, sentenceOk })}
+        onChange={(sentenceOk) => onChange({ ...value, sentenceOk, sentenceFix: sentenceOk ? "" : value.sentenceFix })}
       />
+      {value.sentenceOk === false && (
+        <label style={{ fontWeight: 600 }}>
+          {t("verify:sentenceFix")}
+          <textarea
+            className="sorot-input"
+            rows={Math.min(12, Math.max(4, Math.ceil(text.length / 45)))}
+            maxLength={20000}
+            style={{ marginTop: "6px", fontWeight: 400 }}
+            value={value.sentenceFix || text}
+            onChange={(e) => onChange({ ...value, sentenceFix: e.target.value === text ? "" : e.target.value })}
+          />
+          <span style={{ display: "block", fontSize: "13px", fontWeight: 400 }}>{t("verify:sentenceFixHint")}</span>
+        </label>
+      )}
       <label style={{ fontWeight: 600 }}>
         {t(needsComment ? "verify:commentNeeded" : "verify:comment")}
         <textarea

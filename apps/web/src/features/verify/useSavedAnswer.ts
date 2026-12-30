@@ -20,7 +20,7 @@ interface Request {
  */
 export function useSavedAnswer(task: Task) {
   const [answer, setAnswer] = useState<PiiAnswer>(
-    task.saved?.answer ?? { entities: itemEntities(task.item), maskOk: null, sentenceOk: null, comment: "" }
+    task.saved?.answer ?? { entities: itemEntities(task.item), maskOk: null, sentenceOk: null, sentenceFix: "", comment: "" }
   );
   const [state, setState] = useState<SaveState>(task.saved && !task.saved.submitted ? "saved" : "idle");
   const parent = useRef(task.parentId);

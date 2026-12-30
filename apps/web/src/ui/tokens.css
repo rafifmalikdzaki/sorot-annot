@@ -185,6 +185,9 @@ select:focus-visible {
 }
 
 .sorot-pii-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
   border: 2px solid var(--sorot-ink);
   border-radius: 8px;
   padding: 6px 10px;
@@ -256,4 +259,18 @@ select:focus-visible {
   font-family: var(--sorot-font-heading);
   font-size: 24px;
   font-weight: 700;
+}
+
+/* Stays in reach of the thumb while the selection is adjusted. */
+.sorot-pii-touchbar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+input[type="file"] {
+  max-width: 100%;
 }

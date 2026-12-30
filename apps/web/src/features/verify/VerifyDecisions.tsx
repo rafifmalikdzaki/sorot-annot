@@ -81,6 +81,11 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
     setValue({ ...answer, comment: value.comment });
   };
 
+  const edit = (next: PiiAnswer) => {
+    if (!stale) setError(null);
+    setValue(next);
+  };
+
   const decide = async (action: "approve" | "request_revision") => {
     setBusy(true);
     setError(null);
@@ -101,10 +106,10 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
     }
   };
 
-  const original: PiiAnswer = { entities: itemEntities(task.item), maskOk: true, sentenceOk: true, comment: "" };
+  const original: PiiAnswer = { entities: itemEntities(task.item), maskOk: true, sentenceOk: true, sentenceFix: "", comment: "" };
   return (
     <div className="sorot-verify-grid">
-      <PiiEditor key={from} item={task.item} value={value} onChange={setValue} />
+      <PiiEditor key={from} item={task.item} value={value} onChange={edit} />
       <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
         <Card>
           <h2 style={{ fontSize: "16px", marginBottom: "8px" }}>{t("verify:startFrom")}</h2>
@@ -118,6 +123,7 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
                 <span>
                   {t("verify:sentenceQuestion")} {t(a.answer.sentenceOk ? "verify:yes" : "verify:no")}
                 </span>
+                {a.answer.sentenceFix && <span>{t("verify:proposed", { text: a.answer.sentenceFix })}</span>}
                 {a.answer.comment && <span>“{a.answer.comment}”</span>}
                 <Diff original={original} answer={a.answer} />
               </button>
@@ -128,7 +134,7 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
           </div>
         </Card>
         <Card>
-          <PiiQuestions item={task.item} value={value} onChange={setValue} />
+          <PiiQuestions item={task.item} value={value} onChange={edit} />
           {error && (
             <div role="alert" style={{ marginTop: "12px", fontWeight: 600 }}>
               <p>{error}</p>

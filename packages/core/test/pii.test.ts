@@ -4,6 +4,7 @@ import {
   buildMaskedText,
   entitiesKey,
   findPiiProblem,
+  needsPiiComment,
   fromPiiPayload,
   piiOutcome,
   toPiiPayload,
@@ -31,16 +32,27 @@ describe("PII verification rules", () => {
 
   it("treats equal spans as equal whatever their order, and round-trips answers", () => {
     expect(entitiesKey([id, name])).toBe(entitiesKey([name, id]));
-    const answer = { entities: [id, name], maskOk: false, sentenceOk: true, comment: "cek" };
+    const answer = { entities: [id, name], maskOk: false, sentenceOk: false, sentenceFix: "Halo, saya Sari.", comment: "cek" };
     const payload = toPiiPayload(answer);
     for (const p of payload) expect(AnswerPayloadSchema.safeParse(p).success).toBe(true);
     expect(fromPiiPayload(payload)).toEqual(answer);
   });
 
   it("separates clean, changed and flagged answers", () => {
-    const base = { entities: [id, name], maskOk: true, sentenceOk: true, comment: "" };
+    const base = { entities: [id, name], maskOk: true, sentenceOk: true, sentenceFix: "", comment: "" };
     expect(piiOutcome([name, id], base)).toBe("clean");
     expect(piiOutcome([id, name], { ...base, sentenceOk: false })).toBe("flagged");
     expect(piiOutcome([id, name], { ...base, entities: [id], maskOk: false })).toBe("changed");
+  });
+
+  it("asks for a comment only when a complaint is otherwise unexplained", () => {
+    const base = { entities: [id, name], maskOk: true, sentenceOk: true, sentenceFix: "", comment: "" };
+    const needs = (extra: object) => needsPiiComment([id, name], { ...base, ...extra });
+    expect(needs({})).toBe(false);
+    expect(needs({ sentenceOk: false })).toBe(true);
+    expect(needs({ sentenceOk: false, sentenceFix: "Halo." })).toBe(false);
+    expect(needs({ maskOk: false, sentenceOk: false, sentenceFix: "Halo." })).toBe(true);
+    expect(needs({ maskOk: false, entities: [id] })).toBe(false);
+    expect(needs({ sentenceOk: false, comment: "typo" })).toBe(false);
   });
 });

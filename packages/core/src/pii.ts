@@ -18,6 +18,8 @@ export interface PiiAnswer {
   /** Were the dataset's original masks right? Null means not answered yet (drafts only). */
   maskOk: boolean | null;
   sentenceOk: boolean | null;
+  /** Proposed replacement for a wrong sentence; empty when there is none. The original text never changes. */
+  sentenceFix: string;
   comment: string;
 }
 
@@ -75,6 +77,13 @@ export function piiOutcome(original: readonly PiiEntity[], answer: PiiAnswer): P
   return answer.maskOk && answer.sentenceOk ? "clean" : "flagged";
 }
 
+/** Every complaint must say what is wrong: through a changed mark, a proposed sentence, or a comment. */
+export function needsPiiComment(original: readonly PiiEntity[], answer: PiiAnswer): boolean {
+  if (answer.comment.trim()) return false;
+  const marksUnexplained = answer.maskOk === false && entitiesKey(original) === entitiesKey(answer.entities);
+  return marksUnexplained || (answer.sentenceOk === false && !answer.sentenceFix);
+}
+
 export function toPiiPayload(answer: PiiAnswer): AnswerPayload[] {
   return [
     ...sortEntities(answer.entities).map((e) => ({
@@ -90,12 +99,15 @@ export function toPiiPayload(answer: PiiAnswer): AnswerPayload[] {
     ...([["mask_ok", answer.maskOk], ["sentence_ok", answer.sentenceOk]] as const).flatMap(([name, ok]) =>
       ok === null ? [] : [{ type: "class" as const, name, label: ok ? "yes" : "no", origin: "human" as const }]
     ),
+    ...(answer.sentenceFix
+      ? [{ type: "text" as const, name: "sentence_fix", text: answer.sentenceFix, links: [], origin: "human" as const }]
+      : []),
     ...(answer.comment ? [{ type: "text" as const, name: "comment", text: answer.comment, links: [], origin: "human" as const }] : [])
   ];
 }
 
 export function fromPiiPayload(payload: readonly AnswerPayload[]): PiiAnswer {
-  const answer: PiiAnswer = { entities: [], maskOk: null, sentenceOk: null, comment: "" };
+  const answer: PiiAnswer = { entities: [], maskOk: null, sentenceOk: null, sentenceFix: "", comment: "" };
   for (const p of payload) {
     if (p.type === "span") {
       answer.entities.push({ start: p.start, end: p.end, label: p.label, text: p.quote, action: p.action ?? "mask" });
@@ -103,6 +115,8 @@ export function fromPiiPayload(payload: readonly AnswerPayload[]): PiiAnswer {
       answer.maskOk = p.label === "yes";
     } else if (p.type === "class" && p.name === "sentence_ok") {
       answer.sentenceOk = p.label === "yes";
+    } else if (p.type === "text" && p.name === "sentence_fix") {
+      answer.sentenceFix = p.text;
     } else if (p.type === "text" && p.name === "comment") {
       answer.comment = p.text;
     }

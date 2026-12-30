@@ -36,7 +36,7 @@
   "yes": "Ya",
   "no": "Tidak",
   "comment": "Komentar",
-  "commentNeeded": "Komentar (wajib kalau ada yang tidak benar)",
+  "commentNeeded": "Komentar (wajib: jelaskan apa yang salah)",
   "allGood": "Semua benar, lanjut (Y)",
   "submit": "Kirim dan lanjut",
   "shortcuts": "Y: semua benar. Ctrl+Enter: kirim.",
@@ -77,12 +77,12 @@
   "sentenceAlpha": "Kalimat benar? (alpha Krippendorff)",
   "undefinedScore": "Tidak bisa dihitung: semua jawaban sama",
   "exportTitle": "Unduh hasil",
-  "exportBody": "JSONL berisi tanda dan teks samaran terbaru, status, dan komentar. Nama pemeriksa diganti R1, R2, dan seterusnya. Baris yang belum selesai memakai tanda aslinya.",
+  "exportBody": "JSONL berisi tanda dan teks samaran terbaru, status, usulan kalimat, dan komentar. Nama pemeriksa diganti R1, R2, dan seterusnya. Baris yang belum selesai memakai tanda aslinya.",
   "exportButton": "Unduh JSONL",
   "errors": {
     "changed_elsewhere": "Baris ini berubah di tempat lain. Muat ulang untuk melihat versi terbaru.",
     "already_decided": "Baris ini sudah diputuskan.",
-    "comment_required": "Tulis komentar dulu.",
+    "comment_required": "Jelaskan dulu apa yang salah: tulis komentar, atau perbaiki kalimatnya kalau yang salah kalimatnya.",
     "incomplete_answer": "Jawab kedua pertanyaan dulu.",
     "self_review": "Kamu tidak bisa memutuskan baris yang kamu periksa sendiri.",
     "not_assigned": "Baris ini sudah tidak ada di antrean kamu.",
@@ -91,5 +91,9 @@
     "too_many_labels": "Labelnya sudah terlalu banyak. Pakai yang sudah ada."
   },
   "marks": "Tanda di kalimat ini",
-  "addLabel": "Tambah label {name}"
+  "addLabel": "Tambah label {name}",
+  "sentenceFix": "Usulan kalimat yang benar",
+  "sentenceFixHint": "Ubah langsung di sini. Teks asli tetap tersimpan dan usulanmu diekspor terpisah. Kosongkan untuk kembali ke teks asli.",
+  "proposed": "Usulan kalimat: {text}",
+  "markSelection": "Tandai “{text}”"
 }

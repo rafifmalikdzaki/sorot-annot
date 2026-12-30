@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { entitiesKey, type PiiAnswer } from "@sorot/core";
+import { entitiesKey, needsPiiComment, type PiiAnswer } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 import { VerifyError, errorKey, itemEntities, verifyCall, type Task } from "./api";
@@ -89,7 +89,16 @@ function TaskView({ task, onDone, onReload }: { task: Task; onDone: () => void; 
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
-  const untouched = entitiesKey(itemEntities(task.item)) === entitiesKey(answer.entities);
+  // "All correct" must never wipe out a complaint the reviewer already recorded.
+  const untouched =
+    entitiesKey(itemEntities(task.item)) === entitiesKey(answer.entities) &&
+    answer.maskOk !== false &&
+    answer.sentenceOk !== false &&
+    !answer.comment.trim();
+  const edit = (next: PiiAnswer) => {
+    setError(null);
+    change(next);
+  };
 
   const handleSubmit = async (final: PiiAnswer) => {
     if (busy) return;
@@ -97,8 +106,7 @@ function TaskView({ task, onDone, onReload }: { task: Task; onDone: () => void; 
       setError(t("verify:errors.incomplete_answer"));
       return;
     }
-    const changed = entitiesKey(itemEntities(task.item)) !== entitiesKey(final.entities);
-    if (!final.comment.trim() && (!final.sentenceOk || (!final.maskOk && !changed))) {
+    if (needsPiiComment(itemEntities(task.item), final)) {
       setError(t("verify:errors.comment_required"));
       return;
     }
@@ -113,7 +121,7 @@ function TaskView({ task, onDone, onReload }: { task: Task; onDone: () => void; 
       setBusy(false);
     }
   };
-  const allGood = () => void handleSubmit({ ...answer, maskOk: true, sentenceOk: true });
+  const allGood = () => void handleSubmit({ ...answer, maskOk: true, sentenceOk: true, sentenceFix: "" });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -137,9 +145,9 @@ function TaskView({ task, onDone, onReload }: { task: Task; onDone: () => void; 
         <Card style={{ background: "var(--sorot-unsure)" }}>{t("verify:returned", { reason: task.returnedReason })}</Card>
       )}
       <div className="sorot-verify-grid">
-        <PiiEditor item={task.item} value={answer} onChange={change} />
+        <PiiEditor item={task.item} value={answer} onChange={edit} />
         <Card>
-          <PiiQuestions item={task.item} value={answer} onChange={change} />
+          <PiiQuestions item={task.item} value={answer} onChange={edit} />
           {error && (
             <div role="alert" style={{ marginTop: "12px", fontWeight: 600 }}>
               <p>{error}</p>

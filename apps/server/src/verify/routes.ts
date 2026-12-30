@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import {
   PII_LABEL_RE,
+  needsPiiComment,
   type LabelSetVersion,
   createId,
   findPiiProblem,
@@ -66,10 +67,13 @@ function readAnswer(body: Partial<PiiAnswer>, item: Item, complete: boolean): Pi
   const entities = body.entities.map(({ start, end, label, text, action }) => ({ start, end, label, text, action }));
   const problem = findPiiProblem(String(item.content.text ?? ""), entities);
   if (problem) throw new ApiError(400, problem);
+  const text = String(item.content.text ?? "");
+  const fix = String(body.sentenceFix ?? "").slice(0, 20_000);
   return {
     entities: sortEntities(entities),
     maskOk: typeof body.maskOk === "boolean" ? body.maskOk : null,
     sentenceOk: typeof body.sentenceOk === "boolean" ? body.sentenceOk : null,
+    sentenceFix: body.sentenceOk === false && fix.trim() && fix !== text ? fix : "",
     comment: String(body.comment ?? "").trim().slice(0, 4000)
   };
 }
@@ -307,8 +311,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       if (kind === "submit") {
         // Editing the masks means the original ones were not right.
         if (outcome === "changed" && answer.maskOk) throw new ApiError(400, "changed_masks_marked_correct");
-        if (outcome === "flagged" && !answer.comment) throw new ApiError(400, "comment_required");
-        if (!answer.sentenceOk && !answer.comment) throw new ApiError(400, "comment_required");
+        if (needsPiiComment(originalEntities(item), answer)) throw new ApiError(400, "comment_required");
       }
 
       const last = (yield q.get<Row & { id: string; submitted: number }>(
@@ -595,6 +598,7 @@ function exportLine(
       status: state,
       masks_changed: state === "verified" && entitiesKey(original) !== entitiesKey(entities),
       sentence_ok: state === "verified" ? (final?.sentenceOk ?? true) : null,
+      suggested_text: state === "verified" ? final?.sentenceFix || null : null,
       reviewers: answers.map((a) => a.name),
       comments: [
         ...answers.filter((a) => a.comment).map((a) => ({ by: a.name, text: a.comment })),

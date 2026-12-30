@@ -36,7 +36,7 @@
   "yes": "Yes",
   "no": "No",
   "comment": "Comment",
-  "commentNeeded": "Comment (required when something isn't correct)",
+  "commentNeeded": "Comment (required: say what is wrong)",
   "allGood": "All correct, next (Y)",
   "submit": "Submit and next",
   "shortcuts": "Y: all correct. Ctrl+Enter: submit.",
@@ -77,12 +77,12 @@
   "sentenceAlpha": "Sentence correct? (Krippendorff's alpha)",
   "undefinedScore": "Can't be calculated: every answer is the same",
   "exportTitle": "Download results",
-  "exportBody": "JSONL with the corrected marks and masked text, status and comments. Reviewer names become R1, R2 and so on. Unfinished rows keep their original marks.",
+  "exportBody": "JSONL with the corrected marks and masked text, status, proposed sentences and comments. Reviewer names become R1, R2 and so on. Unfinished rows keep their original marks.",
   "exportButton": "Download JSONL",
   "errors": {
     "changed_elsewhere": "This row changed elsewhere. Reload to see the latest version.",
     "already_decided": "This row has already been decided.",
-    "comment_required": "Add a comment first.",
+    "comment_required": "Say what is wrong first: add a comment, or correct the sentence if that is the problem.",
     "incomplete_answer": "Answer both questions first.",
     "self_review": "You can't decide on a row you checked yourself.",
     "not_assigned": "This row is no longer in your queue.",
@@ -91,5 +91,9 @@
     "too_many_labels": "There are too many labels. Use an existing one."
   },
   "marks": "Marks in this sentence",
-  "addLabel": "Add label {name}"
+  "addLabel": "Add label {name}",
+  "sentenceFix": "Proposed correct sentence",
+  "sentenceFixHint": "Edit it here. The original text is kept and your proposal is exported separately. Clear it to return to the original.",
+  "proposed": "Proposed sentence: {text}",
+  "markSelection": "Mark “{text}”"
 }
