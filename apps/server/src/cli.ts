@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { join } from "node:path";
 import { validateTemplate } from "@sorot/template";
 import { openSqliteDb } from "./db/sqlite.js";
-import { openPostgresDb } from "./db/postgres.js";
+import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
 import { createAuthService } from "./auth/service.js";
@@ -179,7 +179,7 @@ export async function restoreSqlite(
 }
 
 async function openByArg(spec: string): Promise<DbPort> {
-  if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec);
+  if (/^postgres(ql)?:\/\//i.test(spec)) return openPostgresDb(spec, postgresOptionsFromEnv(process.env));
   return openSqliteDb(spec);
 }
 
@@ -218,7 +218,7 @@ async function main() {
     const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
     const publicUrl = process.env.SOROT_URL ?? `http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? "3000"}`;
     const db = process.env.DATABASE_URL
-      ? openPostgresDb(process.env.DATABASE_URL)
+      ? openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env))
       : openSqliteDb(join(dataDir, "sorot.db"));
     await runMigrations(db);
     const auth = createAuthService(db, { publicUrl, serverSecret: secret });

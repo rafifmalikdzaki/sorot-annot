@@ -1,12 +1,41 @@
 import type { DbPort } from "./port.js";
 
-export const LATEST_SCHEMA_VERSION = 1;
+export const LATEST_SCHEMA_VERSION = 2;
 
 interface Migration {
   version: number;
   name: string;
   sql: (dialect: "sqlite" | "postgres") => string[];
 }
+
+const ALL_TABLES = [
+  "schema_migrations",
+  "workspaces",
+  "projects",
+  "members",
+  "label_set_versions",
+  "guideline_versions",
+  "items",
+  "assignments",
+  "annotation_revisions",
+  "decisions",
+  "sample_field_revisions",
+  "threads",
+  "import_recipes",
+  "quarantine_rows",
+  "users",
+  "sessions",
+  "login_challenges",
+  "rate_counters",
+  "recovery_codes",
+  "invitations",
+  "agent_tokens",
+  "agent_suggestions",
+  "webhooks",
+  "webhook_outbox",
+  "activity_events",
+  "auth_meta",
+];
 
 const MIGRATIONS: Migration[] = [
   {
@@ -245,6 +274,54 @@ const MIGRATIONS: Migration[] = [
 
       return stmts;
     }
+  },
+  {
+    version: 2,
+    name: "query_columns_indexes_and_postgres_rls",
+    sql(dialect) {
+      const stmts = [
+        "ALTER TABLE items ADD COLUMN external_id TEXT",
+        "ALTER TABLE items ADD COLUMN position INTEGER",
+        "ALTER TABLE items ADD COLUMN slots INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE assignments ADD COLUMN item_id TEXT",
+        "ALTER TABLE assignments ADD COLUMN annotator_id TEXT",
+        "ALTER TABLE annotation_revisions ADD COLUMN submitted INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE annotation_revisions ADD COLUMN outcome TEXT",
+        "ALTER TABLE annotation_revisions ADD COLUMN answer_key TEXT",
+        "ALTER TABLE decisions ADD COLUMN action TEXT",
+        "CREATE UNIQUE INDEX idx_items_external ON items (project_id, external_id)",
+        "CREATE INDEX idx_items_position ON items (project_id, position)",
+        "CREATE UNIQUE INDEX idx_assignments_item ON assignments (item_id, annotator_id)",
+        "CREATE INDEX idx_assignments_person ON assignments (project_id, annotator_id)",
+        "CREATE INDEX idx_revisions_item ON annotation_revisions (item_id, actor_id, created_at)",
+        "CREATE INDEX idx_revisions_project ON annotation_revisions (project_id, created_at)",
+        "CREATE INDEX idx_decisions_item ON decisions (item_id, created_at)",
+        "CREATE INDEX idx_decisions_project ON decisions (project_id, created_at)",
+        "CREATE INDEX idx_threads_project ON threads (project_id, item_id)",
+        "CREATE INDEX idx_members_project ON members (project_id)",
+        "CREATE INDEX idx_activity_prev ON activity_events (prev_hash)",
+        "CREATE INDEX idx_activity_at ON activity_events (at)"
+      ];
+      if (dialect === "postgres") {
+        // Hosted Postgres (e.g. Supabase) may publish this schema over a REST API.
+        // RLS with no policies denies everyone except the owner role Sorot connects as.
+        for (const table of ALL_TABLES) {
+          stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+        }
+        stmts.push(
+          `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                FOREACH t IN ARRAY ARRAY[${ALL_TABLES.map((t) => `'${t}'`).join(", ")}] LOOP
+                  EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+                END LOOP;
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
   }
 ];
 
@@ -268,6 +345,11 @@ export async function runMigrations(db: DbPort): Promise<number> {
   for (const mig of MIGRATIONS) {
     if (applied.some((a) => Number(a.version) === mig.version)) continue;
     await db.tx(function* (q) {
+      // Another instance may have migrated while this one waited for the lock.
+      const done = (yield q.get("SELECT version FROM schema_migrations WHERE version = ?", [
+        mig.version
+      ])) as unknown;
+      if (done) return mig.version;
       const statements = mig.sql(db.dialect);
       for (const s of statements) {
         yield q.run(s);

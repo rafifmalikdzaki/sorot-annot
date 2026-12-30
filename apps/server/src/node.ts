@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { openSqliteDb } from "./db/sqlite.js";
-import { openPostgresDb } from "./db/postgres.js";
+import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { createDiskFileStore } from "./files/disk.js";
 import { createS3FileStore } from "./files/s3.js";
@@ -65,7 +65,7 @@ export async function startNodeServer() {
   });
 
   const db = process.env.DATABASE_URL
-    ? openPostgresDb(process.env.DATABASE_URL)
+    ? openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env))
     : openSqliteDb(join(dataDir, "sorot.db"));
   await runMigrations(db);
 

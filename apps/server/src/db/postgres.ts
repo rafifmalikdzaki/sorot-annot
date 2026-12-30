@@ -3,12 +3,43 @@ import { toPostgresPlaceholders, type AsyncTxQuery, type DbPort, type SqlParam }
 
 const ADVISORY_LOCK_KEY = 73849201;
 
+export interface PostgresOptions {
+  max?: number;
+  /** Require TLS with certificate verification. */
+  ssl?: boolean;
+  ca?: string;
+}
+
+/** DATABASE_SSL=require|disable; DATABASE_CA_CERT holds a PEM certificate (Supabase uses its own CA). */
+export function postgresOptionsFromEnv(
+  env: Record<string, string | undefined>,
+  defaults: PostgresOptions = {}
+): PostgresOptions {
+  const ca = env.DATABASE_CA_CERT?.replaceAll("\\n", "\n");
+  const ssl =
+    env.DATABASE_SSL === "disable" ? false : env.DATABASE_SSL === "require" || Boolean(ca) || defaults.ssl === true;
+  return { ...defaults, ssl, ...(ca ? { ca } : {}) };
+}
+
 /**
  * Plain Postgres 14+ driver using `pg` with zero provider-specific extensions or RLS.
  * Uses transaction-scoped advisory locks (`pg_advisory_xact_lock`) so it remains safe behind poolers.
  */
-export function openPostgresDb(connectionString: string): DbPort {
-  const pool = new pg.Pool({ connectionString });
+export function openPostgresDb(connectionString: string, options: PostgresOptions = {}): DbPort {
+  const url = new URL(connectionString);
+  if (options.ssl) {
+    // pg lets URL parameters override the ssl option, so keep certificate checks authoritative.
+    for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey", "uselibpqcompat"]) {
+      url.searchParams.delete(key);
+    }
+  }
+  const pool = new pg.Pool({
+    connectionString: url.toString(),
+    ...(options.max ? { max: options.max } : {}),
+    ...(options.ssl ? { ssl: { rejectUnauthorized: true, ...(options.ca ? { ca: options.ca } : {}) } } : {})
+  });
+  // Poolers drop idle connections; without a listener that would crash the process.
+  pool.on("error", (err) => console.error(`Postgres idle connection error: ${err.message}`));
 
   return {
     dialect: "postgres",
