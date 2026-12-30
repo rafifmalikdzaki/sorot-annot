@@ -31,6 +31,7 @@ import {
 } from "./auth/service.js";
 import { detectAlerts, recordActivity, verifyLogChain, type ActivityRow } from "./audit.js";
 import { need } from "./policy.js";
+import { registerVerifyRoutes } from "./verify/routes.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
 export interface SorotAppOptions {
@@ -1613,6 +1614,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       [projectId]
     );
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
+  });
+
+  registerVerifyRoutes(app, {
+    db,
+    hmacKey,
+    guard: (c, action, projectId) =>
+      enforceNeed(
+        c,
+        action,
+        action === "decision.create" ? { kind: "item", projectId } : { kind: "project", projectId }
+      )
   });
 
   // ---- Optional built SPA static asset serving (apps/web/dist)

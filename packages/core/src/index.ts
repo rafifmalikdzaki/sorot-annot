@@ -8,3 +8,4 @@ export * from "./policy.js";
 export * from "./segmentation.js";
 export * from "./registries.js";
 export * from "./ports.js";
+export * from "./pii.js";

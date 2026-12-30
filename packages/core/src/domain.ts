@@ -227,6 +227,8 @@ export const DecisionSchema = z.object({
   labelId: z.string().min(1).nullable(),
   action: DecisionActionSchema.default("approve"),
   reason: z.string().default(""),
+  /** Final answer chosen by the decider, when it is more than one label. */
+  payload: z.array(AnswerPayloadSchema).optional(),
   createdAt: IsoTimestampSchema
 });
 export type Decision = z.infer<typeof DecisionSchema>;

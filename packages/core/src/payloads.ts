@@ -50,6 +50,8 @@ export const SpanPayloadSchema = z
     start: z.number().int().min(0),
     end: z.number().int().min(1),
     quote: z.string().min(1),
+    /** Redaction projects: hide this span, or keep it visible. */
+    action: z.enum(["mask", "keep"]).optional(),
     origin: AnnotationOriginSchema.optional()
   })
   .refine((v) => v.end > v.start, { message: "span end must be greater than start" });
@@ -57,6 +59,8 @@ export const SpanPayloadSchema = z
 export const ClassPayloadSchema = z
   .object({
     type: z.literal("class"),
+    /** Which question this answers, when a task asks more than one. */
+    name: z.string().min(1).optional(),
     label: z.string().min(1),
     path: z.array(z.string().min(1)).min(1).max(6).optional(),
     origin: AnnotationOriginSchema.optional()

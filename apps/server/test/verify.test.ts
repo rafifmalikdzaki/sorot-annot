@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createId } from "@sorot/core";
+import { importPii } from "../src/verify/import.js";
+import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
+
+// Invented rows only: the real dataset is private.
+function row(i: number) {
+  const code = `ZX-${1000 + i}`;
+  const text = `Halo 👋 pesanan ${code} belum tiba, kata Sari.`;
+  const at = (s: string) => Array.from(text.slice(0, text.indexOf(s))).length;
+  const span = (s: string, label: string, m: string) => ({
+    start: BigInt(at(s)), end: BigInt(at(s) + s.length), label, text: s, action: "mask", mention_id: m, persona_id: "1"
+  });
+  return {
+    record_id: `rec${i}`,
+    text,
+    masked_text: `Halo 👋 pesanan [ORDER_ID] belum tiba, kata [PERSON].`,
+    entities: [span(code, "ORDER_ID", "m1"), span("Sari", "PERSON", "m2")],
+    hard_negatives: [],
+    domain: "ecommerce"
+  };
+}
+const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => row(from + i));
+const opts = { projectName: "PII", dataset: "example/pii", revision: "abc" };
+
+describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
+  let srv: Awaited<ReturnType<typeof createTestServer>>;
+  let admin: TestUser;
+  let ani: TestUser;
+  let budi: TestUser;
+  let pid: string;
+  let base: string;
+
+  async function setup(overlap: number, n = 4) {
+    const res = await importPii(srv.db, [{ split: "test", rows: rows(0, n) }], { ...opts, overlap });
+    pid = res.projectId;
+    base = `/api/verify/${pid}`;
+    ani = await srv.member(pid, "reviewer", "ani");
+    budi = await srv.member(pid, "reviewer", "budi");
+    return res;
+  }
+  beforeEach(async () => {
+    srv = await createTestServer(dialect);
+    admin = await srv.admin();
+  });
+  afterEach(() => srv.close());
+
+  const next = async (u: TestUser) => (await u.call("POST", `${base}/next`, {})).body.tasks as any[];
+  const strip = (e: any) => ({ start: e.start, end: e.end, label: e.label, text: e.text, action: e.action });
+  const answer = (task: any, extra: Record<string, unknown> = {}) => ({
+    id: createId(), parentId: task.parentId, kind: "submit", seconds: 5,
+    entities: task.item.content.entities.map(strip), maskOk: true, sentenceOk: true, comment: "", ...extra
+  });
+  const submit = (u: TestUser, task: any, extra?: Record<string, unknown>) =>
+    u.call("POST", `${base}/items/${task.item.id}/revisions`, answer(task, extra));
+  const summary = async () => (await admin.call("GET", `${base}/summary`)).body;
+
+  it("imports test before train, adds nothing on a second run, and refuses bad rows", async () => {
+    const splits = [{ split: "test", rows: rows(0, 10) }, { split: "train", rows: rows(10, 20) }];
+    const first = await importPii(srv.db, splits, opts);
+    expect(first).toMatchObject({ added: 30, alreadyThere: 0, doubleChecked: 3 });
+    expect(await importPii(srv.db, splits, opts)).toMatchObject({ projectId: first.projectId, added: 0, alreadyThere: 30 });
+    const list = (await admin.call("GET", `/api/verify/${first.projectId}/items`)).body.items;
+    expect(list.slice(0, 10).every((i: any) => i.split === "test")).toBe(true);
+
+    const bad = { ...row(99), masked_text: "salah" };
+    await expect(importPii(srv.db, [{ split: "test", rows: [bad] }], { ...opts, projectName: "B" })).rejects.toThrow(/rec99/);
+  });
+
+  it("gives each row to one reviewer and finishes unchanged rows without a second look", async () => {
+    await setup(0);
+    const [a, b] = await Promise.all([next(ani), next(budi)]);
+    const ids = [...a, ...b].map((t) => t.item.id);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    const [who, tasks] = a.length ? ([ani, a] as const) : ([budi, b] as const);
+    expect((await submit(who, tasks[0])).status).toBe(200);
+    expect(await summary()).toMatchObject({ total: 4, verified: 1, open: 3, decision: 0 });
+    // A row someone else holds is not writable.
+    const other = who === ani ? budi : ani;
+    expect((await submit(other, tasks[1])).status).toBe(404);
+  });
+
+  it("keeps drafts private to status, restores them, and refuses stale or invalid answers", async () => {
+    await setup(0);
+    const [task] = await next(ani);
+    const draft = await submit(ani, task, { kind: "draft", comment: "nanti" });
+    expect(draft.status).toBe(200);
+    expect(await summary()).toMatchObject({ open: 4 });
+    const again = (await next(ani)).find((t) => t.item.id === task.item.id);
+    expect(again.saved).toMatchObject({ submitted: false, answer: { comment: "nanti" } });
+
+    expect((await submit(ani, task)).body.error).toBe("changed_elsewhere");
+    expect((await submit(ani, again, { sentenceOk: false })).body.error).toBe("comment_required");
+    expect((await submit(ani, again, { entities: [] })).body.error).toBe("changed_masks_marked_correct");
+    const shifted = again.item.content.entities.map(strip);
+    shifted[0].start += 1;
+    expect((await submit(ani, again, { entities: shifted, maskOk: false })).body.error).toBe("text_mismatch");
+  });
+
+  it("hides the first answer on a double-checked row and never lets a reviewer decide on their own", async () => {
+    await setup(1, 1);
+    const [a] = await next(ani);
+    await submit(ani, a, { entities: [], maskOk: false, comment: "rahasia-ani" });
+    const seen = await budi.call("POST", `${base}/next`, {});
+    expect(seen.text).not.toContain("rahasia-ani");
+    for (const path of [`${base}/decisions`, `/api/store/projects/${pid}/revisions`, `/api/store/projects/${pid}/decisions`]) {
+      expect((await budi.call("GET", path)).text).not.toContain("rahasia-ani");
+    }
+    await submit(budi, seen.body.tasks[0]);
+    expect(await summary()).toMatchObject({ decision: 1 });
+
+    expect((await ani.call("GET", `${base}/decisions`)).body.tasks).toEqual([]);
+    const [d] = (await admin.call("GET", `${base}/decisions`)).body.tasks;
+    const basedOn = d.answers.map((x: any) => x.id);
+    const body = { id: createId(), action: "approve", basedOn, ...d.answers[0].answer };
+    expect((await ani.call("POST", `${base}/items/${a.item.id}/decision`, body)).status).toBe(403);
+    expect((await admin.call("POST", `${base}/items/${a.item.id}/decision`, { ...body, basedOn: [] })).status).toBe(409);
+    expect((await admin.call("POST", `${base}/items/${a.item.id}/decision`, body)).status).toBe(200);
+    expect(await summary()).toMatchObject({ verified: 1, decision: 0 });
+  });
+
+  it("sends a row back with a reason and accepts the new answer", async () => {
+    await setup(0, 1);
+    const [a] = await next(ani);
+    await submit(ani, a, { sentenceOk: false, comment: "aneh" });
+    const [d] = (await budi.call("GET", `${base}/decisions`)).body.tasks;
+    await budi.call("POST", `${base}/items/${a.item.id}/decision`, {
+      id: createId(), action: "request_revision", reason: "cek lagi", basedOn: d.answers.map((x: any) => x.id)
+    });
+    const [again] = await next(ani);
+    expect(again.returnedReason).toBe("cek lagi");
+    expect((await submit(ani, again)).status).toBe(200);
+    expect(await summary()).toMatchObject({ verified: 1, open: 0 });
+  });
+
+  it("reports agreement by first answers and exports corrected, anonymous rows", async () => {
+    await setup(1, 4);
+    const a = await next(ani);
+    const b = await next(budi);
+    for (const [i, t] of a.entries()) {
+      await submit(ani, t, i === 0 ? { entities: [strip(t.item.content.entities[0])], maskOk: false } : {});
+    }
+    for (const t of b) await submit(budi, t);
+    const agree = (await admin.call("GET", `${base}/agreement`)).body;
+    expect(agree).toMatchObject({ pairs: 4, enough: false, exactSpans: 0.75, mask: { yes: 3, no: 0, split: 1 } });
+    expect(agree.spanF1).toBeCloseTo(14 / 15, 10);
+
+    const [d] = (await admin.call("GET", `${base}/decisions`)).body.tasks;
+    const chosen = d.answers.find((x: any) => x.answer.entities.length === 1);
+    await admin.call("POST", `${base}/items/${d.item.id}/decision`, {
+      id: createId(), action: "approve", basedOn: d.answers.map((x: any) => x.id), ...chosen.answer
+    });
+    expect((await ani.call("GET", `${base}/export`)).status).toBe(403);
+    const text = (await admin.call("GET", `${base}/export`)).text;
+    const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(4);
+    const fixed = lines.find((l) => l.record_id === d.item.externalId);
+    expect(fixed.masked_text).toBe("Halo 👋 pesanan [ORDER_ID] belum tiba, kata Sari.");
+    expect(fixed.entities[0].mention_id).toBe("m1");
+    expect(fixed.verification).toMatchObject({ status: "verified", masks_changed: true });
+    expect(text).not.toContain(ani.id);
+  });
+
+  it("returns a departed reviewer's rows to the pool", async () => {
+    await setup(0);
+    await next(ani);
+    expect(await next(budi)).toHaveLength(0);
+    expect((await ani.call("POST", `${base}/release`, { userId: ani.id })).status).toBe(403);
+    expect((await admin.call("POST", `${base}/release`, { userId: ani.id })).body.released).toBe(4);
+    expect(await next(budi)).toHaveLength(4);
+  });
+});

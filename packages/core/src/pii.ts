@@ -1,0 +1,111 @@
+import { createId } from "./ids.js";
+import type { AnswerPayload } from "./payloads.js";
+import { toCodePoints } from "./unicode.js";
+
+export type PiiAction = "mask" | "keep";
+
+/** Offsets are zero-based Unicode code points; `end` is exclusive. */
+export interface PiiEntity {
+  start: number;
+  end: number;
+  label: string;
+  text: string;
+  action: PiiAction;
+}
+
+export interface PiiAnswer {
+  entities: PiiEntity[];
+  /** Were the dataset's original masks right? Null means not answered yet (drafts only). */
+  maskOk: boolean | null;
+  sentenceOk: boolean | null;
+  comment: string;
+}
+
+export type PiiOutcome = "clean" | "changed" | "flagged";
+
+export type PiiProblem = "bad_range" | "text_mismatch" | "bad_label" | "bad_action" | "overlap";
+
+export const PII_LABEL_RE = /^[A-Z][A-Z0-9_]*$/;
+
+export function sortEntities<T extends { start: number; end: number }>(entities: readonly T[]): T[] {
+  return [...entities].sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+export function findPiiProblem(text: string, entities: readonly PiiEntity[]): PiiProblem | null {
+  const chars = toCodePoints(text);
+  let previousEnd = 0;
+  for (const e of sortEntities(entities)) {
+    if (!Number.isInteger(e.start) || !Number.isInteger(e.end) || e.start < 0 || e.end <= e.start || e.end > chars.length) {
+      return "bad_range";
+    }
+    if (chars.slice(e.start, e.end).join("") !== e.text) return "text_mismatch";
+    if (!PII_LABEL_RE.test(e.label)) return "bad_label";
+    if (e.action !== "mask" && e.action !== "keep") return "bad_action";
+    if (e.start < previousEnd) return "overlap";
+    previousEnd = e.end;
+  }
+  return null;
+}
+
+export function buildMaskedText(text: string, entities: readonly PiiEntity[]): string {
+  const chars = toCodePoints(text);
+  let out = "";
+  let cursor = 0;
+  for (const e of sortEntities(entities)) {
+    if (e.action !== "mask") continue;
+    out += `${chars.slice(cursor, e.start).join("")}[${e.label}]`;
+    cursor = e.end;
+  }
+  return out + chars.slice(cursor).join("");
+}
+
+/** Identical for identical spans, whoever drew them and in whatever order. */
+export function entitiesKey(entities: readonly PiiEntity[]): string {
+  return sortEntities(entities)
+    .map((e) => `${e.start}:${e.end}:${e.label}:${e.action}`)
+    .join("|");
+}
+
+export function piiAnswerKey(answer: PiiAnswer): string {
+  return `${entitiesKey(answer.entities)}#${answer.maskOk ? 1 : 0}${answer.sentenceOk ? 1 : 0}`;
+}
+
+export function piiOutcome(original: readonly PiiEntity[], answer: PiiAnswer): PiiOutcome {
+  if (entitiesKey(original) !== entitiesKey(answer.entities)) return "changed";
+  return answer.maskOk && answer.sentenceOk ? "clean" : "flagged";
+}
+
+export function toPiiPayload(answer: PiiAnswer): AnswerPayload[] {
+  return [
+    ...sortEntities(answer.entities).map((e) => ({
+      type: "span" as const,
+      id: createId(),
+      label: e.label,
+      start: e.start,
+      end: e.end,
+      quote: e.text,
+      action: e.action,
+      origin: "human" as const
+    })),
+    ...([["mask_ok", answer.maskOk], ["sentence_ok", answer.sentenceOk]] as const).flatMap(([name, ok]) =>
+      ok === null ? [] : [{ type: "class" as const, name, label: ok ? "yes" : "no", origin: "human" as const }]
+    ),
+    ...(answer.comment ? [{ type: "text" as const, name: "comment", text: answer.comment, links: [], origin: "human" as const }] : [])
+  ];
+}
+
+export function fromPiiPayload(payload: readonly AnswerPayload[]): PiiAnswer {
+  const answer: PiiAnswer = { entities: [], maskOk: null, sentenceOk: null, comment: "" };
+  for (const p of payload) {
+    if (p.type === "span") {
+      answer.entities.push({ start: p.start, end: p.end, label: p.label, text: p.quote, action: p.action ?? "mask" });
+    } else if (p.type === "class" && p.name === "mask_ok") {
+      answer.maskOk = p.label === "yes";
+    } else if (p.type === "class" && p.name === "sentence_ok") {
+      answer.sentenceOk = p.label === "yes";
+    } else if (p.type === "text" && p.name === "comment") {
+      answer.comment = p.text;
+    }
+  }
+  return answer;
+}
