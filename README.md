@@ -16,6 +16,7 @@
     <a href="https://rafifmalikdzaki.github.io/sorot-annot/"><strong>Live Demo (github.io)</strong></a> ·
     <a href="#features">Features</a> ·
     <a href="#quick-start">Quick Start</a> ·
+    <a href="#verify-a-pii-dataset">PII Verification</a> ·
     <a href="#docker--deployment">Docker &amp; Deploy</a> ·
     <a href="#roles--login">Roles &amp; Login</a> ·
     <a href="#cli-reference">CLI</a> ·
@@ -27,6 +28,11 @@
 ---
 
 ## Preview
+
+<p align="center">
+  <img src="docs/assets/verify-preview.png" alt="Checking a sentence whose personal data is highlighted, with label names above the text" width="820" /><br />
+  <sub>Checking personal-data masks in a sentence (invented example)</sub>
+</p>
 
 <table>
   <tr>
@@ -48,6 +54,7 @@
 
 ## Features
 
+- **Personal-data mask verification** — Reviewers read a sentence, fix its marks by selecting text to the exact character, see the masked result live, and answer two questions: were the marks right, and is the sentence right? A random share of rows goes to two people who cannot see each other's answers. Changed or disputed rows go to someone else for a decision. See [Verify a PII dataset](#verify-a-pii-dataset).
 - **26 Annotation Payload Types & 23 Bilingual Templates** — Overlapping/nested text spans, classification, relations, pairwise preferences, QA, OCR transcription, document fields, hierarchical trees, bounding boxes, rotated boxes (OBB), polygons with holes, pose keypoints, COCO RLE masks, PDF regions, overlapping audio segments, video tracks, medical slices (research only), and 3D cuboids.
 - **Blind Mode & Unbiased Quality Control** — Annotators never see teammates' labels before (or after, in blind mode) submission; reviewers cannot adjudicate items they annotated themselves; hidden test questions (`forBrowser` strips `test` flags server-side); pre-randomized agreement sets so Kappa is never biased by active-learning order.
 - **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox.
@@ -96,7 +103,16 @@ docker compose exec sorot admin
 docker compose exec sorot backup /data/backup.db
 ```
 
-### 4. Python SDK
+### 4. Vercel + Postgres
+Any Postgres 14+ works; these steps use Supabase.
+1. Import the repository in Vercel. The root `vercel.json` already holds the build settings.
+2. Set `DATABASE_URL` (Supabase's **transaction pooler** string, port `6543`), `SOROT_URL` (your public address) and `SOROT_SECRET` (32 or more random characters). Set `DATABASE_CA_CERT` to Supabase's downloadable certificate so the connection is verified. Set `SOROT_VERCEL_REGION` to the Vercel region nearest the database, such as `lhr1`.
+3. Deploy. The first request creates the tables.
+4. With the same three variables set on your laptop, run `pnpm sorot admin` for the first admin link.
+
+Sorot does not use Supabase's Data API, so turn it off. Sorot also enables row-level security on all its tables, which blocks that API even when it is on. Give preview deployments their own database.
+
+### 5. Python SDK
 ```bash
 pip install -e clients/python
 export SOROT_TOKEN="sorot_..."
@@ -110,6 +126,23 @@ client = sorot.Client("http://127.0.0.1:3000")
 
 ---
 
+## Verify a PII Dataset
+
+The importer expects Parquet files with `record_id`, `text`, `masked_text` and `entities` (`start`, `end`, `label`, `text`, `action`), where offsets count Unicode characters and `action` is `mask` or `retain`.
+
+```bash
+pnpm sorot import-pii train.parquet test.parquet \
+  --dataset owner/name --revision <commit> --overlap 0.1
+```
+
+- It checks every row first and imports nothing if any offset or masked text does not match. Running it again adds only missing rows.
+- The test split is handed out first. `--overlap` sets the share of rows checked by two people.
+- Reviewers can add a label the dataset lacks; everyone in the project can then use it.
+- Rows accepted unchanged are done. Any change, complaint or disagreement needs a decision from someone who did not check that row.
+- **Results** shows agreement once 20 rows have two answers, and exports JSONL with corrected marks, masked text and comments. Reviewer names become `R1`, `R2`.
+
+---
+
 ## Docker & Deployment
 
 | Deployment | Command / Entry | Database | Media Storage | Notes |
@@ -117,7 +150,7 @@ client = sorot.Client("http://127.0.0.1:3000")
 | **Browser-only / GitHub Pages** | `pnpm build:pages` → `dist-pages/` | IndexedDB (Dexie) | Local / OPFS | Landing page at `/` & `/en/`, live app at `/app/`. |
 | **Laptop / Lab Server** | `sorot start` | Built-in SQLite (`node:sqlite`) | Local disk | Zero required env vars; data in `./.sorot-data`. |
 | **Docker / Railway / Fly.io / VPS** | `deploy/Dockerfile` (multi-stage, non-root) | SQLite (persistent disk) or Postgres 14+ | Disk or S3/R2 | Built-in `/api/health` `HEALTHCHECK`; see `deploy/`. |
-| **Serverless (Vercel / Netlify)** | `apps/server/src/function.ts` | Postgres 14+ **required** | S3/R2 | SQLite rejected (`503`); requires `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
+| **Serverless (Vercel)** | `vercel.json` → `scripts/build-vercel.mjs` | Postgres 14+ **required** | S3/R2 | SQLite rejected (`503`); requires `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
 
 ### Zero-Friction CORS & Configuration
 Copy [`.env.example`](.env.example) only if you want to customize public URLs, CORS, Postgres, SMTP, or S3:
@@ -153,6 +186,7 @@ pnpm sorot backup [out.db]          # Atomic VACUUM INTO backup + SQLite integri
 pnpm sorot restore <backup.db>      # Verify integrity, refuse if server running, back up old DB & restore
 pnpm sorot move <src> <dst>         # Atomic SQLite <-> Postgres migration + activity hash-chain check
 pnpm sorot template <file.json>     # Validate a pure-data project template JSON
+pnpm sorot import-pii <train> <test> # Import a PII dataset for verification (see above)
 ```
 
 ---
@@ -176,7 +210,7 @@ Layer boundaries are enforced by `scripts/check-boundaries.mjs` (`packages/core`
 | `packages/schema` | Deterministic 2,000-row seeded schema inference, PII guard, quarantine, drift detection |
 | `packages/quality` | Practice grading, hidden test-question planting (`plant`/`forBrowser`), Wilson CI, Naive Bayes ordering, `agreementSet` |
 | `packages/metrics` | Agreement metrics (verified within `1e-6` against golden fixtures) + zero-`eval` LoD/LaTeX AST interpreter |
-| `packages/i18n` | 11 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
+| `packages/i18n` | 12 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
 | `packages/sources` / `destinations` | Local + Hugging Face streaming (`/rows` w/ automatic `/splits` config discovery + optional in-memory token → Parquet Range → proxy → `sorot-pack`) & HF PKCE / Drive / Zenodo |
 | `packages/store-*` | Shared `@sorot/store-contract` passing on both `@sorot/store-browser` (Dexie) and `@sorot/store-server` (HTTP) |
 | `apps/web` | React 19 + Vite 8 + Tailwind 4 app (auto-switches between Server Mode and Offline IndexedDB Mode) |
@@ -198,6 +232,9 @@ pnpm build:pages                                       # Build GitHub Pages bund
 node --experimental-strip-types e2e/stage2.spec.ts     # 2 annotators x 50 items + 390px bilingual tour
 node --experimental-strip-types e2e/stage5.spec.ts     # Landing page 390px & 1280px (ID + EN + /app/)
 node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Admin TOTP + Invite + RBAC
+node --experimental-strip-types e2e/verify.spec.ts     # 2 reviewers + admin verify a PII dataset
+node --experimental-strip-types e2e/workbench.spec.ts  # Drafts, undo and submissions
+SOROT_TEST_DATABASE_URL=postgres://… pnpm test         # Also run the server suites on Postgres
 uv run --with pytest pytest clients/python skills -v
 uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 ```
@@ -214,7 +251,7 @@ uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 ## Security Notes & Known Limitations
 
 - **Human security review:** Review the server auth, TOTP, session, and webhook flows before deploying with sensitive production data. Email magic-link/OTP is not a phishing-resistant factor under **NIST SP 800-63B-4**; the `AuthProvider` interface reserves slots for Passkeys and campus SSO.
-- **Live Postgres CI:** The `pg` driver, `$1/$2` placeholder converter, Postgres triggers, and `pg_advisory_xact_lock` are implemented and unit-tested, but a live Postgres 14+ integration run should be executed in CI before multi-replica production use.
+- **Live Postgres CI:** The server suites pass on Postgres 16 when `SOROT_TEST_DATABASE_URL` points to a throwaway server, but CI does not run them yet.
 - **Optional Python converters:** `tools/sorot-convert/` requires external Python libraries (`datumaro`, `spacy`, `nibabel`, `highdicom`, etc.) installed in a separate Python 3.12+ environment.
 - **Stage 8 interactive canvases:** Export builders and domain helpers for PDF/audio/video/medical/3D are complete and tested; dedicated interactive WebGL/PDF.js/WebCodecs/DICOM canvas screens are scoped for when a real project requests each modality.
 

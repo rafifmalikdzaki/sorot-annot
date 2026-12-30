@@ -3,133 +3,115 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sorot — Labeli data bareng teman, tanpa spreadsheet berantakan</title>
-    <meta name="description" content="Aplikasi open source untuk anotasi dan verifikasi teks, gambar, dokumen, suara, video, dan 3D — langsung di browser atau server lab sendiri." />
-    <meta property="og:title" content="Sorot — Anotasi dan verifikasi data riset" />
-    <meta property="og:description" content="Labeli teks, gambar, dan dataset riset langsung di browser atau server lab sendiri." />
-    <link rel="alternate" hreflang="id" href="https://sorot.app/" />
-    <link rel="alternate" hreflang="en" href="https://sorot.app/en/" />
-    <link rel="alternate" hreflang="x-default" href="https://sorot.app/" />
+    <title>Sorot: labeli data bareng teman, tanpa spreadsheet berantakan</title>
+    <meta name="description" content="Labeli dan periksa data riset bareng tim. Bandingkan jawaban, putuskan yang beda, lalu ekspor. Gratis dan open source." />
+    <meta property="og:title" content="Sorot: anotasi dan verifikasi data riset" />
+    <meta property="og:description" content="Jalan di browser, di server lab, atau di Vercel." />
+    <link rel="alternate" hreflang="id" href="https://rafifmalikdzaki.github.io/sorot-annot/" />
+    <link rel="alternate" hreflang="en" href="https://rafifmalikdzaki.github.io/sorot-annot/en/" />
+    <link rel="alternate" hreflang="x-default" href="https://rafifmalikdzaki.github.io/sorot-annot/" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Bricolage+Grotesque:wght@600;700&display=swap" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <header class="hero">
       <div class="wrap">
-        <div class="topbar">
+        <nav class="topbar" aria-label="Menu utama">
           <span class="brand">Sorot</span>
           <a href="#cara">Cara kerja</a>
           <a href="#fitur">Fitur</a>
-          <a href="#format">Format</a>
-          <a href="#pasang">Pasang</a>
-          <a href="./en/">EN</a>
-        </div>
+          <a href="#pasang">Pasang sendiri</a>
+          <a href="#tanya">Pertanyaan</a>
+          <a class="lang" href="./en/" lang="en">English</a>
+        </nav>
         <h1 class="hero-title">Labeli data bareng teman, tanpa spreadsheet berantakan</h1>
+        <p class="lead">Sorot teks, periksa data pribadi, atau tulis ulang kalimat. Bandingkan jawaban, lalu putuskan yang beda. Gratis dan open source.</p>
         <div class="hero-actions">
           <a class="cta" href="./app/">Coba tanpa akun</a>
-          <a class="btn" href="#pasang">Pasang di laptop / lab</a>
+          <a class="link" href="#cara">Lihat cara kerjanya</a>
         </div>
-
-        <div class="demo-sheet">
-          <div class="pens" role="group" aria-label="Pilih stabilo">
-            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 15q4 3 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
-              Positif
-            </button>
-            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 16q4-2 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
-              Negatif
-            </button>
-            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">
-              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><line x1="8" y1="15" x2="16" y2="15" stroke="#17201d" stroke-width="2"/></svg>
-              Netral
-            </button>
-          </div>
-          <div id="demo-sentence" class="sentence"></div>
-          <button type="button" id="toggle-bima" class="btn" aria-pressed="false">Lihat jawaban Bima</button>
+        <div class="pens" role="group" aria-label="Pilih stabilo">
+          <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" aria-label="Stabilo Positif"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#B8F28A"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#B8F28A"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
+          <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" aria-label="Stabilo Negatif"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
+          <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" aria-label="Stabilo Netral"><span><svg viewBox="0 0 120 250" width="104" height="217" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="42" cy="108" r="5.5"/><circle cx="68" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></span></button>
         </div>
       </div>
     </header>
 
-    <main class="wrap">
-      <section id="cara" class="section">
-        <h2>Tiga langkah beres</h2>
-        <div class="steps">
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="6" fill="#FFE94D" stroke="#17201D" stroke-width="3"/><path d="M14 22h20M14 30h12" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
-            <h3>1. Impor data</h3>
-            <p>Unggah CSV, JSONL, Parquet, folder gambar, atau ambil sampel publik dari Hugging Face.</p>
+    <main>
+      <div class="demo-band">
+        <div class="wrap">
+          <div class="demo-sheet">
+            <p class="small">Pilih stabilo di atas, lalu klik kata.</p>
+            <div id="demo-sentence" class="sentence"></div>
+            <div class="demo-foot">
+              <button type="button" id="toggle-bima" class="cta" aria-pressed="false">Lihat jawaban Bima</button>
+              <p class="small">Belang berarti labelnya beda. Pucat berarti baru satu orang yang menandai.</p>
+            </div>
           </div>
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="14" width="36" height="20" rx="6" fill="#B8F28A" stroke="#17201D" stroke-width="3"/><path d="M12 24h24" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
-            <h3>2. Sorot bareng</h3>
-            <p>Tiap orang melabeli di mode buta supaya tidak saling ikut, lengkap dengan soal uji tersembunyi.</p>
-          </div>
-          <div class="card">
-            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16" fill="#7FD0FF" stroke="#17201D" stroke-width="3"/><path d="M17 24l5 5 10-10" fill="none" stroke="#17201D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <h3>3. Putuskan &amp; unduh</h3>
-            <p>Tinjau beda pendapat, salin angka Kappa untuk Bab 3, lalu unduh format siap latih.</p>
+        </div>
+      </div>
+
+      <section id="cara" class="section white">
+        <div class="wrap">
+          <h2>Beda pendapat itu wajar. Yang repot kalau tidak kelihatan.</h2>
+          <div class="steps">
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><rect x="14" y="60" width="312" height="146" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M40 98H296M40 130H270M40 162H180" stroke="#B9C2BC" stroke-width="7" stroke-linecap="round"/><path d="M36 130H190" stroke="#FF9DB8" stroke-width="24"/><path d="M40 130H186" stroke="#17201D" stroke-width="7" stroke-linecap="round"/><g transform="translate(172 128) rotate(152) scale(.62) translate(-60 -8)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g></svg><h3>1. Sorot sendiri dulu</h3><p>Jawaban teman disembunyikan, jadi kalian tidak saling ikut-ikutan.</p></div>
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><defs><pattern id="stripe" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="18" fill="#FF9DB8"/><rect x="9" width="9" height="18" fill="#7FD0FF"/></pattern></defs><g transform="translate(60 4) scale(.44)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FF9DB8"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FF9DB8"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g><g transform="translate(228 4) scale(.44)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="41" cy="108" r="5.5"/><circle cx="67" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g><rect x="14" y="112" width="312" height="94" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M36 158H132" stroke="#FF9DB8" stroke-width="30"/><path d="M132 143H216V173H132Z" fill="url(#stripe)"/><path d="M216 158H300" stroke="#7FD0FF" stroke-width="30"/><path d="M42 158H294" stroke="#17201D" stroke-width="7" stroke-linecap="round" stroke-dasharray="52 14"/><path d="M134 184q7 -9 14 0t14 0t14 0t14 0t14 0t12 0" fill="none" stroke="#17201D" stroke-width="3.5"/></svg><h3>2. Lihat yang beda</h3><p>Kata yang labelnya beda jadi belang. Tidak perlu mencocokkan baris satu-satu.</p></div>
+            <div><svg viewBox="0 0 340 220" aria-hidden="true"><rect x="120" y="60" width="206" height="146" rx="6" fill="#fff" stroke="#17201D" stroke-width="4"/><path d="M146 98H296M146 160H250" stroke="#B9C2BC" stroke-width="7" stroke-linecap="round"/><path d="M142 129H300" stroke="#7FD0FF" stroke-width="28"/><path d="M148 129H292" stroke="#17201D" stroke-width="7" stroke-linecap="round"/><circle cx="300" cy="186" r="26" fill="#B8F28A" stroke="#17201D" stroke-width="4"/><path d="M288 187l9 9 16 -19" fill="none" stroke="#17201D" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(20 14) scale(.78)"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FFE94D"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FFE94D"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></g></svg><h3>3. Putuskan bareng</h3><p>Reviewer memilih jawaban akhir dan menulis alasannya. Semuanya tercatat.</p></div>
           </div>
         </div>
       </section>
 
       <section id="fitur" class="section">
-        <h2>Semua tugas dalam satu meja</h2>
-        <div class="bento">
-          <div class="card span-12"><h3>Caption terhubung ke gambar</h3><div class="mini">Pilih bagian gambar lalu sorot kata yang membicarakannya.</div></div>
-          <div class="card span-5"><h3>Sorot kata</h3><div class="mini">Tumpang tindih &amp; bersarang, pintasan 1–9.</div></div>
-          <div class="card ink span-7"><h3>Skema otomatis</h3><div class="mini">Tebak tipe kolom, sembunyikan PII, tanpa AI atau jaringan.</div></div>
-          <div class="card span-4"><h3>Kotak &amp; poligon</h3><div class="mini">Kotak miring, poligon berlubang, dan koordinat piksel asli.</div></div>
-          <div class="card span-4"><h3>Banding dua jawaban</h3><div class="mini">Urutan acak tanpa nama model, wajib alasan saat seri.</div></div>
-          <div class="card span-4"><h3>Tanya jawab gambar</h3><div class="mini">Bukti area gambar atau pilihan tak bisa dijawab.</div></div>
-          <div class="card span-7"><h3>Tag sampel</h3><div class="mini">Pisahkan konteks sampel dari label yang dinilai.</div></div>
-          <div class="card span-5"><h3>Baca tulisan (OCR)</h3><div class="mini">Potongan besar di atas kotak ketik, tak terbaca jadi ###.</div></div>
-          <div class="card ink span-6"><h3>Terjemah &amp; ringkas</h3><div class="mini">Peringatan angka berubah &amp; beda kata terhadap draf model.</div></div>
-          <div class="card span-6"><h3>Zoom sampai ke sudut</h3><div class="mini">100%–800% dengan kaca pembesar piksel asli.</div></div>
-          <div class="card span-5"><h3>Titik pose &amp; kuas</h3><div class="mini">Skeleton pose &amp; RLE COCO di kanvas asli.</div></div>
-          <div class="card span-7"><h3>Suara, video, sampai 3D</h3><div class="mini">Gelombang tumpang tindih, WebCodecs frame tepat, irisan medis, dan balok 3D.</div></div>
-          <div class="card span-5"><h3>Saran AI aman</h3><div class="mini">Agent hanya menyarankan, tidak pernah membaca label manusia.</div></div>
-          <div class="card span-7"><h3>Kerja tanpa internet</h3><div class="mini">Simpan di IndexedDB browser dan gabung file .sorot.json kapan saja.</div></div>
-        </div>
-      </section>
-
-      <section id="format" class="section">
-        <div class="card">
-          <h2>Sumber data &amp; 63 format siap latih</h2>
-          <p>Ambil langsung dari file lokal atau Hugging Face tanpa menyalin seluruh dataset. Unduh langsung dari browser atau ubah ke 63 format dua arah lewat <code>sorot-convert</code>.</p>
-          <div class="pill-list">
-            <span class="pill">CSV / Excel / TSV</span>
-            <span class="pill">JSON / JSONL / Parquet</span>
-            <span class="pill">CoNLL BIO &amp; spaCy</span>
-            <span class="pill">COCO &amp; YOLO &amp; Pascal VOC</span>
-            <span class="pill">TRL Chat &amp; DPO</span>
-            <span class="pill">FUNSD &amp; PaddleOCR &amp; PAGE XML</span>
-            <span class="pill">SQuAD 2</span>
-            <span class="pill">WebVTT &amp; Praat &amp; RTTM</span>
-            <span class="pill">MOTChallenge &amp; OpenPCDet</span>
-            <span class="pill">NIfTI &amp; DICOM SEG</span>
+        <div class="wrap">
+          <h2>Dari menyorot sampai memeriksa, di satu tempat</h2>
+          <div class="bento">
+            <div class="card span-12 "><h3>Periksa penyamaran data pribadi</h3><p>Baca kalimatnya, betulkan tandanya, dan lihat hasil samarannya langsung. Sebagian baris dicek dua orang tanpa saling melihat.</p><div class="pii"><p>Pesanan <mark class="m-g">ZX-1042<b>ORDER_ID</b></mark> belum tiba, kata <mark class="m-b">Sari<b>PERSON</b></mark></p><p class="masked">Pesanan [ORDER_ID] belum tiba, kata [PERSON]</p></div></div>
+            <div class="card span-5 pink"><h3>Sorot kata di teks</h3><p>Label beda, warna beda. Tombol 1 sampai 9 untuk ganti stabilo.</p></div>
+            <div class="card span-7 ink"><h3>Skema datanya ditebak dulu</h3><p>Kolommu dikenali otomatis tanpa AI. Kolom yang tampak pribadi tidak diimpor kecuali kamu mau.</p></div>
+            <div class="card span-4 green"><h3>Kotak di gambar</h3><p>Koordinat disimpan dalam piksel asli.</p></div>
+            <div class="card span-4 "><h3>Terjemahkan atau tulis ulang</h3><p>Angka yang hilang langsung ketahuan.</p></div>
+            <div class="card span-4 blue"><h3>Beri tag tiap sampel</h3><p>Tag disimpan terpisah dari label yang dinilai.</p></div>
+            <div class="card span-7 yellow"><h3>Internet putus? Pakai mode browser</h3><p>Datanya tersimpan di laptopmu. Gabungkan hasil tim lewat file .sorot.json.</p></div>
+            <div class="card span-5 "><h3>AI menyarankan, kamu yang memutuskan</h3><p>Agen hanya boleh memberi saran dan menandai.</p></div>
           </div>
         </div>
       </section>
 
-      <section class="section">
-        <div class="card" style="background: var(--active)">
-          <h2>Kalimat Kappa siap salin</h2>
-          <p id="kappa-text" style="margin: 10px 0; font-weight: 600">
-            Kesepakatan dua annotator diukur pada kelompok acak sebanyak 200 sampel (20%), menghasilkan Cohen's kappa 0,74 (95% CI 0,68–0,80).
-          </p>
-          <button type="button" id="copy-kappa" class="cta">Salin kalimat</button>
+      <section id="format" class="section ink-band">
+        <div class="wrap">
+          <h2>Datamu masuk dan keluar dengan format yang sudah kamu pakai</h2>
+          <p class="lead">Ambil dari file di laptop atau Hugging Face, lalu ekspor dari browser.</p>
+          <div class="pill-list"><span class="pill">CSV, TSV, Excel</span><span class="pill">JSON, JSONL, Parquet</span><span class="pill">CoNLL BIO, spaCy</span><span class="pill">COCO, YOLO, Pascal VOC</span><span class="pill">TRL Chat, DPO</span><span class="pill">PaddleOCR, SQuAD 2</span><span class="pill">63 format lewat sorot-convert</span></div>
         </div>
       </section>
 
-      <section id="pasang" class="section">
-        <div class="card">
-          <h2>Pasang dalam hitungan menit</h2>
-          <p>Pilih cara yang paling pas: langsung di browser tanpa akun, satu perintah di laptop lab, atau container.</p>
+      <section class="section white">
+        <div class="wrap split">
+          <div>
+            <h2>Pembimbing tanya Kappa? Tinggal salin.</h2>
+            <p class="lead">Sorot menghitung kesepakatan dan menyiapkan kalimat untuk laporanmu.</p>
+          </div>
+          <div class="kappa">
+            <p class="big">κ = 0,74</p>
+            <p id="kappa-text">Dua annotator melabeli 200 ulasan secara terpisah. Kesepakatan antar-annotator mencapai Cohen’s Kappa 0,74. Perbedaan diputuskan oleh satu reviewer.</p>
+            <p class="small">Contoh dari data simulasi.</p>
+            <button type="button" id="copy-kappa" class="btn">Salin kalimat</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="pasang" class="section white">
+        <div class="wrap">
+          <h2>Pilih datanya disimpan di mana</h2>
+          <div class="hosts">
+            <div class="host"><h3><span class="ink-yellow">Cukup browser</span></h3><p>Buka link dan langsung mulai. Datanya tersimpan di laptop masing-masing, lalu digabung lewat file.</p><p class="small">Cocok untuk 2 sampai 3 orang</p></div>
+            <div class="host"><h3><span class="ink-green">Online bareng tim</span></h3><p>Semua orang masuk ke project yang sama lewat link undangan. Jalan di Vercel atau hosting Node lain, dengan Postgres seperti Supabase.</p><p class="small">Cocok kalau timnya berjauhan</p></div>
+            <div class="host"><h3><span class="ink-pink">Server lab</span></h3><p>Dijalankan di komputer lab dengan SQLite bawaan. Data tetap tersimpan di komputer itu.</p><p class="small">Cocok untuk data berizin</p></div>
+          </div>
           <div class="install-tabs" role="tablist" aria-label="Cara pasang">
-            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">CLI (sorot start)</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Browser saja</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button>
-            <button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">Server lab</button><button type="button" class="install-tab" role="tab" data-install-tab="vercel" aria-selected="false">Vercel + Postgres</button><button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button><button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Hanya browser</button><button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
           </div>
           <div class="code-box">
             <pre id="install-code">git clone https://github.com/rafifmalikdzaki/sorot-annot.git
@@ -138,40 +120,31 @@ cd sorot-annot
 sorot start</pre>
             <button type="button" id="copy-install" class="copy-mini">Salin perintah</button>
           </div>
-
-          <div class="table-wrap">
-            <table class="host-table">
-              <thead>
-                <tr>
-                  <th>Pilihan</th>
-                  <th>Database</th>
-                  <th>Cocok untuk</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td><strong>Sendiri (browser saja)</strong></td><td>IndexedDB (tanpa server)</td><td>Skripsi sendiri atau tim kecil tukar file <code>.sorot.json</code></td></tr>
-                <tr><td><strong>Laptop / server lab</strong></td><td>SQLite bawaan (0 pengaturan)</td><td>Satu lab dengan login, mode buta, dan log aktivitas</td></tr>
-                <tr><td><strong>VPS / Railway / Fly.io</strong></td><td>SQLite (disk tetap) atau Postgres</td><td>Tim kampus yang butuh alamat HTTPS bersama</td></tr>
-                <tr><td><strong>Vercel / Netlify</strong></td><td>Postgres 14+ wajib</td><td>Mode fungsi tanpa kelola server</td></tr>
-              </tbody>
-            </table>
-          </div>
         </div>
       </section>
 
-      <section class="section faq">
-        <h2>Pertanyaan umum</h2>
-        <details><summary>Apakah butuh server untuk mulai?</summary><p>Tidak. Mode browser jalan penuh secara statis tanpa akun.</p></details>
-        <details><summary>Apakah data dikirim ke luar?</summary><p>Tidak pernah tanpa tombol kirim yang kamu tekan sendiri.</p></details>
-        <details><summary>Bisa dipakai untuk skripsi kelompok?</summary><p>Ya. Ekspor dan gabungkan file .sorot.json atau pasang server lab SQLite dengan satu perintah.</p></details>
-        <details><summary>Bagaimana cara menghitung Kappa yang jujur?</summary><p>Kappa hanya dihitung dari kelompok sampel acak yang diundi sebelum project dimulai.</p></details>
+      <section id="tanya" class="section">
+        <div class="wrap split faq">
+          <h2>Yang sering ditanya</h2>
+          <div>
+            <details open><summary>Beneran gratis?</summary><p>Ya, kodenya terbuka. Kalau memakai server sewaan, ikuti biaya layanan itu.</p></details>
+            <details><summary>Harus bisa ngoding?</summary><p>Tidak, untuk versi browser dan ikut melabeli. Memasang server butuh orang yang pernah memakai terminal.</p></details>
+            <details><summary>Bisa untuk audio, video, atau 3D?</summary><p>Format datanya sudah didukung untuk konversi. Layar pelabelannya belum ada.</p></details>
+            <details><summary>Apakah dataku dikirim ke tempat lain?</summary><p>Tidak, kecuali kamu sendiri yang menekan tombol kirim. Dalam mode online, data tersimpan di database pilihanmu.</p></details>
+          </div>
+        </div>
       </section>
     </main>
 
-    <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
-      <div class="wrap">
-        <h2>Siap merapikan anotasi risetmu?</h2>
-        <a class="cta" style="margin-top: 12px" href="./app/">Coba tanpa akun</a>
+    <footer class="closing">
+      <div class="wrap split">
+        <div class="closing-text">
+          <h2>Mulai dari satu kalimat</h2>
+          <p class="lead">Tempel datamu, buat tiga label, lalu coba sendiri.</p>
+          <a class="cta" href="./app/">Coba tanpa akun</a>
+          <p class="small"><a href="https://github.com/rafifmalikdzaki/sorot-annot">Kode sumber</a> · Gratis dan open source (MIT)</p>
+        </div>
+        <div class="crowd" aria-hidden="true"><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#FFE94D"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#FFE94D"/></g><circle cx="52" cy="108" r="5.5"/><circle cx="78" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#B8F28A"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#B8F28A"/></g><circle cx="47" cy="108" r="5.5"/><circle cx="73" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg><svg viewBox="0 0 120 250" width="118" height="246" aria-hidden="true"><g stroke="#17201D" stroke-width="5" stroke-linejoin="round"><path d="M44 40 L60 8 L76 20 L76 40Z" fill="#7FD0FF"/><path d="M36 42 H84 L92 74 H28Z" fill="#fff"/><path d="M26 76 Q60 70 94 76 L96 236 Q60 246 24 236Z" fill="#7FD0FF"/></g><circle cx="41" cy="108" r="5.5"/><circle cx="67" cy="108" r="5.5"/><path d="M48 128q12 10 24 0" fill="none" stroke="#17201D" stroke-width="4.5" stroke-linecap="round"/></svg></div>
       </div>
     </footer>
 
