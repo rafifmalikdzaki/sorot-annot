@@ -23,5 +23,16 @@
   "templateValid": "Rancangan valid",
   "templateInvalid": "Ada kesalahan pada rancangan",
   "duplicateTemplate": "Duplikat",
-  "downloadTemplate": "Unduh JSON"
+  "downloadTemplate": "Unduh JSON",
+  "tabTeam": "Tim & Undangan",
+  "tabWebhooks": "Webhook",
+  "tabAgents": "Token Agent",
+  "inviteRole": "Peran undangan",
+  "inviteEmail": "Email (opsional)",
+  "createInvite": "Buat link undangan (7 hari)",
+  "webhookUrl": "URL HTTPS webhook",
+  "addWebhook": "Tambah webhook",
+  "agentTokenName": "Nama token agent",
+  "createAgentToken": "Buat token agent",
+  "copyOnceNotice": "Simpan sekarang — hanya tampil sekali."
 }

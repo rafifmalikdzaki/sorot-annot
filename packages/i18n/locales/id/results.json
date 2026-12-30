@@ -20,5 +20,12 @@
   "neutralizedNotice": "{count} sel diawali =, +, -, atau @ telah dinetralkan untuk Excel.",
   "lossesTitle": "Ringkasan kehilangan data",
   "allFormats": "Semua format (sorot-convert)",
-  "convertCmdHint": "Jalankan perintah ini di laptop atau Colab untuk format Python:"
+  "convertCmdHint": "Jalankan perintah ini di laptop atau Colab untuk format Python:",
+  "deliveryTitle": "Kirim langsung ke repositori luar",
+  "deliveryTarget": "Tujuan kirim",
+  "deliveryRepo": "Nama repo / tujuan",
+  "deliveryPrivate": "Privat (bawaan)",
+  "deliveryCheck": "Cek rencana kirim",
+  "deliveryNotice": "Tidak ada data yang terkirim sebelum kamu menekan tombol kirim. Repo baru selalu privat.",
+  "pythonNotice": "Kode Python jalan di iframe sandbox tanpa akses jaringan dan otomatis berhenti setelah 5 detik."
 }

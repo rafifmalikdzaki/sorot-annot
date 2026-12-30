@@ -19,6 +19,7 @@ import {
   type Workspace
 } from "@sorot/core";
 import { createBrowserStore } from "@sorot/store-browser";
+import { createAuthClient, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
 
@@ -36,6 +37,8 @@ export type RouteKey =
 
 export interface AppState {
   store: StorePort;
+  apiBaseUrl: string;
+  authState: AuthMeResponse | null;
   locale: SupportedLocale;
   role: Role;
   actorId: string;
@@ -65,6 +68,7 @@ export interface AppState {
   completeTour: () => void;
   resetTour: () => void;
   hydrate: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   createProject: (input: {
     name: string;
@@ -149,6 +153,8 @@ const browserStore = createBrowserStore("sorot-web-db");
 
 export const useAppStore = create<AppState>((set, get) => ({
   store: browserStore,
+  apiBaseUrl: "",
+  authState: null,
   locale: detectInitialLocale(
     readStorage(LANG_KEY),
     typeof navigator !== "undefined" ? navigator.language : "id"
@@ -206,7 +212,71 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ tourCompleted: false, route: "tour" });
   },
 
+  async refreshAuth() {
+    const { apiBaseUrl } = get();
+    const client = createAuthClient(apiBaseUrl);
+    const meRes = await client.me();
+    if (!meRes.ok) {
+      set({ authState: { authenticated: false }, ready: true });
+      return;
+    }
+    const me = meRes.data;
+    if (me.authenticated && me.user) {
+      set({
+        authState: me,
+        actorId: me.user.id,
+        actorName: me.user.username ?? me.user.email ?? me.user.id,
+        role: me.user.role
+      });
+      if (!me.session?.requiresTotp) {
+        const { store } = get();
+        const workspaces = await store.listWorkspaces();
+        let ws = workspaces[0] ?? null;
+        if (!ws && (me.user.role === "admin" || me.user.role === "organizer")) {
+          ws = { id: createId(), name: "Sorot Server", createdAt: new Date().toISOString() };
+          await store.putWorkspace(ws);
+        }
+        const projects = await store.listProjects(ws?.id);
+        set({ workspace: ws, projects, ready: true });
+        if (projects[0]) {
+          await get().selectProject(projects[0].id);
+        }
+        return;
+      }
+      set({ route: "account", ready: true });
+      return;
+    }
+    set({ authState: me, route: "account", ready: true });
+  },
+
   async hydrate() {
+    // Auto-detect Sorot server when hosted behind apps/server or configured via VITE_SOROT_API_URL
+    if (typeof window !== "undefined") {
+      const configured = (import.meta.env.VITE_SOROT_API_URL as string | undefined) ?? "";
+      const baseUrl = configured.replace(/\/$/, "");
+      try {
+        const client = createAuthClient(baseUrl);
+        const h = await client.health();
+        if (h.ok && h.data && h.data.ok === true && typeof h.data.dialect === "string") {
+          const serverStore = createServerStore({ baseUrl });
+          const path = window.location.pathname;
+          const isAuthUrl =
+            path.startsWith("/masuk") ||
+            path.startsWith("/setup-admin") ||
+            path.startsWith("/undang");
+          set({
+            store: serverStore,
+            apiBaseUrl: baseUrl,
+            ...(isAuthUrl ? { route: "account" as RouteKey } : {})
+          });
+          await get().refreshAuth();
+          return;
+        }
+      } catch {
+        // Offline or static hosting — fall through to browser-only IndexedDB mode
+      }
+    }
+
     const { store } = get();
     const workspaces = await store.listWorkspaces();
     let ws = workspaces[0] ?? null;

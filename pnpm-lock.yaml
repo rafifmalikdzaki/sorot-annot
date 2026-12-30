@@ -262,6 +262,9 @@ importers:
       '@sorot/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@sorot/destinations':
+        specifier: workspace:*
+        version: link:../../packages/destinations
       '@sorot/format':
         specifier: workspace:*
         version: link:../../packages/format
@@ -283,6 +286,9 @@ importers:
       '@sorot/store-browser':
         specifier: workspace:*
         version: link:../../packages/store-browser
+      '@sorot/store-server':
+        specifier: workspace:*
+        version: link:../../packages/store-server
       '@sorot/template':
         specifier: workspace:*
         version: link:../../packages/template

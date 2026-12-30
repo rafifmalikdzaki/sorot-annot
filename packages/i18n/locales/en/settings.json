@@ -23,5 +23,16 @@
   "templateValid": "Template is valid",
   "templateInvalid": "Template has validation errors",
   "duplicateTemplate": "Duplicate",
-  "downloadTemplate": "Download JSON"
+  "downloadTemplate": "Download JSON",
+  "tabTeam": "Team & Invites",
+  "tabWebhooks": "Webhooks",
+  "tabAgents": "Agent Tokens",
+  "inviteRole": "Invite role",
+  "inviteEmail": "Email (optional)",
+  "createInvite": "Create 7-day invite link",
+  "webhookUrl": "HTTPS webhook URL",
+  "addWebhook": "Add webhook",
+  "agentTokenName": "Agent token name",
+  "createAgentToken": "Create agent token",
+  "copyOnceNotice": "Save this now — shown once only."
 }

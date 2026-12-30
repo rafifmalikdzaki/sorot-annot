@@ -1,14 +1,20 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Label, SampleField } from "@sorot/core";
+import type { Label, Role, SampleField } from "@sorot/core";
+import { createAuthClient } from "@sorot/store-server";
 import { validateTemplate } from "@sorot/template";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
+const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
+
 export function SettingsScreen() {
   const { t } = useTranslation();
   const {
+    store,
+    apiBaseUrl,
+    role,
     activeProjectId,
     labelSets,
     guidelines,
@@ -19,7 +25,16 @@ export function SettingsScreen() {
     saveTemplate
   } = useAppStore();
 
-  const [tab, setTab] = useState<"labels" | "guideline" | "tags" | "template">("labels");
+  const [tab, setTab] = useState<"labels" | "guideline" | "tags" | "template" | "team" | "webhooks" | "agents">("labels");
+  const [inviteRole, setInviteRole] = useState<Role>("annotator");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState<string | null>(null);
+  const [agentName, setAgentName] = useState("");
+  const [agentRawToken, setAgentRawToken] = useState<string | null>(null);
+  const [serverMsg, setServerMsg] = useState<string | null>(null);
+  const client = createAuthClient(apiBaseUrl);
   const activeLabelSet = labelSets[labelSets.length - 1];
   const activeGuideline = guidelines[guidelines.length - 1];
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
@@ -95,6 +110,21 @@ export function SettingsScreen() {
         <Button variant={tab === "template" ? "primary" : "default"} onClick={() => setTab("template")}>
           {t("settings:tabTemplate")}
         </Button>
+        {store.capabilities.auth && (
+          <>
+            <Button variant={tab === "team" ? "primary" : "default"} onClick={() => setTab("team")}>
+              {t("settings:tabTeam")}
+            </Button>
+            <Button variant={tab === "webhooks" ? "primary" : "default"} onClick={() => setTab("webhooks")}>
+              {t("settings:tabWebhooks")}
+            </Button>
+            {role === "admin" && (
+              <Button variant={tab === "agents" ? "primary" : "default"} onClick={() => setTab("agents")}>
+                {t("settings:tabAgents")}
+              </Button>
+            )}
+          </>
+        )}
       </div>
 
       {tab === "labels" && (
@@ -259,6 +289,140 @@ export function SettingsScreen() {
               {t("common:save")}
             </Button>
             <Button onClick={handleDownloadTemplate}>{t("settings:downloadTemplate")}</Button>
+          </div>
+        </Card>
+      )}
+
+      {tab === "team" && store.capabilities.auth && activeProjectId && (
+        <Card>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>
+            <label style={{ fontSize: "13px", fontWeight: 600 }}>
+              {t("settings:inviteRole")}
+              <select
+                className="sorot-input"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as Role)}
+              >
+                {INVITE_ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {t(`common:roles.${r}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label style={{ fontSize: "13px", fontWeight: 600 }}>
+              {t("settings:inviteEmail")}
+              <input
+                type="email"
+                className="sorot-input"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+              />
+            </label>
+            <Button
+              variant="primary"
+              onClick={async () => {
+                setServerMsg(null);
+                const res = await client.createInvitation({
+                  projectId: activeProjectId,
+                  role: inviteRole,
+                  email: inviteEmail.trim() || null
+                });
+                if (res.ok && res.data.inviteUrl) {
+                  setCreatedInviteUrl(res.data.inviteUrl);
+                } else {
+                  setServerMsg(res.data.error ?? "error");
+                }
+              }}
+            >
+              {t("settings:createInvite")}
+            </Button>
+            {createdInviteUrl && (
+              <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "8px", borderRadius: "8px" }}>
+                <div>{t("settings:copyOnceNotice")}</div>
+                <code data-testid="invite-url" style={{ wordBreak: "break-all" }}>
+                  {createdInviteUrl}
+                </code>
+              </div>
+            )}
+            {serverMsg && <Badge bg="var(--sorot-unsure)">{serverMsg}</Badge>}
+          </div>
+        </Card>
+      )}
+
+      {tab === "webhooks" && store.capabilities.auth && activeProjectId && (
+        <Card>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>
+            <label style={{ fontSize: "13px", fontWeight: 600 }}>
+              {t("settings:webhookUrl")}
+              <input
+                type="url"
+                className="sorot-input"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+              />
+            </label>
+            <Button
+              variant="primary"
+              onClick={async () => {
+                setServerMsg(null);
+                const res = await client.createWebhook(activeProjectId, { url: webhookUrl });
+                if (res.ok && res.data.secret) {
+                  setWebhookSecret(res.data.secret);
+                } else {
+                  setServerMsg(res.data.error ?? "error");
+                }
+              }}
+            >
+              {t("settings:addWebhook")}
+            </Button>
+            {webhookSecret && (
+              <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "8px", borderRadius: "8px" }}>
+                <div>{t("settings:copyOnceNotice")}</div>
+                <code style={{ wordBreak: "break-all" }}>{webhookSecret}</code>
+              </div>
+            )}
+            {serverMsg && <Badge bg="var(--sorot-unsure)">{serverMsg}</Badge>}
+          </div>
+        </Card>
+      )}
+
+      {tab === "agents" && store.capabilities.auth && role === "admin" && activeProjectId && (
+        <Card>
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>
+            <label style={{ fontSize: "13px", fontWeight: 600 }}>
+              {t("settings:agentTokenName")}
+              <input
+                type="text"
+                className="sorot-input"
+                value={agentName}
+                onChange={(e) => setAgentName(e.target.value)}
+              />
+            </label>
+            <Button
+              variant="primary"
+              onClick={async () => {
+                setServerMsg(null);
+                const res = await client.createAgentToken({
+                  projectId: activeProjectId,
+                  name: agentName.trim() || "agent"
+                });
+                if (res.ok && res.data.rawToken) {
+                  setAgentRawToken(res.data.rawToken);
+                } else {
+                  setServerMsg(res.data.error ?? "error");
+                }
+              }}
+            >
+              {t("settings:createAgentToken")}
+            </Button>
+            {agentRawToken && (
+              <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "8px", borderRadius: "8px" }}>
+                <div>{t("settings:copyOnceNotice")}</div>
+                <code style={{ wordBreak: "break-all" }}>{agentRawToken}</code>
+              </div>
+            )}
+            {serverMsg && <Badge bg="var(--sorot-unsure)">{serverMsg}</Badge>}
           </div>
         </Card>
       )}

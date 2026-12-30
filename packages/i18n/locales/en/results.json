@@ -20,5 +20,12 @@
   "neutralizedNotice": "{count} cells starting with =, +, -, or @ were neutralized for Excel.",
   "lossesTitle": "Conversion losses summary",
   "allFormats": "All formats (sorot-convert)",
-  "convertCmdHint": "Run this command locally or in Colab for Python-only formats:"
+  "convertCmdHint": "Run this command locally or in Colab for Python-only formats:",
+  "deliveryTitle": "Direct delivery to external repositories",
+  "deliveryTarget": "Destination",
+  "deliveryRepo": "Repo / destination name",
+  "deliveryPrivate": "Private (default)",
+  "deliveryCheck": "Check delivery plan",
+  "deliveryNotice": "No data leaves Sorot until you press Send. New repositories are always private.",
+  "pythonNotice": "Python code runs in an isolated sandbox iframe with no network access and a 5-second timeout."
 }

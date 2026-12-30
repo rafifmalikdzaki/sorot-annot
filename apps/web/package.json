@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@sorot/core": "workspace:*",
+    "@sorot/destinations": "workspace:*",
     "@sorot/format": "workspace:*",
     "@sorot/i18n": "workspace:*",
     "@sorot/metrics": "workspace:*",
@@ -19,6 +20,7 @@
     "@sorot/schema": "workspace:*",
     "@sorot/sources": "workspace:*",
     "@sorot/store-browser": "workspace:*",
+    "@sorot/store-server": "workspace:*",
     "@sorot/template": "workspace:*",
     "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",

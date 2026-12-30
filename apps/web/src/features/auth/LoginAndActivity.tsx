@@ -1,5 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  createAuthClient,
+  type ActivityEventRow,
+  type SessionSummary
+} from "@sorot/store-server";
+import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 
 export type LoginFlowState =
@@ -8,22 +14,275 @@ export type LoginFlowState =
   | "link_opened"
   | "link_expired"
   | "second_factor"
+  | "setup_admin"
+  | "accept_invite"
   | "success";
+
+function extractHashToken(): { kind: "magic" | "setup_admin" | "invite" | null; token: string } {
+  if (typeof window === "undefined") return { kind: null, token: "" };
+  const hash = window.location.hash;
+  const m = /#token=([^&]+)/.exec(hash);
+  if (!m || !m[1]) return { kind: null, token: "" };
+  const token = decodeURIComponent(m[1]);
+  const path = window.location.pathname;
+  // Strip sensitive token from address bar immediately
+  window.history.replaceState(null, "", path);
+  if (path.startsWith("/setup-admin")) return { kind: "setup_admin", token };
+  if (path.startsWith("/undang")) return { kind: "invite", token };
+  return { kind: "magic", token };
+}
 
 export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
   const { t } = useTranslation();
-  const [flow, setFlow] = useState<LoginFlowState>("initial");
+  const { apiBaseUrl, authState, refreshAuth } = useAppStore();
+  const client = createAuthClient(apiBaseUrl);
+
+  const [initialHash] = useState(() => extractHashToken());
+  const [flow, setFlow] = useState<LoginFlowState>(() => {
+    if (initialHash.kind === "setup_admin") return "setup_admin";
+    if (initialHash.kind === "invite") return "accept_invite";
+    if (initialHash.kind === "magic") return "link_opened";
+    if (authState?.authenticated && authState.session?.requiresTotp) return "second_factor";
+    if (authState?.authenticated) return "success";
+    return "initial";
+  });
+
+  const [hashToken] = useState(initialHash.token);
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [totp, setTotp] = useState("");
+  const [recovery, setRecovery] = useState("");
+  const [totpSecret, setTotpSecret] = useState<string | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const normalizedOtp = otp.replace(/\s+/g, "");
 
+  const handleRequestLink = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    await client.requestLink({ email, deviceLabel: navigator.userAgent.slice(0, 60) });
+    setBusy(false);
+    setFlow("check_email");
+  };
+
+  const handleRedeemOtp = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.redeem({
+      email,
+      otp: normalizedOtp,
+      deviceLabel: navigator.userAgent.slice(0, 60)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalid_or_used");
+      if (res.data.error === "expired") setFlow("link_expired");
+      return;
+    }
+    if (res.data.requiresTotp) {
+      setFlow("second_factor");
+      return;
+    }
+    await refreshAuth();
+    setFlow("success");
+    onSuccess?.();
+  };
+
+  const handleRedeemMagicLink = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.redeem({
+      token: hashToken,
+      deviceLabel: navigator.userAgent.slice(0, 60)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "expired");
+      setFlow("link_expired");
+      return;
+    }
+    if (res.data.requiresTotp) {
+      setFlow("second_factor");
+      return;
+    }
+    await refreshAuth();
+    setFlow("success");
+    onSuccess?.();
+  };
+
+  const handlePasswordLogin = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.login({
+      username,
+      password,
+      deviceLabel: navigator.userAgent.slice(0, 60)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalidCredentials");
+      return;
+    }
+    if (res.data.requiresTotp) {
+      setFlow("second_factor");
+      return;
+    }
+    await refreshAuth();
+    setFlow("success");
+    onSuccess?.();
+  };
+
+  const handleSetupAdmin = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.setupAdmin({
+      token: hashToken,
+      username,
+      password,
+      deviceLabel: navigator.userAgent.slice(0, 60)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalid_or_used");
+      return;
+    }
+    setFlow("second_factor");
+  };
+
+  const handleAcceptInvite = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.acceptInvitation({
+      token: hashToken,
+      username,
+      password,
+      displayName: displayName || username,
+      deviceLabel: navigator.userAgent.slice(0, 60)
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalid_or_used");
+      return;
+    }
+    await refreshAuth();
+    setFlow("success");
+    onSuccess?.();
+  };
+
+  const handleSetupTotp = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.setupTotp();
+    setBusy(false);
+    if (res.ok) {
+      setTotpSecret(res.data.secretHex);
+      setRecoveryCodes(res.data.recoveryCodes);
+    }
+  };
+
+  const handleVerifyTotp = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = recovery.trim()
+      ? await client.redeemRecovery(recovery.trim())
+      : await client.verifyTotp(totp.trim());
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalid_totp");
+      return;
+    }
+    await refreshAuth();
+    setFlow("success");
+    onSuccess?.();
+  };
+
+  const handleLogout = async () => {
+    await client.logout();
+    await refreshAuth();
+    setFlow("initial");
+  };
+
   return (
-    <Card style={{ maxWidth: "460px" }}>
+    <Card style={{ maxWidth: "480px" }}>
       <h2 style={{ fontSize: "20px", marginBottom: "10px" }}>{t("auth:loginTitle")}</h2>
+
+      {errorCode && (
+        <div role="alert" style={{ marginBottom: "10px" }}>
+          <Badge bg="var(--sorot-unsure)">{t("auth:authError", { code: errorCode })}</Badge>
+        </div>
+      )}
+
+      {flow === "setup_admin" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <strong>{t("auth:setupAdminTitle")}</strong>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:usernameLabel")}
+            <input
+              type="text"
+              autoComplete="username"
+              className="sorot-input"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </label>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:passwordLabel")}
+            <input
+              type="password"
+              autoComplete="new-password"
+              className="sorot-input"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <Button variant="primary" disabled={busy} onClick={() => void handleSetupAdmin()}>
+            {t("common:confirm")}
+          </Button>
+        </div>
+      )}
+
+      {flow === "accept_invite" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <strong>{t("auth:acceptInviteTitle")}</strong>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:displayNameLabel")}
+            <input
+              type="text"
+              className="sorot-input"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+            />
+          </label>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:usernameLabel")}
+            <input
+              type="text"
+              autoComplete="username"
+              className="sorot-input"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </label>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:passwordLabel")}
+            <input
+              type="password"
+              autoComplete="new-password"
+              className="sorot-input"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <Button variant="primary" disabled={busy} onClick={() => void handleAcceptInvite()}>
+            {t("common:confirm")}
+          </Button>
+        </div>
+      )}
 
       {flow === "initial" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -37,7 +296,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               onChange={(e) => setEmail(e.target.value)}
             />
           </label>
-          <Button variant="primary" onClick={() => setFlow("check_email")}>
+          <Button variant="primary" disabled={busy || !email} onClick={() => void handleRequestLink()}>
             {t("auth:requestLink")}
           </Button>
           <hr style={{ border: "none", borderTop: "1px solid var(--sorot-border)" }} />
@@ -61,7 +320,9 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          <Button onClick={() => setFlow("second_factor")}>{t("auth:signInPassword")}</Button>
+          <Button disabled={busy || !username || !password} onClick={() => void handlePasswordLogin()}>
+            {t("auth:signInPassword")}
+          </Button>
         </div>
       )}
 
@@ -83,13 +344,12 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <Button
               variant="primary"
-              disabled={normalizedOtp.length !== 8}
-              onClick={() => setFlow("success")}
+              disabled={busy || normalizedOtp.length !== 8}
+              onClick={() => void handleRedeemOtp()}
             >
               {t("auth:confirmLinkBtn")}
             </Button>
-            <Button onClick={() => setFlow("link_opened")}>{t("common:preview")}</Button>
-            <Button onClick={() => setFlow("link_expired")}>{t("common:retry")}</Button>
+            <Button onClick={() => setFlow("initial")}>{t("common:back")}</Button>
           </div>
         </div>
       )}
@@ -97,8 +357,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       {flow === "link_opened" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:confirmLinkTitle")}</strong>
-          <p style={{ fontSize: "13px" }}>{email}</p>
-          <Button variant="primary" onClick={() => setFlow("second_factor")}>
+          <Button variant="primary" disabled={busy} onClick={() => void handleRedeemMagicLink()}>
             {t("auth:confirmLinkBtn")}
           </Button>
         </div>
@@ -114,6 +373,25 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       {flow === "second_factor" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:secondFactorTitle")}</strong>
+          {!totpSecret && (
+            <Button disabled={busy} onClick={() => void handleSetupTotp()}>
+              {t("auth:setupTotpBtn")}
+            </Button>
+          )}
+          {totpSecret && (
+            <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "10px", borderRadius: "8px" }}>
+              <div>{t("auth:totpSecretLabel")}</div>
+              <code data-testid="totp-secret" style={{ wordBreak: "break-all", fontWeight: 700 }}>
+                {totpSecret}
+              </code>
+              {recoveryCodes.length > 0 && (
+                <div style={{ marginTop: "8px" }}>
+                  <strong>{t("auth:recoveryCodesTitle")}</strong>
+                  <pre style={{ margin: "4px 0 0", fontSize: "11px" }}>{recoveryCodes.join("\n")}</pre>
+                </div>
+              )}
+            </div>
+          )}
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
             {t("auth:totpLabel")}
             <input
@@ -125,13 +403,16 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               onChange={(e) => setTotp(e.target.value)}
             />
           </label>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setFlow("success");
-              onSuccess?.();
-            }}
-          >
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:useRecoveryLabel")}
+            <input
+              type="text"
+              className="sorot-input"
+              value={recovery}
+              onChange={(e) => setRecovery(e.target.value)}
+            />
+          </label>
+          <Button variant="primary" disabled={busy || (!totp && !recovery)} onClick={() => void handleVerifyTotp()}>
             {t("common:confirm")}
           </Button>
         </div>
@@ -140,7 +421,139 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       {flow === "success" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           <Badge bg="var(--sorot-label-1)">{t("auth:loginSuccessTitle")}</Badge>
-          <Button onClick={() => setFlow("initial")}>{t("auth:signOut")}</Button>
+          <Button onClick={() => void handleLogout()}>{t("auth:signOut")}</Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function ActiveDevicesPanel() {
+  const { t } = useTranslation();
+  const { apiBaseUrl } = useAppStore();
+  const client = createAuthClient(apiBaseUrl);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+
+  const load = async () => {
+    const res = await client.listSessions();
+    if (res.ok) {
+      setSessions(res.data.sessions);
+      setCurrentId(res.data.currentSessionId);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+        <h2 style={{ fontSize: "17px" }}>{t("auth:activeDevices")}</h2>
+        <Button
+          onClick={async () => {
+            await client.revokeOtherSessions();
+            await load();
+          }}
+        >
+          {t("auth:revokeOthers")}
+        </Button>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+        {sessions.map((s) => (
+          <div
+            key={s.id}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              fontSize: "13px",
+              padding: "6px 8px",
+              borderRadius: "8px",
+              background: "var(--sorot-paper)"
+            }}
+          >
+            <div>
+              <strong>{s.deviceLabel}</strong> ({s.authMethod}) — {s.lastSeenAt.slice(0, 19)}
+            </div>
+            {s.id !== currentId && (
+              <Button
+                onClick={async () => {
+                  await client.revokeSession(s.id);
+                  await load();
+                }}
+              >
+                {t("auth:revokeOne")}
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+export function ActivityLogPanel() {
+  const { t } = useTranslation();
+  const { apiBaseUrl } = useAppStore();
+  const client = createAuthClient(apiBaseUrl);
+  const [events, setEvents] = useState<ActivityEventRow[]>([]);
+  const [alerts, setAlerts] = useState<Array<{ kind: string; detail: string }>>([]);
+
+  useEffect(() => {
+    void client.getActivity().then((res) => {
+      if (res.ok) {
+        setEvents(res.data.events);
+        setAlerts(res.data.alerts);
+      }
+    });
+  }, []);
+
+  const handleExportCsv = () => {
+    const header = "id,at,actor_label,actor_role,category,action,result,reason\n";
+    const rows = events
+      .map((e) =>
+        [e.id, e.at, e.actor_label, e.actor_role ?? "", e.category, e.action, e.result, e.reason ?? ""]
+          .map((v) => `"${String(v).replaceAll('"', '""')}"`)
+          .join(",")
+      )
+      .join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "sorot-activity.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <Card>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+        <h2 style={{ fontSize: "17px" }}>{t("auth:activityLog")}</h2>
+        {events.length > 0 && <Button onClick={handleExportCsv}>{t("auth:exportLogCsv")}</Button>}
+      </div>
+      <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("auth:whatIsLogged")}</p>
+      {alerts.length > 0 && (
+        <div style={{ marginBottom: "10px", display: "flex", flexDirection: "column", gap: "4px" }}>
+          <strong>{t("auth:alertsTitle")}</strong>
+          {alerts.map((al, i) => (
+            <Badge key={i} bg="var(--sorot-unsure)">
+              {al.kind}: {al.detail}
+            </Badge>
+          ))}
+        </div>
+      )}
+      {events.length === 0 ? (
+        <p style={{ fontSize: "13px" }}>{t("auth:noEvents")}</p>
+      ) : (
+        <div style={{ maxHeight: "240px", overflowY: "auto", fontSize: "12px" }}>
+          {events.slice(0, 30).map((e) => (
+            <div key={e.id} style={{ padding: "4px 0", borderBottom: "1px solid var(--sorot-border)" }}>
+              <strong>{e.action}</strong> ({e.result}) — {e.actor_label} — {e.at.slice(0, 19)}
+            </div>
+          ))}
         </div>
       )}
     </Card>

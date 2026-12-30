@@ -34,6 +34,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
 
   async function reqJson<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await f(`${base}${path}`, {
+      credentials: "include",
       ...init,
       headers: {
         "content-type": "application/json",
@@ -111,6 +112,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
     async appendRevision(rev: AnnotationRevision) {
       const res = await f(`${base}/api/store/revisions`, {
         method: "POST",
+        credentials: "include",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(rev)
       });
@@ -133,6 +135,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
     async appendDecision(dec: Decision) {
       const res = await f(`${base}/api/store/decisions`, {
         method: "POST",
+        credentials: "include",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(dec)
       });
@@ -193,5 +196,151 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
     async close() {
       // Stateless HTTP client
     }
+  };
+}
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  hasAdmin?: boolean;
+  user?: {
+    id: string;
+    username: string | null;
+    email: string | null;
+    role: "admin" | "organizer" | "annotator" | "reviewer";
+    totpEnabled: boolean;
+  };
+  session?: {
+    id: string;
+    aal: number;
+    requiresTotp: boolean;
+    recentAuthValid: boolean;
+  };
+  projectIds?: string[];
+}
+
+export interface SessionSummary {
+  id: string;
+  deviceLabel: string;
+  authMethod: string;
+  aal: number;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface ActivityEventRow {
+  id: string;
+  at: string;
+  actor_label: string;
+  actor_role: string | null;
+  category: string;
+  action: string;
+  result: string;
+  reason: string | null;
+}
+
+export function createAuthClient(
+  baseUrl: string,
+  fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+) {
+  const base = baseUrl.replace(/\/$/, "");
+  const f = fetchImpl ?? fetch;
+
+  async function call<T>(path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: T }> {
+    const res = await f(`${base}${path}`, {
+      credentials: "include",
+      ...init,
+      headers: {
+        "content-type": "application/json",
+        ...init?.headers
+      }
+    });
+    const data = (await res.json().catch(() => ({}))) as T;
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  return {
+    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean }>("/api/health"),
+    me: () => call<AuthMeResponse>("/api/auth/me"),
+    setupAdmin: (body: { token: string; username: string; password: string; deviceLabel?: string }) =>
+      call<{ ok?: boolean; error?: string; requiresTotp?: boolean }>("/api/auth/setup-admin", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    requestLink: (body: { email: string; deviceLabel?: string }) =>
+      call<{ message: string }>("/api/auth/request-link", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    redeem: (body: { token?: string; email?: string; otp?: string; deviceLabel?: string }) =>
+      call<{ ok?: boolean; error?: string; requiresTotp?: boolean }>("/api/auth/redeem", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    login: (body: { username: string; password: string; deviceLabel?: string }) =>
+      call<{ ok?: boolean; error?: string; requiresTotp?: boolean; retryAfterMs?: number }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+    setupTotp: () => call<{ secretHex: string; recoveryCodes: string[] }>("/api/auth/totp/setup", { method: "POST" }),
+    verifyTotp: (code: string) =>
+      call<{ ok?: boolean; error?: string }>("/api/auth/totp/verify", {
+        method: "POST",
+        body: JSON.stringify({ code })
+      }),
+    redeemRecovery: (code: string) =>
+      call<{ ok?: boolean; error?: string }>("/api/auth/totp/recovery", {
+        method: "POST",
+        body: JSON.stringify({ code })
+      }),
+    listSessions: () =>
+      call<{ sessions: SessionSummary[]; currentSessionId: string | null }>("/api/auth/sessions"),
+    revokeSession: (id: string) =>
+      call<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    revokeOtherSessions: () =>
+      call<{ ok: boolean }>("/api/auth/sessions/revoke-others", { method: "POST" }),
+    createInvitation: (body: { projectId: string; role: string; email?: string | null }) =>
+      call<{ ok?: boolean; inviteUrl?: string; expiresAt?: string; error?: string }>("/api/invitations", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    acceptInvitation: (body: {
+      token: string;
+      username: string;
+      password: string;
+      displayName?: string;
+      deviceLabel?: string;
+    }) =>
+      call<{ ok?: boolean; error?: string; projectId?: string }>("/api/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    listWebhooks: (projectId: string) =>
+      call<{ webhooks: Array<{ id: string; url: string; events: string[]; enabled: boolean }> }>(
+        `/api/projects/${encodeURIComponent(projectId)}/webhooks`
+      ),
+    createWebhook: (projectId: string, body: { url: string; events?: string[] }) =>
+      call<{ ok?: boolean; id?: string; secret?: string; error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/webhooks`,
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+    deleteWebhook: (projectId: string, wid: string) =>
+      call<{ ok: boolean }>(
+        `/api/projects/${encodeURIComponent(projectId)}/webhooks/${encodeURIComponent(wid)}`,
+        { method: "DELETE" }
+      ),
+    listAgentTokens: (projectId?: string) =>
+      call<{ tokens: Array<{ id: string; name: string; scopes: string[]; expiresAt: string; revokedAt: string | null }> }>(
+        projectId ? `/api/admin/agent-tokens?projectId=${encodeURIComponent(projectId)}` : "/api/admin/agent-tokens"
+      ),
+    createAgentToken: (body: { projectId: string; name: string; scopes?: string[] }) =>
+      call<{ ok?: boolean; id?: string; rawToken?: string; error?: string }>("/api/admin/agent-tokens", {
+        method: "POST",
+        body: JSON.stringify(body)
+      }),
+    revokeAgentToken: (id: string) =>
+      call<{ ok: boolean }>(`/api/admin/agent-tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    getActivity: () =>
+      call<{ events: ActivityEventRow[]; alerts: Array<{ kind: string; detail: string }> }>("/api/activity")
   };
 }

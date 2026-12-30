@@ -1,0 +1,16 @@
+{
+  "client_id": "https://sorot.app/.well-known/oauth-cimd",
+  "client_name": "Sorot",
+  "client_uri": "https://sorot.app",
+  "redirect_uris": [
+    "https://sorot.app/oauth/hf/callback"
+  ],
+  "grant_types": [
+    "authorization_code"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none",
+  "scope": "contribute-repos"
+}

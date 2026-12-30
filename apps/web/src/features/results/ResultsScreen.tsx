@@ -2,24 +2,33 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { deriveItemStatus } from "@sorot/core";
 import {
+  buildCocoJson,
   buildConllBio,
+  buildDpoPreferencesJsonl,
   buildExport,
+  buildPaddleOcrExport,
   buildParquetBuffer,
   buildReportPdf,
   buildSpacyJsonl,
+  buildSquad2Json,
+  buildTrlChatJsonl,
+  buildYoloExport,
   type ExportScope,
   type SorotBundle,
   type TabularFormat
 } from "@sorot/format";
+import { createHuggingFaceDestination, createZenodoDraftDestination } from "@sorot/destinations";
 import { bootstrapCI, cohenKappa, evaluateFormula } from "@sorot/metrics";
 import { formatNumber } from "@sorot/i18n";
 import { agreementSet, watch } from "@sorot/quality";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { buildPyodideSandboxConfig } from "../formulas/PyodideSandbox";
 
 const FORMULA_LANG_OPTIONS = [
   { id: "lod", label: "LoD" },
-  { id: "latex", label: "LaTeX" }
+  { id: "latex", label: "LaTeX" },
+  { id: "python", label: "Python (Pyodide)" }
 ] as const;
 
 const SCOPE_OPTIONS: Array<{ id: ExportScope; label: string }> = [
@@ -38,7 +47,18 @@ const FORMAT_OPTIONS = [
   { id: "conll", label: "CoNLL BIO" },
   { id: "spacy", label: "spaCy JSONL" },
   { id: "parquet", label: "Parquet" },
+  { id: "coco", label: "COCO JSON" },
+  { id: "yolo", label: "YOLO" },
+  { id: "trl_chat", label: "TRL Chat JSONL" },
+  { id: "dpo", label: "DPO Preferences JSONL" },
+  { id: "paddleocr", label: "PaddleOCR" },
+  { id: "squad2", label: "SQuAD 2" },
   { id: "pdf", label: "PDF Report" }
+] as const;
+
+const DELIVERY_TARGETS = [
+  { id: "huggingface", label: "Hugging Face Hub" },
+  { id: "zenodo", label: "Zenodo (Draft)" }
 ] as const;
 
 const CONVERT_SAMPLE_FORMATS = [
@@ -75,12 +95,28 @@ export function ResultsScreen() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [formulaInput, setFormulaInput] = useState("{FIXED [fakultas] : KAPPA([A],[B])}");
-  const [formulaLang, setFormulaLang] = useState<"lod" | "latex">("lod");
+  const [formulaLang, setFormulaLang] = useState<"lod" | "latex" | "python">("lod");
   const [formulaOut, setFormulaOut] = useState<string | null>(null);
   const [scope, setScope] = useState<ExportScope>("annotations");
-  const [format, setFormat] = useState<TabularFormat | "conll" | "spacy" | "parquet" | "pdf">("csv");
+  const [format, setFormat] = useState<
+    | TabularFormat
+    | "conll"
+    | "spacy"
+    | "parquet"
+    | "coco"
+    | "yolo"
+    | "trl_chat"
+    | "dpo"
+    | "paddleocr"
+    | "squad2"
+    | "pdf"
+  >("csv");
   const [anonymize, setAnonymize] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [deliveryTarget, setDeliveryTarget] = useState<"huggingface" | "zenodo">("huggingface");
+  const [deliveryRepo, setDeliveryRepo] = useState("lab/sorot-dataset");
+  const [deliveryPrivate, setDeliveryPrivate] = useState(true);
+  const [deliveryCheckSummary, setDeliveryCheckSummary] = useState<string | null>(null);
 
   // Pre-randomized fixed agreement set (never test/training items)
   const fixedAgreementIds = useMemo(() => {
@@ -178,9 +214,21 @@ export function ResultsScreen() {
       ? buildConllBio(bundle)
       : format === "spacy"
         ? buildSpacyJsonl(bundle)
-        : format === "parquet" || format === "pdf"
-          ? null
-          : buildExport(bundle, { format, scope, anonymize });
+        : format === "coco"
+          ? buildCocoJson(bundle)
+          : format === "yolo"
+            ? buildYoloExport(bundle)
+            : format === "trl_chat"
+              ? buildTrlChatJsonl(bundle)
+              : format === "dpo"
+                ? buildDpoPreferencesJsonl(bundle)
+                : format === "paddleocr"
+                  ? buildPaddleOcrExport(bundle)
+                  : format === "squad2"
+                    ? buildSquad2Json(bundle)
+                    : format === "parquet" || format === "pdf"
+                      ? null
+                      : buildExport(bundle, { format, scope, anonymize });
 
   const pct = items.length ? Math.round((fixedAgreementIds.size / items.length) * 100) : 0;
   const kappaSentence = t("results:kappaSentence", {
@@ -204,6 +252,11 @@ export function ResultsScreen() {
   };
 
   const handleEvaluateFormula = () => {
+    if (formulaLang === "python") {
+      const cfg = buildPyodideSandboxConfig(typeof window !== "undefined" ? window.location.origin : "https://sorot.app");
+      setFormulaOut(`sandbox="${cfg.sandbox}" (${cfg.timeoutMs}ms) — ${t("results:pythonNotice")}`);
+      return;
+    }
     try {
       const res = evaluateFormula(formulaInput, pairedRows, formulaLang);
       setFormulaOut(
@@ -214,6 +267,29 @@ export function ResultsScreen() {
     } catch (err) {
       setFormulaOut(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleCheckDelivery = async () => {
+    const dest =
+      deliveryTarget === "huggingface"
+        ? createHuggingFaceDestination()
+        : createZenodoDraftDestination("");
+    const jsonText = JSON.stringify(bundle);
+    const check = await dest.check({
+      projectId: project.id,
+      projectVersion: 1,
+      ref: deliveryRepo,
+      private: deliveryPrivate,
+      includesRealNames: !anonymize,
+      files: [{ path: "sorot/annotations.json", content: jsonText, contentType: "application/json" }]
+    });
+    const summary = [
+      check.ok ? "OK" : "BLOCKED",
+      `${check.totalBytes} B`,
+      ...check.warnings,
+      ...check.errors
+    ].join(" | ");
+    setDeliveryCheckSummary(summary);
   };
 
   const handleDownload = () => {
@@ -291,7 +367,7 @@ export function ResultsScreen() {
             className="sorot-input"
             style={{ width: "auto" }}
             value={formulaLang}
-            onChange={(e) => setFormulaLang(e.target.value as "lod" | "latex")}
+            onChange={(e) => setFormulaLang(e.target.value as "lod" | "latex" | "python")}
           >
             {FORMULA_LANG_OPTIONS.map((o) => (
               <option key={o.id} value={o.id}>
@@ -380,6 +456,48 @@ export function ResultsScreen() {
         <Button variant="primary" onClick={handleDownload}>
           {t("results:exportStepDownload")}
         </Button>
+      </Card>
+
+      <Card>
+        <h2 style={{ fontSize: "18px", marginBottom: "6px" }}>{t("results:deliveryTitle")}</h2>
+        <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("results:deliveryNotice")}</p>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-end", marginBottom: "8px" }}>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("results:deliveryTarget")}
+            <select
+              className="sorot-input"
+              value={deliveryTarget}
+              onChange={(e) => setDeliveryTarget(e.target.value as "huggingface" | "zenodo")}
+              style={{ marginTop: "4px" }}
+            >
+              {DELIVERY_TARGETS.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("results:deliveryRepo")}
+            <input
+              type="text"
+              className="sorot-input"
+              value={deliveryRepo}
+              onChange={(e) => setDeliveryRepo(e.target.value)}
+              style={{ marginTop: "4px" }}
+            />
+          </label>
+          <label style={{ fontSize: "13px", display: "flex", gap: "6px", alignItems: "center" }}>
+            <input
+              type="checkbox"
+              checked={deliveryPrivate}
+              onChange={(e) => setDeliveryPrivate(e.target.checked)}
+            />
+            {t("results:deliveryPrivate")}
+          </label>
+          <Button onClick={() => void handleCheckDelivery()}>{t("results:deliveryCheck")}</Button>
+        </div>
+        {deliveryCheckSummary && <Badge bg="var(--sorot-paper)">{deliveryCheckSummary}</Badge>}
       </Card>
 
       <Card>

@@ -14,6 +14,7 @@ import {
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { ImageCanvas } from "../image/ImageCanvas";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
   const out: Array<{ word: string; start: number; end: number }> = [];
@@ -364,6 +365,54 @@ export function TextWorkbench() {
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(260px, 1fr)", gap: "16px" }}>
         <Card>
+          {(activeTemplate?.content.includes("image") ||
+            primaryType === "box" ||
+            primaryType === "polygon" ||
+            typeof item?.content.image === "string") && (
+            <div style={{ marginBottom: "14px" }}>
+              <ImageCanvas
+                src={
+                  typeof item?.content.image === "string"
+                    ? item.content.image
+                    : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%' height='100%' fill='%23F3F4F2'/><rect x='40' y='40' width='220' height='140' fill='%23FFE94D' stroke='%2317201D' stroke-width='4'/><circle cx='460' cy='180' r='70' fill='%237FD0FF' stroke='%2317201D' stroke-width='4'/></svg>"
+                }
+                imageWidth={640}
+                imageHeight={360}
+                boxes={draftPayloads
+                  .filter((p): p is Extract<AnswerPayload, { type: "bbox" }> => p.type === "bbox")
+                  .map((b) => {
+                    const lbl = labels.find((l) => l.id === b.label);
+                    return {
+                      id: b.id,
+                      x: b.x,
+                      y: b.y,
+                      w: b.w,
+                      h: b.h,
+                      label: lbl?.name ?? b.label,
+                      color: lbl?.color ?? "#FFE94D"
+                    };
+                  })}
+                onChangeBoxes={(nextBoxes) => {
+                  const nonBox = draftPayloads.filter((p) => p.type !== "bbox");
+                  const mapped: AnswerPayload[] = nextBoxes.map((b) => ({
+                    type: "bbox",
+                    id: b.id,
+                    label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId,
+                    x: b.x,
+                    y: b.y,
+                    w: b.w,
+                    h: b.h
+                  }));
+                  setDraftPayloads([...nonBox, ...mapped]);
+                  setSaveStatus("saved");
+                }}
+                zoomFitLabel="0"
+                zoomInLabel="+"
+                zoomOutLabel="-"
+                deleteLabel={t("common:delete")}
+              />
+            </div>
+          )}
           {primaryType === "write" || primaryType === "correction" ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
