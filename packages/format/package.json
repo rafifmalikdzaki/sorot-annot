@@ -13,6 +13,10 @@
   "dependencies": {
     "@sorot/core": "workspace:*",
     "@sorot/template": "workspace:*",
+    "client-zip": "2.6.0",
+    "hyparquet": "1.35.3",
+    "hyparquet-compressors": "1.1.5",
+    "hyparquet-writer": "0.18.12",
     "zod": "4.6.7"
   }
 }
