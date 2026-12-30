@@ -109,7 +109,7 @@ export function Shell({ children }: { children: ReactNode }) {
           padding: "14px 12px",
           gap: "4px"
         }}
-        className={menuOpen ? "flex flex-col" : "hidden md:flex md:flex-col"}
+        className={`sorot-side ${menuOpen ? "flex flex-col" : "hidden md:flex md:flex-col"}`}
       >
         <div style={{ marginBottom: "14px", padding: "0 4px" }}>
           <span className="sorot-brand-mark">{t("common:appName")}</span>

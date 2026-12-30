@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatNumber } from "@sorot/i18n";
+import type { Project } from "@sorot/core";
 import { krippendorffAlpha } from "@sorot/metrics";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
@@ -103,6 +104,7 @@ export function VerifyHome() {
                 </div>
               ))}
             </dl>
+            <p>{t("verify:signOffNow", { count: data.minReviewers })}</p>
             {data.test.total > 0 && (
               <p>{t("verify:testSplit", { done: num(data.test.verified), total: num(data.test.total) })}</p>
             )}
@@ -286,5 +288,60 @@ export function VerifyResults() {
         </Card>
       )}
     </div>
+  );
+}
+
+/** How many people must check a row before it counts as done. */
+export function SignOffSettings() {
+  const { t } = useTranslation();
+  const { projects, activeProjectId } = useAppStore();
+  const saved = projects.find((p) => p.id === activeProjectId)?.annotatorsPerItem ?? 1;
+  const [value, setValue] = useState(saved);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const save = async () => {
+    try {
+      const { project } = await verifyCall<{ project: Project }>("/settings", { minReviewers: value });
+      const { projects: known } = useAppStore.getState();
+      useAppStore.setState({ projects: known.map((p) => (p.id === project.id ? project : p)) });
+      setMessage(t("verify:signOffSaved"));
+    } catch {
+      setMessage(t("verify:errors.unknown"));
+    }
+  };
+
+  return (
+    <Card>
+      <h2 style={{ fontSize: "18px", marginBottom: "6px" }}>{t("verify:signOffTitle")}</h2>
+      <p style={{ marginBottom: "12px", maxWidth: "65ch" }}>{t("verify:signOffBody")}</p>
+      <div style={{ display: "flex", gap: "8px", alignItems: "end", flexWrap: "wrap" }}>
+        <label style={{ fontSize: "13px", fontWeight: 600 }}>
+          {t("verify:signOffLabel")}
+          <select
+            className="sorot-input"
+            value={value}
+            onChange={(e) => {
+              setMessage(null);
+              setValue(Number(e.target.value));
+            }}
+          >
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button variant="primary" disabled={value === saved} onClick={() => void save()}>
+          {t("common:save")}
+        </Button>
+      </div>
+      {value > saved && <p style={{ marginTop: "10px", fontWeight: 600 }}>{t("verify:signOffRaise")}</p>}
+      {message && (
+        <p role="status" style={{ marginTop: "10px", fontWeight: 600 }}>
+          {message}
+        </p>
+      )}
+    </Card>
   );
 }

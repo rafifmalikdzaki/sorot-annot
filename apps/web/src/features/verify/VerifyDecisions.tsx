@@ -1,11 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createId, entitiesKey, type PiiAnswer } from "@sorot/core";
+import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask } from "./api";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
+import { VerifyMap } from "./VerifyMap";
 
-export function VerifyDecisions() {
+export function VerifyReview() {
+  const { t } = useTranslation();
+  const role = useAppStore((s) => s.role);
+  const [tab, setTab] = useState<"queue" | "map">("queue");
+  if (role !== "admin" && role !== "organizer") return <VerifyDecisions />;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      <div role="group" aria-label={t("nav:review")} style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+        {(["queue", "map"] as const).map((k) => (
+          <Button key={k} variant={tab === k ? "primary" : "default"} aria-pressed={tab === k} onClick={() => setTab(k)}>
+            {t(k === "queue" ? "verify:decisionsTitle" : "verify:mapTab")}
+          </Button>
+        ))}
+      </div>
+      {tab === "queue" ? <VerifyDecisions /> : <VerifyMap />}
+    </div>
+  );
+}
+
+function VerifyDecisions() {
   const { t } = useTranslation();
   const [tasks, setTasks] = useState<DecisionTask[] | null>(null);
   const [next, setNext] = useState<number | null>(null);

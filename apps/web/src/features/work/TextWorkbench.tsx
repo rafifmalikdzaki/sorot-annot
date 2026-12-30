@@ -14,6 +14,7 @@ import {
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { RowNav, useLastSeen } from "../../ui/RowNav";
 import { ImageCanvas } from "../image/ImageCanvas";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
@@ -116,6 +117,8 @@ export function TextWorkbench() {
 
   const labels = (activeLabelSet?.labels ?? []).filter((l) => !l.archived);
   const item = items[itemIndex] ?? null;
+  const itemIds = useMemo(() => items.map((i) => i.id), [items]);
+  const lastSeen = useLastSeen(`${activeProjectId}:${actorId}`, itemIds, itemIndex);
   const itemText = typeof item?.content.text === "string" ? item.content.text : "";
   const pairText = typeof item?.content.text_b === "string" ? item.content.text_b : "";
   const draftSource = typeof item?.content.draft === "string" ? item.content.draft : "";
@@ -267,9 +270,9 @@ export function TextWorkbench() {
     await save("undo", buildPayload(reverted), unsure ? ["unsure"] : []).catch(() => undefined);
   };
 
-  const handlePrev = () => {
+  const goTo = (index: number) => {
     if (saveStatus === "dirty" || saveStatus === "error") saveDraft();
-    setItemIndex((i) => Math.max(0, i - 1));
+    setItemIndex(index);
   };
 
   const toggleUnsure = () => {
@@ -417,9 +420,7 @@ export function TextWorkbench() {
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <Button onClick={handleExportSorotJson}>{t("work:exportMine")}</Button>
-          <Button onClick={handlePrev} disabled={itemIndex === 0}>
-            {t("work:prev")}
-          </Button>
+          <RowNav index={itemIndex} total={items.length} lastSeen={lastSeen} disabled={submitting} onGo={goTo} />
         </div>
       </div>
 

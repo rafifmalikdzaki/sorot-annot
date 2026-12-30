@@ -66,7 +66,7 @@ async function seed(dataDir: string, rows: Record<string, unknown>[], overlap: n
 }
 
 /** Selects text with a real mouse drag. */
-export async function dragOver(page: Page, needle: string) {
+export async function dragOver(page: Page, needle: string, releaseAt?: (end: { x: number; y: number }) => { x: number; y: number }) {
   const box = await page.getByTestId("pii-sentence").evaluate((root, text) => {
     const points: Array<{ node: Text; i: number }> = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -90,6 +90,10 @@ export async function dragOver(page: Page, needle: string) {
   await page.mouse.move(box.x1, box.y1);
   await page.mouse.down();
   await page.mouse.move(box.x2, box.y2, { steps: 8 });
+  if (releaseAt) {
+    const to = releaseAt({ x: box.x2, y: box.y2 });
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+  }
   await page.mouse.up();
 }
 

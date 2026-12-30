@@ -92,5 +92,10 @@ export function useSavedAnswer(task: Task) {
   }, [state]);
 
   const submit = useCallback((final: PiiAnswer) => send("submit", final), [send]);
-  return { answer, change, submit, state };
+  /** Stores anything not saved yet; call before leaving the row. */
+  const flush = useCallback(
+    () => (state === "dirty" || state === "error" ? send("draft", latest.current) : chain.current),
+    [state, send]
+  );
+  return { answer, change, submit, flush, state };
 }

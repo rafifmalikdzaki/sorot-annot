@@ -1,102 +1,167 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { entitiesKey, needsPiiComment, type PiiAnswer } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
+import { RowNav, useLastSeen } from "../../ui/RowNav";
 import { VerifyError, errorKey, itemEntities, verifyCall, type Task } from "./api";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
 import { useSavedAnswer } from "./useSavedAnswer";
 
+type Flush = ReturnType<typeof useSavedAnswer>["flush"];
+
+interface RowRef {
+  id: string;
+  done: boolean;
+  /** Part of the newest batch. */
+  latest: boolean;
+}
+
+/** Rows fetched at once around the open one, so moving on is instant. */
+const AHEAD = 15;
+const BEHIND = 4;
+
 export function VerifyWorkbench() {
   const { t } = useTranslation();
   const guidelines = useAppStore((s) => s.guidelines);
-  const [mode, setMode] = useState<"queue" | "mine">("queue");
-  const [tasks, setTasks] = useState<Task[] | null>(null);
-  const [batch, setBatch] = useState(0);
+  const projectId = useAppStore((s) => s.activeProjectId);
+  const actorId = useAppStore((s) => s.actorId);
+  const [rows, setRows] = useState<RowRef[] | null>(null);
+  const [tasks, setTasks] = useState<Record<string, Task>>({});
+  /** Equal to rows.length once every row is finished. */
+  const [index, setIndex] = useState(0);
   const [noneLeft, setNoneLeft] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const flush = useRef<Flush | null>(null);
 
-  const load = useCallback(async (from: "queue" | "mine", claim = false) => {
+  const load = useCallback(async (claim = false, keepId?: string) => {
     setFailed(false);
-    setTasks(null);
+    setRows(null);
+    setTasks({});
     try {
-      const res = await (from === "queue"
-        ? verifyCall<{ tasks: Task[]; batch: number }>("/next", { claim })
-        : verifyCall<{ tasks: Task[]; batch?: number }>("/mine"));
-      setTasks(res.tasks);
-      setBatch(res.batch ?? 0);
-      setNoneLeft(claim && res.tasks.length === 0);
+      if (claim) await verifyCall("/next", { claim: true });
+      const res = await verifyCall<{ rows: RowRef[] }>("/rows");
+      const kept = keepId ? res.rows.findIndex((r) => r.id === keepId) : -1;
+      const open = kept >= 0 ? kept : res.rows.findIndex((r) => !r.done);
+      setRows(res.rows);
+      setIndex(open < 0 ? res.rows.length : open);
+      setNoneLeft(claim && open < 0);
     } catch {
       setFailed(true);
     }
   }, []);
 
   useEffect(() => {
-    void load("queue");
+    void load();
   }, [load]);
 
-  const switchTo = (next: "queue" | "mine") => {
-    setMode(next);
-    void load(next);
+  const ids = useMemo(() => (rows ?? []).map((r) => r.id), [rows]);
+  const lastSeen = useLastSeen(`${projectId}:${actorId}`, ids, index);
+  const currentId = ids[index];
+  const current = currentId ? tasks[currentId] : undefined;
+
+  useEffect(() => {
+    if (!currentId || current || failed) return;
+    let live = true;
+    const wanted = ids.slice(Math.max(0, index - BEHIND), index + AHEAD).filter((id) => !tasks[id]);
+    verifyCall<{ tasks: Task[] }>(`/tasks?ids=${wanted.join(",")}`).then(
+      (res) => {
+        if (!live) return;
+        if (!res.tasks.some((x) => x.item.id === currentId)) setFailed(true);
+        setTasks((known) => ({ ...known, ...Object.fromEntries(res.tasks.map((x) => [x.item.id, x])) }));
+      },
+      () => live && setFailed(true)
+    );
+    return () => {
+      live = false;
+    };
+  }, [currentId, current, failed, ids, index, tasks]);
+
+  // A row that was open may have a newer answer now, so it is fetched again when reopened.
+  const open = (next: number) => {
+    setTasks((known) => Object.fromEntries(Object.entries(known).filter(([id]) => id !== currentId)));
+    setIndex(next);
+  };
+  const go = async (next: number) => {
+    setMoving(true);
+    try {
+      await flush.current?.();
+      open(next);
+    } catch {
+      // The save message on the row already says what happened; stay so nothing is lost.
+    } finally {
+      setMoving(false);
+    }
   };
 
   const done = () => {
-    const rest = (tasks ?? []).slice(1);
-    if (rest.length > 0) setTasks(rest);
+    const updated = rows!.map((r, i) => (i === index ? { ...r, done: true } : r));
+    // While correcting earlier answers, go through them in order; otherwise go to the next row still open.
+    const correcting = rows![index]!.done && index + 1 < updated.length;
+    const later = updated.findIndex((r, i) => i > index && !r.done);
+    const target = correcting ? index + 1 : later >= 0 ? later : updated.findIndex((r) => !r.done);
     // Asking again shows any row that was sent back meanwhile.
-    else switchTo("queue");
+    if (target < 0) return void load();
+    setRows(updated);
+    open(target);
   };
 
-  const current = tasks?.[0];
   const top = useRef<HTMLDivElement>(null);
-  const currentId = current?.item.id;
   // On a phone the submit button is below the sentence, so the next one would open out of sight.
   useEffect(() => {
     if (top.current && top.current.getBoundingClientRect().top < 0) top.current.scrollIntoView({ block: "start" });
   }, [currentId]);
-  const firstBatch = mode === "queue" && tasks?.length === 0 && batch === 0 && !noneLeft;
-  const checked = Math.max(0, batch - (tasks?.length ?? 0));
+
+  const batch = (rows ?? []).filter((r) => r.latest);
+  const checked = batch.filter((r) => r.done).length;
+  const started = (rows?.length ?? 0) > 0;
   return (
     <div ref={top} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
-          <h1 style={{ fontSize: "24px" }}>{t(mode === "queue" ? "verify:title" : "verify:previous")}</h1>
-          {current && mode === "queue" && (
+          <h1 style={{ fontSize: "24px" }}>{t("verify:title")}</h1>
+          {started && (
             <>
-              <p style={{ fontSize: "14px" }}>{t("verify:batchProgress", { done: checked, total: batch })}</p>
-              <progress className="sorot-progress" max={batch} value={checked} aria-label={t("verify:progressTitle")} />
+              <p style={{ fontSize: "14px" }}>
+                {currentId && `${t("work:progress", { index: index + 1, total: ids.length })} · `}
+                {t("verify:batchProgress", { done: checked, total: batch.length })}
+              </p>
+              <progress className="sorot-progress" max={batch.length} value={checked} aria-label={t("verify:progressTitle")} />
             </>
           )}
         </div>
-        {!firstBatch && (
-          <Button onClick={() => switchTo(mode === "queue" ? "mine" : "queue")}>
-            {t(mode === "queue" ? "verify:previous" : "verify:backToQueue")}
-          </Button>
-        )}
+        {started && <RowNav index={index} total={ids.length} lastSeen={lastSeen} disabled={moving} onGo={(i) => void go(i)} />}
       </div>
       {failed ? (
         <Card role="alert">
           <p style={{ marginBottom: "8px" }}>{t("verify:loadFailed")}</p>
-          <Button onClick={() => void load(mode)}>{t("verify:retry")}</Button>
+          <Button onClick={() => void load()}>{t("verify:retry")}</Button>
         </Card>
-      ) : !tasks ? (
+      ) : !rows || (currentId && !current) ? (
         <Card>{t("verify:loading")}</Card>
       ) : !current ? (
         <Card>
-          {mode === "mine" || noneLeft ? (
-            <p>{t(mode === "queue" ? "verify:empty" : "verify:previousEmpty")}</p>
+          {noneLeft ? (
+            <p>{t("verify:empty")}</p>
           ) : (
             <>
-              <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(batch > 0 ? "verify:batchDone" : "verify:batchFirst")}</h2>
-              <p style={{ marginBottom: "14px" }}>{t(batch > 0 ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
-              <Button variant="primary" onClick={() => void load("queue", true)}>
-                {t(batch > 0 ? "verify:batchNext" : "verify:batchStart")}
+              <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(started ? "verify:batchDone" : "verify:batchFirst")}</h2>
+              <p style={{ marginBottom: "14px" }}>{t(started ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
+              <Button variant="primary" onClick={() => void load(true)}>
+                {t(started ? "verify:batchNext" : "verify:batchStart")}
               </Button>
             </>
           )}
         </Card>
       ) : (
-        <TaskView key={`${mode}-${current.item.id}-${current.parentId}`} task={current} onDone={done} onReload={() => switchTo(mode)} />
+        <TaskView
+          key={`${current.item.id}-${current.parentId}`}
+          task={current}
+          flushRef={flush}
+          onDone={done}
+          onReload={() => void load(false, currentId)}
+        />
       )}
       <Card>
         <details>
@@ -110,9 +175,25 @@ export function VerifyWorkbench() {
   );
 }
 
-function TaskView({ task, onDone, onReload }: { task: Task; onDone: () => void; onReload: () => void }) {
+function TaskView({
+  task,
+  flushRef,
+  onDone,
+  onReload
+}: {
+  task: Task;
+  flushRef: React.RefObject<Flush | null>;
+  onDone: () => void;
+  onReload: () => void;
+}) {
   const { t } = useTranslation();
-  const { answer, change, submit, state } = useSavedAnswer(task);
+  const { answer, change, submit, flush, state } = useSavedAnswer(task);
+  useEffect(() => {
+    flushRef.current = flush;
+    return () => {
+      flushRef.current = null;
+    };
+  }, [flushRef, flush]);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);

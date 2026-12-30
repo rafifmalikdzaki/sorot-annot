@@ -1,4 +1,4 @@
-import type { Item, PiiAnswer, PiiEntity } from "@sorot/core";
+import type { Item, PiiAnswer, PiiDifference, PiiDisagreement, PiiEntity } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 
 export type RowState = "open" | "decision" | "verified";
@@ -16,6 +16,7 @@ export interface DecisionTask {
 }
 
 export interface Summary {
+  minReviewers: number;
   total: number;
   open: number;
   decision: number;
@@ -39,6 +40,18 @@ export interface Agreement {
   spanF1: number | null;
   mask: Votes;
   sentence: Votes;
+}
+
+export interface MapPair {
+  a: number;
+  b: number;
+  kind: PiiDisagreement;
+  differences: PiiDifference[];
+}
+
+export interface DisagreementMap {
+  people: string[];
+  rows: Array<{ id: string; guideline: number; pairs: MapPair[] }>;
 }
 
 export interface RowSummary {

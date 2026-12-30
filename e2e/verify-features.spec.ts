@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "playwright";
 import { WIDTHS, fits, problems } from "./layout.ts";
-import { PASSWORD, expect, inventedRow, shot, startVerification } from "./verify-helpers.ts";
+import { PASSWORD, dragOver, expect, inventedRow, shot, startVerification } from "./verify-helpers.ts";
 
 /** Every verification control, and every screen at phone, tablet and desktop widths. */
 
@@ -106,6 +106,14 @@ async function run() {
         await sentence(bima).locator("mark", { hasText: "1500-123" }).click();
         await bima.getByRole("button", { name: "Keep visible" }).click();
         await preview(bima).getByText("Layanan 1500-123 dihubungi [PERSON].").waitFor();
+        // Letting go past the end of the sentence, outside its card, still marks the text.
+        await dragOver(bima, "dihubungi", (end) => ({ x: end.x, y: end.y + 160 }));
+        await bima.getByRole("button", { name: "Close" }).waitFor();
+        await bima.getByRole("button", { name: "Restore original marks" }).click();
+        await sentence(bima).locator("mark", { hasText: "1500-123" }).click();
+        await bima.getByRole("button", { name: "Not personal data (BENIGN)" }).click();
+        await bima.getByRole("button", { name: "1500-123 · BENIGN · Keep visible" }).waitFor();
+        await fits(bima, "benign");
         await sentence(bima).locator("mark", { hasText: "Budi" }).click();
         await bima.getByRole("textbox", { name: /Search labels/ }).fill("invoice");
         await bima.getByRole("textbox", { name: /Search labels/ }).press("Enter");
@@ -120,11 +128,28 @@ async function run() {
     await bima.getByText("No rows are waiting for you right now.").waitFor();
 
     // A mistake can be corrected until someone decides.
-    await bima.getByRole("button", { name: "Fix an earlier answer" }).click();
+    const go = (name: string) => bima.getByRole("group", { name: "Move between rows" }).getByRole("button", { name, exact: true });
+    const at = (n: number) => bima.getByText(`Item ${n} of 3`).waitFor();
+    await go("First").click();
+    await at(1);
+    expect(await go("Previous").isDisabled(), "Previous works on the first row");
+    await go("Next").click();
+    await at(2);
+    await go("Last seen").click();
+    await at(3);
+    // Typing then moving at once must not lose the comment.
+    await bima.getByRole("textbox", { name: "Comment" }).fill("cek lagi");
+    await go("Previous").click();
+    await at(2);
+    await go("Next").click();
+    await at(3);
+    expect((await bima.getByRole("textbox", { name: "Comment" }).inputValue()) === "cek lagi", "Moving lost the comment");
+    await bima.getByRole("textbox", { name: "Comment" }).fill("");
+    await go("First").click();
     while ((await sentence(bima).textContent()) !== TYPO) {
       const text = await sentence(bima).textContent();
-      await bima.getByRole("button", { name: "Submit and next" }).click();
-      await bima.waitForFunction((old) => document.querySelector('[data-testid="pii-sentence"]')?.textContent !== old, text);
+      await go("Next").click();
+      await bima.waitForFunction((old) => ![old, undefined].includes(document.querySelector('[data-testid="pii-sentence"]')?.textContent as string), text);
     }
     expect((await bima.getByLabel("Proposed correct sentence").inputValue()) === FIXED, "Earlier proposal was not restored");
 
@@ -179,6 +204,26 @@ async function run() {
     await admin.getByRole("button", { name: "Approve this result" }).click();
     await admin.getByText("No rows need your decision.").waitFor();
 
+    await admin.getByRole("button", { name: "Disagreement map" }).click();
+    await admin.getByText("Nothing to compare yet").waitFor();
+    await nav(admin, "Settings");
+    await admin.getByRole("button", { name: "Sign-off" }).click();
+    expect((await admin.getByLabel("Reviewers per row").inputValue()) === "1", "The minimum does not start at 1");
+    await admin.getByLabel("Reviewers per row").selectOption("2");
+    await admin.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.getByText("Saved.", { exact: true }).waitFor();
+    await fits(admin, "sign-off");
+    await admin.getByLabel("Reviewers per row").selectOption("1");
+    await admin.getByRole("button", { name: "Save", exact: true }).click();
+    await admin.getByText("Saved.", { exact: true }).waitFor();
+    // The bottom of the menu stays in view however far a long page is scrolled.
+    await admin.evaluate(() => {
+      document.querySelector("main")!.style.minHeight = "4000px";
+      window.scrollTo(0, 2000);
+    });
+    const account = await admin.getByRole("button", { name: "My account" }).boundingBox();
+    expect(account && account.y > 0 && account.y < 860, "The bottom of the menu scrolls away");
+    await admin.reload({ waitUntil: "networkidle" });
     await nav(admin, "Data");
     const table = admin.getByRole("table");
     await table.getByText(TYPO).waitFor();

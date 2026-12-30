@@ -7,6 +7,7 @@ import { useAppStore, useIsVerifyProject } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
+import { SignOffSettings } from "../verify/VerifyOverview";
 import { PeoplePanel } from "./PeoplePanel";
 
 const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
@@ -27,7 +28,7 @@ export function SettingsScreen() {
     saveTemplate
   } = useAppStore();
 
-  const [tab, setTab] = useState<"labels" | "guideline" | "tags" | "template" | "team" | "webhooks" | "agents">("labels");
+  const [tab, setTab] = useState<"labels" | "signoff" | "guideline" | "tags" | "template" | "team" | "webhooks" | "agents">("labels");
   const isVerify = useIsVerifyProject();
   const [inviteRole, setInviteRole] = useState<Role>(isVerify ? "reviewer" : "annotator");
   const [inviteEmail, setInviteEmail] = useState("");
@@ -104,6 +105,11 @@ export function SettingsScreen() {
         <Button variant={tab === "labels" ? "primary" : "default"} onClick={() => setTab("labels")}>
           {t("settings:tabLabels")}
         </Button>
+        {isVerify && (
+          <Button variant={tab === "signoff" ? "primary" : "default"} onClick={() => setTab("signoff")}>
+            {t("verify:signOffTab")}
+          </Button>
+        )}
         <Button variant={tab === "guideline" ? "primary" : "default"} onClick={() => setTab("guideline")}>
           {t("settings:tabGuideline")}
         </Button>
@@ -296,6 +302,7 @@ export function SettingsScreen() {
         </Card>
       )}
 
+      {tab === "signoff" && isVerify && <SignOffSettings key={activeProjectId} />}
       {tab === "team" && store.capabilities.auth && activeProjectId && <PeoplePanel />}
       {tab === "team" && store.capabilities.auth && activeProjectId && (
         <Card>

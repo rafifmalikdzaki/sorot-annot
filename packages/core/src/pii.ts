@@ -27,6 +27,9 @@ export type PiiOutcome = "clean" | "changed" | "flagged";
 
 export type PiiProblem = "bad_range" | "text_mismatch" | "bad_label" | "bad_action" | "overlap";
 
+/** The negative label: a reviewer says this text is not personal data. It always stays visible. */
+export const BENIGN_LABEL = "BENIGN";
+
 export const PII_LABEL_RE = /^[A-Z][A-Z0-9_]*$/;
 
 export function sortEntities<T extends { start: number; end: number }>(entities: readonly T[]): T[] {
@@ -43,6 +46,7 @@ export function findPiiProblem(text: string, entities: readonly PiiEntity[]): Pi
     if (chars.slice(e.start, e.end).join("") !== e.text) return "text_mismatch";
     if (!PII_LABEL_RE.test(e.label)) return "bad_label";
     if (e.action !== "mask" && e.action !== "retain") return "bad_action";
+    if (e.label === BENIGN_LABEL && e.action !== "retain") return "bad_action";
     if (e.start < previousEnd) return "overlap";
     previousEnd = e.end;
   }
@@ -122,4 +126,37 @@ export function fromPiiPayload(payload: readonly AnswerPayload[]): PiiAnswer {
     }
   }
   return answer;
+}
+
+export interface PiiDifference {
+  text: string;
+  /** Null when this person left the text unmarked. */
+  a: { label: string; action: PiiAction } | null;
+  b: { label: string; action: PiiAction } | null;
+}
+
+/** label: same text, other label. mark: only one marked it, or masked against kept. answer: same marks, other verdict. */
+export type PiiDisagreement = "agree" | "label" | "mark" | "boundary" | "answer";
+
+/** How two people's answers to the same row differ; `kind` is the most serious difference. */
+export function comparePii(a: PiiAnswer, b: PiiAnswer): { kind: PiiDisagreement; differences: PiiDifference[] } {
+  const inA = new Set(a.entities.map((e) => entitiesKey([e])));
+  const inB = new Set(b.entities.map((e) => entitiesKey([e])));
+  const restB = b.entities.filter((e) => !inA.has(entitiesKey([e])));
+  const mark = (e: PiiEntity) => ({ label: e.label, action: e.action });
+  const differences: PiiDifference[] = [];
+  const kinds = new Set<PiiDisagreement>();
+  for (const x of a.entities.filter((e) => !inB.has(entitiesKey([e])))) {
+    const at = restB.findIndex((y) => y.start < x.end && x.start < y.end);
+    const y = at < 0 ? undefined : restB.splice(at, 1)[0];
+    kinds.add(!y || (y.label === x.label && y.action !== x.action) ? "mark" : y.label !== x.label ? "label" : "boundary");
+    differences.push({ text: x.text, a: mark(x), b: y ? mark(y) : null });
+  }
+  for (const y of restB) {
+    kinds.add("mark");
+    differences.push({ text: y.text, a: null, b: mark(y) });
+  }
+  if (a.maskOk !== b.maskOk || a.sentenceOk !== b.sentenceOk) kinds.add("answer");
+  const kind = (["label", "mark", "boundary", "answer"] as const).find((k) => kinds.has(k)) ?? "agree";
+  return { kind, differences };
 }

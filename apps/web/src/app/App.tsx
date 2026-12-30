@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Shell } from "./Shell";
 import { useAppStore, useIsVerifyProject } from "./store";
 import { WelcomeScreen } from "../features/auth/WelcomeScreen";
-import { VerifyDecisions } from "../features/verify/VerifyDecisions";
+import { VerifyReview } from "../features/verify/VerifyDecisions";
 import { ResetInbox } from "../features/settings/PeoplePanel";
 import { VerifyHome, VerifyItems, VerifyResults } from "../features/verify/VerifyOverview";
 import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
@@ -53,7 +53,7 @@ export function App() {
       {route === "tour" && <TourScreen />}
       {route === "practice" && <PracticeScreen />}
       {route === "account" && <AccountScreen />}
-      {route === "review" && (isVerify ? <VerifyDecisions key={activeProjectId} /> : <ReviewScreen />)}
+      {route === "review" && (isVerify ? <VerifyReview key={activeProjectId} /> : <ReviewScreen />)}
       {route === "results" && (isVerify ? <VerifyResults key={activeProjectId} /> : <ResultsScreen />)}
       </Suspense>
     </Shell>

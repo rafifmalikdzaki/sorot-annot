@@ -47,7 +47,7 @@ async function run() {
     await button("Create project").last().click();
     await button("Label").click();
 
-    const words = page.locator("main button").filter({ hasText: /^\S+$/ });
+    const words = page.locator("main .sorot-card button").filter({ hasText: /^\S+$/ });
     const spans = page.getByRole("button", { name: "Delete" });
     const mark = async (nth: number) => {
       await words.nth(nth).click();

@@ -67,6 +67,79 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     await expect(importPii(srv.db, [{ split: "test", rows: [bad] }], { ...opts, projectName: "B" })).rejects.toThrow(/rec99/);
   });
 
+  it("lists my rows in a steady order, and never opens someone else's", async () => {
+    await setup(0, 25);
+    const first = await next(ani);
+    const list = async (u: TestUser) => (await u.call("GET", `${base}/rows`)).body.rows as any[];
+    const before = await list(ani);
+    expect(before.map((r) => r.id)).toEqual(first.map((x) => x.item.id));
+    await submit(ani, first[0]);
+    const after = await list(ani);
+    expect(after.map((r) => r.id)).toEqual(before.map((r) => r.id));
+    expect(after.filter((r) => r.done).map((r) => r.id)).toEqual([first[0].item.id]);
+    const tasks = async (u: TestUser) => (await u.call("GET", `${base}/tasks?ids=${first[0].item.id}`)).body.tasks as any[];
+    expect((await tasks(ani))[0].saved.submitted).toBe(true);
+    expect(await tasks(budi)).toEqual([]);
+
+    for (const task of first.slice(1)) await submit(ani, task);
+    expect(await next(ani)).toHaveLength(5);
+    const both = await list(ani);
+    expect(both).toHaveLength(25);
+    expect(both.slice(0, 20).every((r) => r.done && !r.latest)).toBe(true);
+    expect(both.slice(20).every((r) => !r.done && r.latest)).toBe(true);
+  });
+
+  it("records text as not personal data, keeps it visible, and never masks it", async () => {
+    await setup(0, 1);
+    const [task] = await next(ani);
+    const marks = task.item.content.entities.map(strip);
+    marks[0] = { ...marks[0], label: "BENIGN" };
+    expect((await submit(ani, task, { entities: marks, maskOk: false })).status).toBe(400);
+    marks[0].action = "retain";
+    expect((await submit(ani, task, { entities: marks, maskOk: false })).status).toBe(200);
+    const [found] = (await admin.call("GET", `${base}/decisions`)).body.tasks;
+    const { entities } = found.answers[0].answer;
+    expect(entities[0]).toMatchObject({ label: "BENIGN", action: "retain", text: "ZX-1000" });
+    await admin.call("POST", `${base}/items/${task.item.id}/decision`, {
+      id: createId(), action: "approve", entities, maskOk: false, sentenceOk: true, basedOn: found.answers.map((a: any) => a.id)
+    });
+    const line = await admin.call("GET", `${base}/export`);
+    const text = typeof line.body === "string" ? line.body : JSON.stringify(line.body);
+    expect(text).toContain("BENIGN");
+    expect(text).toContain("pesanan ZX-1000 belum tiba, kata [PERSON]");
+  });
+
+  it("lets organizers set how many people must sign off", async () => {
+    await setup(0, 2);
+    const [task] = await next(ani);
+    await submit(ani, task);
+    expect(await summary()).toMatchObject({ minReviewers: 1, verified: 1, open: 1 });
+    expect((await ani.call("POST", `${base}/settings`, { minReviewers: 2 })).status).toBe(403);
+    expect((await admin.call("POST", `${base}/settings`, { minReviewers: 0 })).status).toBe(400);
+    expect((await admin.call("POST", `${base}/settings`, { minReviewers: 2 })).status).toBe(200);
+    expect(await summary()).toMatchObject({ minReviewers: 2, verified: 0, open: 2 });
+    const second = (await next(budi)).find((x) => x.item.id === task.item.id);
+    await submit(budi, second);
+    expect(await summary()).toMatchObject({ verified: 1, open: 1 });
+  });
+
+  it("signs off a shared row after one check, and reopens it when the second person differs", async () => {
+    await setup(1, 1);
+    const [a] = await next(ani);
+    await submit(ani, a);
+    expect(await summary()).toMatchObject({ verified: 1 });
+    expect((await admin.call("GET", `${base}/map`)).body.rows).toEqual([]);
+    const [b] = await next(budi);
+    const marks = b.item.content.entities.map(strip);
+    marks[1].label = "ALIAS";
+    await submit(budi, b, { entities: marks, maskOk: false });
+    expect(await summary()).toMatchObject({ verified: 0, decision: 1 });
+    const map = (await admin.call("GET", `${base}/map`)).body;
+    expect(map.people).toHaveLength(2);
+    expect(map.rows[0].pairs[0]).toMatchObject({ kind: "label", differences: [{ text: "Sari" }] });
+    expect((await ani.call("GET", `${base}/map`)).status).toBe(403);
+  });
+
   it("carries a proposed sentence through the decision into the export, leaving the text alone", async () => {
     await setup(0, 1);
     const [task] = await next(ani);

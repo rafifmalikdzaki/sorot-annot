@@ -175,13 +175,22 @@ select:focus-visible {
   pointer-events: none;
 }
 
+.sorot-pii-waiting {
+  background: var(--sorot-active);
+  outline: 2px solid var(--sorot-ink);
+  border-radius: 3px;
+}
+
 .sorot-pii-keep {
-  background: transparent;
   outline: 2px dashed var(--sorot-ink);
 }
 
 .sorot-pii-mark[data-selected="true"] {
   outline: 3px solid var(--sorot-ink);
+}
+
+.sorot-pii-keep[data-selected="true"] {
+  outline-style: dashed;
 }
 
 .sorot-pii-label {
@@ -443,4 +452,112 @@ input[type="file"] {
   font-weight: 700;
   line-height: 20px;
   text-align: center;
+}
+
+.sorot-map {
+  overflow-x: auto;
+  padding: 3px;
+}
+.sorot-map-line {
+  display: grid;
+  grid-template-columns: 56px minmax(500px, 1fr) 90px;
+  align-items: center;
+  gap: 8px;
+  min-width: 660px;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+.sorot-map-cells {
+  display: grid;
+  grid-template-columns: repeat(25, minmax(0, 1fr));
+  gap: 3px;
+}
+.sorot-map-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--sorot-border);
+  color: var(--sorot-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+}
+button.sorot-map-cell {
+  border-color: var(--sorot-ink);
+  cursor: pointer;
+}
+.sorot-map-cell > span {
+  flex: 1;
+  width: 100%;
+  text-align: center;
+}
+.sorot-map-cell[data-kind="boundary"] {
+  border: 2px dashed var(--sorot-ink);
+  background: var(--sorot-surface);
+}
+.sorot-map-cell[data-kind="label"],
+.sorot-map-cell[data-kind="mark"],
+.sorot-map-cell[data-kind="answer"] {
+  border-color: var(--sorot-ink);
+  background: var(--sorot-surface);
+}
+.sorot-map-cell[aria-pressed="true"] {
+  outline: 3px solid var(--sorot-ink);
+}
+.sorot-map-share {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sorot-map-share > span {
+  height: 10px;
+  background: var(--sorot-ink);
+}
+.sorot-map-guideline {
+  min-width: 660px;
+  margin: 8px 0;
+  border-bottom: 2px solid var(--sorot-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.sorot-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.sorot-map-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sorot-map-legend .sorot-map-cell {
+  width: 20px;
+}
+
+/* The menu stays in place while a long page scrolls, and scrolls by itself when the window is short. */
+.sorot-side {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+}
+
+.sorot-row-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

@@ -5,9 +5,11 @@ export type VerifyState = "open" | "decision" | "verified";
 /**
  * Item state derived from append-only history; nothing here is stored.
  * - `fresh`: each person's latest submission, ignoring any made before the item was sent back.
- * - open: still waiting for submissions. decision: someone changed or flagged it, or answers differ.
+ * - open: fewer than `minReviewers` answers, or a complaint on a shared row whose other reviewers have not answered.
+ * - decision: someone changed or flagged it, or answers differ. verified: enough people signed off.
+ *   A shared row can be verified before its extra answers arrive; a later one that differs brings it back to decision.
  */
-export function stateCte(projectId: string, itemId?: string): { sql: string; params: SqlParam[] } {
+export function stateCte(projectId: string, minReviewers: number, itemId?: string): { sql: string; params: SqlParam[] } {
   const only = itemId ? " AND {c} = ?" : "";
   const p: SqlParam[] = itemId ? [projectId, itemId] : [projectId];
   return {
@@ -30,12 +32,13 @@ export function stateCte(projectId: string, itemId?: string): { sql: string; par
     ), state AS (
       SELECT i.id AS item_id, i.position, i.slots, i.external_id, CASE
         WHEN d.action = 'approve' THEN 'verified'
-        WHEN COALESCE(a.n, 0) < i.slots THEN 'open'
+        WHEN COALESCE(a.n, 0) < ? THEN 'open'
+        WHEN a.n < i.slots AND a.dirty > 0 AND a.answers < 2 THEN 'open'
         WHEN a.dirty > 0 OR a.answers > 1 THEN 'decision'
         ELSE 'verified' END AS state
       FROM items i LEFT JOIN agg a ON a.item_id = i.id LEFT JOIN last_dec d ON d.item_id = i.id
       WHERE i.project_id = ?${only.replace("{c}", "i.id")}
     )`,
-    params: [...p, ...p, ...p]
+    params: [...p, ...p, minReviewers, ...p]
   };
 }
