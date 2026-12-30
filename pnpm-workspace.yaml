@@ -1,0 +1,5 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+minimumReleaseAgeExclude:
+  - katex@0.19.5

@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    "no-eval": "error",
+    "no-new-func": "error",
+    "no-unused-vars": "error"
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/node_modules/**",
+    "**/coverage/**",
+    "docs/ux/**",
+    "tools/**",
+    "services/**",
+    "clients/**",
+    "packages/quality/quality.mjs",
+    "packages/quality/quality.test.mjs"
+  ]
+}
