@@ -8,7 +8,8 @@ import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { TextWorkbench } from "../features/work/TextWorkbench";
 import { LearnScreen, PracticeScreen, TourScreen } from "../features/learn/LearnScreens";
 import { AccountScreen } from "../features/account/AccountScreen";
-import { Card } from "../ui/primitives";
+import { ReviewScreen } from "../features/review/ReviewScreen";
+import { ResultsScreen } from "../features/results/ResultsScreen";
 
 export function App() {
   const { t } = useTranslation();
@@ -36,8 +37,8 @@ export function App() {
       {route === "tour" && <TourScreen />}
       {route === "practice" && <PracticeScreen />}
       {route === "account" && <AccountScreen />}
-      {route === "review" && <Card>{t("review:queueEmpty")}</Card>}
-      {route === "results" && <Card>{t("results:title")}</Card>}
+      {route === "review" && <ReviewScreen />}
+      {route === "results" && <ResultsScreen />}
     </Shell>
   );
 }

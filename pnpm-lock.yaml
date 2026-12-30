@@ -215,6 +215,9 @@ importers:
       '@sorot/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@sorot/metrics':
+        specifier: workspace:*
+        version: link:../../packages/metrics
       '@sorot/quality':
         specifier: workspace:*
         version: link:../../packages/quality

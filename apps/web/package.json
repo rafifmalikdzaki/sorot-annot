@@ -14,6 +14,7 @@
     "@sorot/core": "workspace:*",
     "@sorot/format": "workspace:*",
     "@sorot/i18n": "workspace:*",
+    "@sorot/metrics": "workspace:*",
     "@sorot/quality": "workspace:*",
     "@sorot/schema": "workspace:*",
     "@sorot/sources": "workspace:*",
