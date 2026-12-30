@@ -1,6 +1,5 @@
 import type { DbPort } from "./port.js";
 
-export const LATEST_SCHEMA_VERSION = 2;
 
 interface Migration {
   version: number;
@@ -332,8 +331,20 @@ const MIGRATIONS: Migration[] = [
       }
       return stmts;
     }
+  },
+  {
+    version: 3,
+    name: "sign_in_email_receives_codes",
+    sql() {
+      return [
+        `UPDATE users SET email = username WHERE email IS NULL AND username LIKE '%_@_%._%'
+         AND NOT EXISTS (SELECT 1 FROM users o WHERE o.email = users.username)`
+      ];
+    }
   }
 ];
+
+export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
 export async function runMigrations(db: DbPort): Promise<number> {
   await db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { createAuthClient } from "@sorot/store-server";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { ActiveDevicesPanel, ActivityLogPanel } from "../auth/LoginAndActivity";
+import { ActiveDevicesPanel, ActivityLogPanel, ChangePasswordPanel } from "../auth/LoginAndActivity";
 
 export function AccountScreen() {
   const { t } = useTranslation();
@@ -32,6 +32,7 @@ export function AccountScreen() {
         </div>
         {!online && <p style={{ marginTop: "10px", fontSize: "13px" }}>{t("common:browserOnlyNotice")}</p>}
       </Card>
+      {online && <ChangePasswordPanel />}
       {online && <ActiveDevicesPanel />}
       {online && (role === "admin" || role === "organizer") && <ActivityLogPanel />}
     </div>

@@ -142,6 +142,7 @@ pnpm sorot import-pii train.parquet test.parquet \
 - If a sentence is wrong, the reviewer can propose a corrected one. The original text never changes; an approved proposal is exported as `verification.suggested_text`.
 - Reviewers work in batches of 20 rows and ask for the next batch when they are ready.
 - Signed-out visitors see only the welcome and sign-in screen. Organizers start on the dashboard, reviewers on their batch.
+- Forgotten password: an admin (or an organizer, for reviewers) creates a one-time link in Settings > Team & Invites, and the person chooses the new password. With `SMTP_URL` and `MAIL_FROM` set, people can also sign in with an 8-digit code by email.
 - Reviewers can add a label the dataset lacks; everyone in the project can then use it.
 - Rows accepted unchanged are done. Any change, complaint or disagreement needs a decision from someone who did not check that row.
 - **Results** shows agreement once 20 rows have two answers, and exports JSONL with corrected marks, masked text and comments. Reviewer names become `R1`, `R2`.
@@ -238,6 +239,7 @@ node --experimental-strip-types e2e/stage2.spec.ts     # 2 annotators x 50 items
 node --experimental-strip-types e2e/stage5.spec.ts     # Landing page 390px & 1280px (ID + EN + /app/)
 node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Admin TOTP + Invite + RBAC
 node --experimental-strip-types e2e/verify.spec.ts     # 2 reviewers + admin verify a PII dataset
+node --experimental-strip-types e2e/account.spec.ts # Password reset and email codes
 node --experimental-strip-types e2e/verify-features.spec.ts # Every verification control, 320-1920px
 node --experimental-strip-types e2e/responsive.spec.ts # Site and browser-only app, 320-1920px
 node --experimental-strip-types e2e/workbench.spec.ts  # Drafts, undo and submissions

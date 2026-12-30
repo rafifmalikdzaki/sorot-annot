@@ -34,5 +34,11 @@
   "addWebhook": "Add webhook",
   "agentTokenName": "Agent token name",
   "createAgentToken": "Create agent token",
-  "copyOnceNotice": "Save this now — shown once only."
+  "copyOnceNotice": "Save this now — shown once only.",
+  "people": "People",
+  "peopleEmpty": "Nobody has joined yet.",
+  "resetHint": "Forgot a password? Send that person a one-time link. They choose the new password themselves.",
+  "resetPassword": "Create reset link",
+  "resetReady": "Send this only to {name}. It works once, for 24 hours. Their old password still works until they use it.",
+  "resetFailed": "Couldn't create the link. Try again."
 }

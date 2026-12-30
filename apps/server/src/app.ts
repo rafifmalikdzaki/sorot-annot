@@ -256,6 +256,22 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     })
   );
 
+  const accountEvent = (user: UserRecord, action: string, ok: boolean, sessionId: string | null, targetId?: string) =>
+    recordActivity(
+      db,
+      {
+        actorId: user.id,
+        actorLabel: user.username ?? user.id,
+        actorRole: user.role,
+        category: "account",
+        action,
+        ...(targetId ? { targetType: "user", targetId } : {}),
+        result: ok ? "ok" : "failed",
+        sessionId
+      },
+      hmacKey
+    );
+
   // ---- Auth routes (strict allowlist; open signup / social closed)
   app.get("/api/auth/me", async (c) => {
     const rawToken = parseSessionCookie(c.req.header("cookie"));
@@ -279,6 +295,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         id: verified.session.id,
         aal: verified.session.aal,
         requiresTotp: verified.user.role === "admin" && verified.session.aal < 2,
+        maySkipCurrentPassword: auth.maySkipCurrentPassword(verified.session),
         recentAuthValid: auth.hasRecentAuth(verified.session, 10)
       },
       projectIds
@@ -327,11 +344,11 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   app.post("/api/auth/request-link", async (c) => {
     const body = (await c.req.json()) as { email?: string; deviceLabel?: string };
     const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
-    const res = await auth.requestEmailChallenge(
-      body.email ?? "",
-      body.deviceLabel ?? "Browser",
-      ip
-    );
+    // Answered before the lookup finishes, so neither timing nor mail errors reveal who has an account.
+    const sending = auth
+      .requestEmailChallenge(body.email ?? "", body.deviceLabel ?? "Browser", ip)
+      .catch((err: unknown) => console.error("Sign-in email failed:", err));
+    if (opts.waitUntil) opts.waitUntil(sending);
     const logPromise = recordActivity(
       db,
       {
@@ -348,7 +365,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     if (opts.waitUntil) opts.waitUntil(logPromise);
     else await logPromise;
-    return c.json({ message: res.message });
+    return c.json({ ok: true });
   });
 
   app.post("/api/auth/redeem", async (c) => {
@@ -513,7 +530,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
-    if (!(await auth.allowSecondFactorTry(res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
+    if (!(await auth.allowTry("2fa", res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.verifyTotp(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -529,7 +546,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_totp" }, 401);
-    await auth.clearSecondFactorTries(res.user.id);
+    await auth.clearTries("2fa", res.user.id);
     return c.json({ ok: true, aal: 2 });
   });
 
@@ -538,7 +555,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
-    if (!(await auth.allowSecondFactorTry(res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
+    if (!(await auth.allowTry("2fa", res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.redeemRecoveryCode(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -554,8 +571,67 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_recovery_code" }, 401);
-    await auth.clearSecondFactorTries(res.user.id);
+    await auth.clearTries("2fa", res.user.id);
     return c.json({ ok: true, aal: 2 });
+  });
+
+  app.post("/api/auth/password", async (c) => {
+    const res = await requireAuth(c);
+    if (!res.ok) return res.response;
+    if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
+    const body = (await c.req.json()) as { current?: string; next?: string };
+    const changed = await auth.changePassword(res.user, res.session, String(body.current ?? ""), String(body.next ?? ""));
+    await accountEvent(res.user, "password.changed", changed.ok, res.session.id);
+    return changed.ok ? c.json({ ok: true }) : c.json({ error: changed.code }, 400);
+  });
+
+  app.post("/api/auth/reset-password", async (c) => {
+    const body = (await c.req.json()) as { token?: string; password?: string };
+    const reset = await auth.redeemPasswordReset(String(body.token ?? ""), String(body.password ?? ""));
+    if (!reset.ok) return c.json({ error: reset.code }, 400);
+    await accountEvent(reset.user, "password.reset", true, null);
+    return c.json({ ok: true });
+  });
+
+  /** Admins may reset anyone; organizers only the annotators and reviewers of their own project. */
+  const mayReset = (by: UserRecord, target: { id: string; role: string }) =>
+    by.id !== target.id && (by.role === "admin" || ["annotator", "reviewer"].includes(target.role));
+
+  async function projectPeople(projectId: string) {
+    const members = await db.all<{ data_json: string }>("SELECT data_json FROM members WHERE project_id = ?", [projectId]);
+    const ids = new Set(members.map((m) => (JSON.parse(m.data_json) as { userId?: string }).userId));
+    const users = await db.all<UserRecord>("SELECT * FROM users WHERE active = 1 ORDER BY created_at");
+    return users.filter((u) => ids.has(u.id));
+  }
+
+  app.get("/api/projects/:id/people", async (c) => {
+    const projectId = c.req.param("id");
+    const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
+    if (!guard.ok) return guard.response;
+    const { user } = guard;
+    const names = await memberNames(db);
+    return c.json({
+      people: (await projectPeople(projectId)).map((p) => ({
+        id: p.id,
+        name: names.get(p.id) ?? p.username,
+        email: p.username,
+        role: p.role,
+        mayReset: user !== null && mayReset(user, p)
+      }))
+    });
+  });
+
+  app.post("/api/projects/:id/people/:uid/reset-link", async (c) => {
+    const projectId = c.req.param("id");
+    const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
+    if (!guard.ok) return guard.response;
+    if (!guard.user) return c.json({ error: "unauthenticated" }, 401);
+    const target = (await projectPeople(projectId)).find((p) => p.id === c.req.param("uid"));
+    if (!target) return c.json({ error: "not_found" }, 404);
+    if (!mayReset(guard.user, target)) return c.json({ error: "forbidden" }, 403);
+    const link = await auth.createPasswordReset(target.id);
+    await accountEvent(guard.user, "password.reset_link_created", true, guard.session?.id ?? null, target.id);
+    return c.json(link);
   });
 
   app.post("/api/auth/reauth", async (c) => {

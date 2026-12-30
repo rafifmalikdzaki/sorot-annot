@@ -15,7 +15,9 @@ export type LoginFlowState =
   | "link_expired"
   | "second_factor"
   | "setup_admin"
-  | "accept_invite";
+  | "accept_invite"
+  | "forgot"
+  | "reset";
 
 /** Authenticator apps take keys in base32, not hex. */
 function toBase32(hex: string): string {
@@ -38,7 +40,7 @@ function deviceLabel(): string {
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 
 interface HashToken {
-  kind: "magic" | "setup_admin" | "invite" | null;
+  kind: "magic" | "setup_admin" | "invite" | "reset" | null;
   token: string;
   /** Suggested name an invite link may carry; the person can change it. */
   name: string;
@@ -56,18 +58,20 @@ function extractHashToken(): HashToken {
   window.history.replaceState(null, "", path);
   if (path.startsWith("/setup-admin")) return { kind: "setup_admin", token, name };
   if (path.startsWith("/undang")) return { kind: "invite", token, name };
+  if (path.startsWith("/reset")) return { kind: "reset", token, name };
   return { kind: "magic", token, name };
 }
 
 export function LoginScreen() {
   const { t } = useTranslation();
-  const { apiBaseUrl, authState, refreshAuth, emailSignIn } = useAppStore();
+  const { apiBaseUrl, authState, refreshAuth, emailSignIn, setRoute } = useAppStore();
   const client = createAuthClient(apiBaseUrl);
 
   const [initialHash] = useState(() => extractHashToken());
   const [flow, setFlow] = useState<LoginFlowState>(() => {
     if (initialHash.kind === "setup_admin") return "setup_admin";
     if (initialHash.kind === "invite") return "accept_invite";
+    if (initialHash.kind === "reset") return "reset";
     if (initialHash.kind === "magic") return "link_opened";
     if (authState?.authenticated && authState.session?.requiresTotp) return "second_factor";
     return "initial";
@@ -83,6 +87,8 @@ export function LoginScreen() {
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const normalizedOtp = otp.replace(/\s+/g, "");
@@ -115,6 +121,7 @@ export function LoginScreen() {
       return;
     }
     await refreshAuth();
+    if (forgot) setRoute("account");
   };
 
   const handleRedeemMagicLink = async () => {
@@ -136,6 +143,20 @@ export function LoginScreen() {
       return;
     }
     await refreshAuth();
+  };
+
+  const handleReset = async () => {
+    setBusy(true);
+    setErrorCode(null);
+    const res = await client.resetPassword({ token: hashToken, password });
+    setBusy(false);
+    if (!res.ok) {
+      setErrorCode(res.data.error ?? "invalid_or_used");
+      return;
+    }
+    setPassword("");
+    setNotice(t("auth:passwordChanged"));
+    setFlow("initial");
   };
 
   const handlePasswordLogin = async () => {
@@ -224,6 +245,7 @@ export function LoginScreen() {
     <Card style={{ maxWidth: "480px", width: "100%" }}>
       {flow === "initial" && <h2 style={{ fontSize: "20px", marginBottom: "10px" }}>{t("auth:loginTitle")}</h2>}
 
+      {notice && flow === "initial" && <p role="status" style={{ marginBottom: "10px", fontWeight: 600 }}>{notice}</p>}
       {errorCode && (
         <div role="alert" style={{ marginBottom: "10px" }}>
           <Badge bg="var(--sorot-unsure)">{t(`auth:errors.${errorCode}`, { defaultValue: t("auth:authError", { code: errorCode }) })}</Badge>
@@ -337,7 +359,77 @@ export function LoginScreen() {
               {t("auth:requestLink")}
             </Button>
           )}
+          <button
+            type="button"
+            className="sorot-link"
+            onClick={() => {
+              setErrorCode(null);
+              setForgot(true);
+              setFlow("forgot");
+            }}
+          >
+            {t("auth:forgotPassword")}
+          </button>
           <p style={{ fontSize: "13px" }}>{t("auth:needInvite")}</p>
+        </form>
+      )}
+
+      {flow === "forgot" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          <h2 style={{ fontSize: "20px" }}>{t("auth:forgotPassword")}</h2>
+          {emailSignIn && (
+            <>
+              <p>{t("auth:forgotByEmail")}</p>
+              <label style={{ fontSize: "13px", fontWeight: 600 }}>
+                {t("auth:emailLabel")}
+                <input
+                  type="email"
+                  autoComplete="username"
+                  className="sorot-input"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </label>
+              <Button variant="primary" disabled={busy || !isEmail(username)} onClick={() => void handleRequestLink()}>
+                {t("auth:requestLink")}
+              </Button>
+            </>
+          )}
+          <p>{t(emailSignIn ? "auth:forgotNoEmail" : "auth:forgotAsk")}</p>
+          <Button
+            onClick={() => {
+              setForgot(false);
+              setFlow("initial");
+            }}
+          >
+            {t("common:back")}
+          </Button>
+        </div>
+      )}
+
+      {flow === "reset" && (
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleReset();
+          }}
+        >
+          <h2 style={{ fontSize: "20px" }}>{t("auth:newPasswordTitle")}</h2>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:newPassword")}
+            <input
+              type="password"
+              autoComplete="new-password"
+              className="sorot-input"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
+          </label>
+          <Button type="submit" variant="primary" disabled={busy || !password}>
+            {t("auth:savePassword")}
+          </Button>
         </form>
       )}
 
@@ -434,6 +526,55 @@ export function LoginScreen() {
           </Button>
         </div>
       )}
+    </Card>
+  );
+}
+
+export function ChangePasswordPanel() {
+  const { t } = useTranslation();
+  const { apiBaseUrl, authState } = useAppStore();
+  const skipCurrent = authState?.session?.maySkipCurrentPassword === true;
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+
+  const save = async () => {
+    const res = await createAuthClient(apiBaseUrl).changePassword({ current, next });
+    if (res.ok) {
+      setCurrent("");
+      setNext("");
+    }
+    setMessage(
+      res.ok ? t("auth:passwordSaved") : t(`auth:errors.${res.data.error}`, { defaultValue: t("auth:authError", { code: res.data.error }) })
+    );
+  };
+
+  return (
+    <Card>
+      <form
+        style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "440px" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <h2 style={{ fontSize: "17px" }}>{t(skipCurrent ? "auth:newPasswordTitle" : "auth:changePassword")}</h2>
+        {!skipCurrent && (
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("auth:currentPassword")}
+            <input type="password" autoComplete="current-password" className="sorot-input" value={current} onChange={(e) => setCurrent(e.target.value)} />
+          </label>
+        )}
+        <label style={{ fontSize: "13px", fontWeight: 600 }}>
+          {t("auth:newPassword")}
+          <input type="password" autoComplete="new-password" className="sorot-input" value={next} onChange={(e) => setNext(e.target.value)} />
+          <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
+        </label>
+        <Button type="submit" variant="primary" disabled={!next || (!skipCurrent && !current)}>
+          {t("auth:savePassword")}
+        </Button>
+        {message && <p role="status">{message}</p>}
+      </form>
     </Card>
   );
 }

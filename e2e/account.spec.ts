@@ -1,0 +1,95 @@
+import { createServer } from "node:net";
+import { PASSWORD, expect, inventedRow, startVerification } from "./verify-helpers.ts";
+import { fits, problems } from "./layout.ts";
+
+/** Forgotten passwords: a reset link from an organizer, then a code sent through a stand-in mail server. */
+
+const mails: string[] = [];
+const smtp = createServer((socket) => {
+  let inData = false;
+  let text = "";
+  socket.write("220 uji ESMTP\r\n");
+  socket.on("data", (chunk) => {
+    text += chunk.toString("utf8");
+    if (inData) {
+      if (!text.includes("\r\n.\r\n")) return;
+      mails.push(text);
+      text = "";
+      inData = false;
+      socket.write("250 ok\r\n");
+      return;
+    }
+    const lines = text.split("\r\n");
+    text = lines.pop()!;
+    for (const line of lines) {
+      if (line === "DATA") inData = true;
+      if (line === "QUIT") return void socket.end("221 bye\r\n");
+      socket.write(line === "DATA" ? "354 go\r\n" : "250 ok\r\n");
+    }
+  });
+  socket.on("error", () => {});
+});
+
+async function run() {
+  await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
+  const { admin, browser, baseUrl, invite, nav, stop } = await startVerification(
+    [inventedRow(1, "Pesanan ZX-77 tiba.", [["ZX-77", "ORDER_ID"]])],
+    0,
+    { SMTP_URL: `smtp://127.0.0.1:${(smtp.address() as { port: number }).port}`, MAIL_FROM: "sorot@uji.test" }
+  );
+  let failed = true;
+  try {
+    const bima = await invite("bima");
+    await nav(admin, "Settings");
+    await admin.getByRole("button", { name: "Team & Invites" }).click();
+    await admin.getByRole("listitem").filter({ hasText: "bima@uji.test" }).getByRole("button", { name: "Create reset link" }).click();
+    const url = (await admin.getByTestId("reset-url").textContent())!.trim();
+    await fits(admin, "people");
+
+    const phone = await (await browser.newContext({ locale: "en-US" })).newPage();
+    phone.setDefaultTimeout(10_000);
+    await phone.goto(url, { waitUntil: "networkidle" });
+    expect(!phone.url().includes("token"), "Reset token stayed in the address bar");
+    await fits(phone, "reset");
+    await phone.getByLabel("New password").fill("sambal matah enak sekali 2026");
+    await phone.getByRole("button", { name: "Save new password" }).click();
+    await phone.getByText("Password changed. Sign in with the new one.").waitFor();
+    await phone.getByLabel("Email").fill("bima@uji.test");
+    await phone.getByLabel("Password").fill(PASSWORD);
+    await phone.getByRole("button", { name: "Sign in", exact: true }).click();
+    await phone.getByText("Email or password is wrong.").waitFor();
+    await phone.getByLabel("Password").fill("sambal matah enak sekali 2026");
+    await phone.getByRole("button", { name: "Sign in", exact: true }).click();
+    await phone.getByText("Ready for your first batch?").waitFor();
+    // The reset signed the old device out.
+    await bima.reload({ waitUntil: "networkidle" });
+    await bima.getByRole("heading", { name: "Sign in to Sorot" }).waitFor();
+
+    await bima.getByRole("button", { name: "Forgot your password?" }).click();
+    await fits(bima, "forgot");
+    await bima.getByLabel("Email").fill("bima@uji.test");
+    await bima.getByRole("button", { name: "Email me a sign-in code" }).click();
+    await bima.getByLabel("8-digit code").waitFor();
+    for (let i = 0; i < 50 && mails.length === 0; i += 1) await new Promise((r) => setTimeout(r, 100));
+    const code = /Kode 8 angka: (\d{8})/.exec(mails[0] ?? "")?.[1];
+    expect(code, `No code in the email: ${mails[0]}`);
+    await bima.getByLabel("8-digit code").fill(code!);
+    await bima.getByRole("button", { name: "Yes, sign in" }).click();
+    await bima.getByRole("heading", { name: "Choose a new password" }).waitFor();
+    await fits(bima, "own-account");
+    await bima.getByLabel("New password").fill("gudeg jogja manis sekali 2026");
+    await bima.getByRole("button", { name: "Save new password" }).click();
+    await bima.getByText(/Password saved/).waitFor();
+    expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);
+    console.log("Password reset and email code E2E passed.");
+    failed = false;
+  } finally {
+    await stop(failed);
+    smtp.close();
+  }
+}
+
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

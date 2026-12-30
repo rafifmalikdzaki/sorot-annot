@@ -7,6 +7,8 @@ import { useAppStore, useIsVerifyProject } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 
+import { PeoplePanel } from "./PeoplePanel";
+
 const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
 
 export function SettingsScreen() {
@@ -294,6 +296,7 @@ export function SettingsScreen() {
         </Card>
       )}
 
+      {tab === "team" && store.capabilities.auth && activeProjectId && <PeoplePanel projectId={activeProjectId} />}
       {tab === "team" && store.capabilities.auth && activeProjectId && (
         <Card>
           <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>

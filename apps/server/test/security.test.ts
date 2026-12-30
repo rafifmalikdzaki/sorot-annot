@@ -7,6 +7,7 @@ import { computeTotpCode } from "../src/auth/service.js";
 import { createDiskFileStore } from "../src/files/disk.js";
 import { validateWebhookUrl } from "../src/webhooks.js";
 import { importPii } from "../src/verify/import.js";
+import { runMigrations } from "../src/db/migrations.js";
 import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
 
 const PASSWORD = "kopi malang pagi enak banget 2026";
@@ -118,6 +119,67 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     expect((await post("/api/auth/totp/verify", { code }, cookie)).status).toBe(401);
   });
 
+  it("resets a password only through a one-time link, by someone allowed to, and ends old sessions", async () => {
+    const lead = await srv.member(pid, "organizer", "ketua@uji.test");
+    const rina = await srv.member(pid, "reviewer", "rina@uji.test");
+    const link = (by: TestUser, id: string) => by.call("POST", `/api/projects/${pid}/people/${id}/reset-link`);
+    expect((await link(rina, lead.id)).status).toBe(403);
+    expect((await link(lead, lead.id)).status).toBe(403);
+    expect((await link(lead, admin.id)).status).toBe(404);
+    const second = await srv.member(pid, "organizer", "kedua@uji.test");
+    expect((await link(lead, second.id)).status).toBe(403);
+    expect((await link(admin, second.id)).status).toBe(200);
+
+    const token = async () => decodeURIComponent((await link(lead, rina.id)).body.url.split("#token=")[1]);
+    const stale = await token();
+    const good = await token();
+    const reset = (t: string, password: string) => post("/api/auth/reset-password", { token: t, password });
+    expect((await reset(stale, "sambal matah enak sekali 2026")).status).toBe(400);
+    expect((await reset(good.replace(rina.id, lead.id), "sambal matah enak sekali 2026")).status).toBe(400);
+    expect((await reset(good, "pendek")).status).toBe(400);
+    expect((await reset(good, "sambal matah enak sekali 2026")).status).toBe(200);
+    expect((await reset(good, "sambal matah enak sekali 2027")).status).toBe(400);
+    expect((await rina.call("GET", `/api/verify/${pid}/summary`)).status).toBe(401);
+    const login = (password: string) => post("/api/auth/login", { username: "rina@uji.test", password });
+    expect((await login("kopi tubruk malang pagi 2026")).status).toBe(401);
+    expect((await login("sambal matah enak sekali 2026")).status).toBe(200);
+  });
+
+  it("changes your own password only with the current one", async () => {
+    const rina = await srv.member(pid, "reviewer", "rina@uji.test");
+    const change = (current: string) => rina.call("POST", "/api/auth/password", { current, next: "sambal matah enak sekali 2026" });
+    expect((await change("tebakan")).body.error).toBe("wrong_password");
+    expect((await change("kopi tubruk malang pagi 2026")).status).toBe(200);
+    expect((await rina.call("GET", `/api/verify/${pid}/summary`)).status).toBe(200);
+  });
+
+  it("signs in by emailed code, answers strangers the same way, and lets the owner set a password", async () => {
+    await srv.member(pid, "reviewer", "rina@uji.test");
+    const mail: Array<{ to: string; otp: string }> = [];
+    let arrived = () => {};
+    const app = createSorotApp({
+      db: srv.db,
+      authConfig: {
+        publicUrl: "http://127.0.0.1:3000", serverSecret: "test-only-secret-32-characters-min",
+        mailSender: { sendLoginChallenge: async (to, _link, otp) => { mail.push({ to, otp }); arrived(); }, sendTest: async () => {} }
+      }
+    });
+    const send = (path: string, body: unknown, cookie = "") =>
+      app.request(path, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body) });
+    const stranger = await (await send("/api/auth/request-link", { email: "asing@uji.test" })).text();
+    const got = new Promise<void>((r) => (arrived = r));
+    expect(await (await send("/api/auth/request-link", { email: "Rina@uji.test" })).text()).toBe(stranger);
+    await got;
+    expect(mail.map((m) => m.to)).toEqual(["rina@uji.test"]);
+    const wrong = mail[0]!.otp === "00000000" ? "11111111" : "00000000";
+    expect((await send("/api/auth/redeem", { email: "rina@uji.test", otp: wrong })).status).toBe(401);
+    const ok = await send("/api/auth/redeem", { email: "rina@uji.test", otp: mail[0]!.otp });
+    expect(ok.status).toBe(200);
+    expect((await send("/api/auth/redeem", { email: "rina@uji.test", otp: mail[0]!.otp })).status).toBe(401);
+    const cookie = ok.headers.get("set-cookie")!.split(";")[0]!;
+    expect((await send("/api/auth/password", { next: "sambal matah enak sekali 2026" }, cookie)).status).toBe(200);
+  });
+
   it("refuses other sites, broken or huge requests, and leaks no internals", async () => {
     expect((await post("/api/auth/login", {}, { origin: "https://evil.example" })).status).toBe(403);
     const broken = await post("/api/auth/login", "{nope");
@@ -156,6 +218,12 @@ it("never serves a file from outside the public or upload folder", async () => {
     await srv.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it("starts again on a database it has already upgraded", async () => {
+  const srv = await createTestServer("sqlite");
+  await expect(runMigrations(srv.db)).resolves.toBeGreaterThan(2);
+  await srv.close();
 });
 
 it("refuses webhooks to private or local addresses", async () => {

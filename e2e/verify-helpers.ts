@@ -97,14 +97,14 @@ export async function shot(page: Page, name: string) {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
 }
 
-export async function startVerification(rows: Record<string, unknown>[], overlap: number) {
+export async function startVerification(rows: Record<string, unknown>[], overlap: number, extraEnv: Record<string, string> = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "sorot-e2e-verify-"));
   await seed(dataDir, rows, overlap);
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const { DATABASE_URL: _unused, ...env } = process.env;
   const child = spawn(process.execPath, ["--experimental-strip-types", "apps/server/bin/sorot.mjs", "start"], {
-  env: { ...env, SOROT_DATA: dataDir, HOST: "127.0.0.1", PORT: String(port), SOROT_URL: baseUrl },
+  env: { ...env, SOROT_DATA: dataDir, HOST: "127.0.0.1", PORT: String(port), SOROT_URL: baseUrl, ...extraEnv },
   stdio: ["ignore", "pipe", "pipe"]
   });
   let out = "";

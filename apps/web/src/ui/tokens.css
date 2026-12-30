@@ -390,3 +390,13 @@ input[type="file"] {
     align-content: start;
   }
 }
+
+.sorot-link {
+  align-self: flex-start;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

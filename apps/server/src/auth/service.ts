@@ -52,8 +52,12 @@ export function verifyPasswordScrypt(password: string, stored: string): boolean 
 /** Checked when the account does not exist, so response time never reveals who has one. */
 const NO_ACCOUNT_HASH = hashPasswordScrypt(randomBytes(16).toString("hex"));
 
-const SECOND_FACTOR_TRIES = 10;
-const SECOND_FACTOR_WINDOW_MS = 15 * 60_000;
+const RESET_LINK_MS = 24 * 60 * 60_000;
+const MAX_TRIES = 10;
+const TRY_WINDOW_MS = 15 * 60_000;
+
+/** The sign-in name doubles as the address for email codes when it is one. */
+const asEmail = (name: string) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(name) ? name : null);
 
 export interface PasswordCheckResult {
   ok: boolean;
@@ -566,7 +570,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
     },
 
     /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */
-    async allowSecondFactorTry(userId: string): Promise<boolean> {
+    async allowTry(kind: "2fa" | "pwchange", userId: string): Promise<boolean> {
       const now = Date.now();
       const row = await db.get<{ count: number }>(
         `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
@@ -575,17 +579,17 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
            window_start = CASE WHEN rate_counters.window_start < ? THEN excluded.window_start ELSE rate_counters.window_start END
          RETURNING count`,
         [
-          `2fa:${userId}`,
+          `${kind}:${userId}`,
           new Date(now).toISOString(),
-          new Date(now - SECOND_FACTOR_WINDOW_MS).toISOString(),
-          new Date(now - SECOND_FACTOR_WINDOW_MS).toISOString()
+          new Date(now - TRY_WINDOW_MS).toISOString(),
+          new Date(now - TRY_WINDOW_MS).toISOString()
         ]
       );
-      return Number(row?.count ?? 0) <= SECOND_FACTOR_TRIES;
+      return Number(row?.count ?? 0) <= MAX_TRIES;
     },
 
-    async clearSecondFactorTries(userId: string): Promise<void> {
-      await db.run("DELETE FROM rate_counters WHERE key = ?", [`2fa:${userId}`]);
+    async clearTries(kind: "2fa" | "pwchange", userId: string): Promise<void> {
+      await db.run("DELETE FROM rate_counters WHERE key = ?", [`${kind}:${userId}`]);
     },
 
     async verifyTotp(userId: string, sessionId: string, code: string): Promise<boolean> {
@@ -613,6 +617,69 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         }
       }
       return false;
+    },
+
+    /** A one-time link to choose a new password. A newer link replaces the older one. */
+    async createPasswordReset(userId: string): Promise<{ url: string; expiresAt: string }> {
+      const token = `${userId}.${randomBytes(24).toString("base64url")}`;
+      const expiresAt = new Date(Date.now() + RESET_LINK_MS).toISOString();
+      await db.run(
+        "INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [`pwreset:${userId}`, JSON.stringify({ hash: hashToken(token), expiresAt })]
+      );
+      return { url: `${baseUrl}/reset#token=${token}`, expiresAt };
+    },
+
+    /** Signs the person out everywhere. They sign in again, so a second factor still applies. */
+    async redeemPasswordReset(
+      token: string,
+      password: string
+    ): Promise<{ ok: true; user: UserRecord } | { ok: false; code: string }> {
+      const userId = token.split(".")[0] ?? "";
+      const key = `pwreset:${userId}`;
+      const meta = await db.get<{ value: string }>("SELECT value FROM auth_meta WHERE key = ?", [key]);
+      const saved = meta ? (JSON.parse(meta.value) as { hash: string; expiresAt: string }) : null;
+      if (!meta || saved?.hash !== hashToken(token)) return { ok: false, code: "invalid_or_used" };
+      if (saved.expiresAt < new Date().toISOString()) return { ok: false, code: "expired" };
+      const user = await db.get<UserRecord>("SELECT * FROM users WHERE id = ? AND active = 1", [userId]);
+      if (!user) return { ok: false, code: "invalid_or_used" };
+      const policy = validatePasswordPolicy(password, user.username ?? "");
+      if (!policy.ok) return { ok: false, code: policy.code ?? "invalid_password" };
+      const pwHash = hashPasswordScrypt(password);
+      const done = await db.tx(function* (q) {
+        const used = (yield q.run("DELETE FROM auth_meta WHERE key = ? AND value = ?", [key, meta.value])) as { changes: number };
+        if (used.changes !== 1) return false;
+        yield q.run("UPDATE users SET password_hash = ? WHERE id = ?", [pwHash, userId]);
+        yield q.run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [new Date().toISOString(), userId]);
+        yield q.run("DELETE FROM rate_counters WHERE key = ?", [`pwfail:${hashToken(user.username ?? "")}`]);
+        return true;
+      });
+      return done ? { ok: true, user } : { ok: false, code: "invalid_or_used" };
+    },
+
+    /** Someone who just proved they own the email may set a password without the old one. */
+    maySkipCurrentPassword(session: SessionRecord): boolean {
+      return ["otp", "magic_link"].includes(session.auth_method) && this.hasRecentAuth(session, 10);
+    },
+
+    async changePassword(
+      user: UserRecord,
+      session: SessionRecord,
+      current: string,
+      next: string
+    ): Promise<{ ok: true } | { ok: false; code: string }> {
+      if (!this.maySkipCurrentPassword(session)) {
+        if (!(await this.allowTry("pwchange", user.id))) return { ok: false, code: "too_many_attempts" };
+        if (!user.password_hash || !verifyPasswordScrypt(current, user.password_hash)) {
+          return { ok: false, code: "wrong_password" };
+        }
+        await this.clearTries("pwchange", user.id);
+      }
+      const policy = validatePasswordPolicy(next, user.username ?? "");
+      if (!policy.ok) return { ok: false, code: policy.code ?? "invalid_password" };
+      await db.run("UPDATE users SET password_hash = ? WHERE id = ?", [hashPasswordScrypt(next), user.id]);
+      await this.revokeOtherSessions(user.id, session.id);
+      return { ok: true };
     },
 
     async assertNotLastAdmin(userId: string): Promise<boolean> {
@@ -832,7 +899,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           return { ok: false as const, code: "invalid_or_used" };
         }
 
-        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
           | UserRecord
           | undefined;
         const pwHash = hashPasswordScrypt(input.password);
@@ -847,8 +914,8 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           userId = `usr_${randomBytes(10).toString("hex")}`;
           yield q.run(
             `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
-             VALUES (?, ?, NULL, 0, ?, 'admin', 1, ?)`,
-            [userId, uname, pwHash, nowIso]
+             VALUES (?, ?, ?, 0, ?, 'admin', 1, ?)`,
+            [userId, uname, asEmail(uname), pwHash, nowIso]
           );
         }
 
@@ -962,7 +1029,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         )) as { changes: number };
         if (claimed.changes !== 1) return { ok: false as const, code: "already_used" };
 
-        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ?", [uname])) as
+        const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
           | UserRecord
           | undefined;
         if (existing) return { ok: false as const, code: "username_taken" };
@@ -972,7 +1039,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         yield q.run(
           `INSERT INTO users (id, username, email, email_verified, password_hash, role, active, created_at)
            VALUES (?, ?, ?, 0, ?, ?, 1, ?)`,
-          [userId, uname, inv.email, pwHash, inv.role, nowIso]
+          [userId, uname, asEmail(uname) ?? inv.email, pwHash, inv.role, nowIso]
         );
 
         const memberId = `mem_${randomBytes(10).toString("hex")}`;

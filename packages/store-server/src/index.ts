@@ -199,6 +199,14 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
   };
 }
 
+export interface Person {
+  id: string;
+  name: string;
+  email: string | null;
+  role: "admin" | "organizer" | "annotator" | "reviewer";
+  mayReset: boolean;
+}
+
 export interface AuthMeResponse {
   authenticated: boolean;
   hasAdmin?: boolean;
@@ -215,6 +223,7 @@ export interface AuthMeResponse {
     aal: number;
     requiresTotp: boolean;
     recentAuthValid: boolean;
+    maySkipCurrentPassword?: boolean;
   };
   projectIds?: string[];
 }
@@ -282,6 +291,17 @@ export function createAuthClient(
         method: "POST",
         body: JSON.stringify(body)
       }),
+    changePassword: (body: { current: string; next: string }) =>
+      call<{ error?: string }>("/api/auth/password", { method: "POST", body: JSON.stringify(body) }),
+    resetPassword: (body: { token: string; password: string }) =>
+      call<{ error?: string }>("/api/auth/reset-password", { method: "POST", body: JSON.stringify(body) }),
+    listPeople: (projectId: string) =>
+      call<{ people: Person[] }>(`/api/projects/${encodeURIComponent(projectId)}/people`),
+    createResetLink: (projectId: string, userId: string) =>
+      call<{ url?: string; error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-link`,
+        { method: "POST" }
+      ),
     logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
     setupTotp: () => call<{ secretHex: string; recoveryCodes: string[] }>("/api/auth/totp/setup", { method: "POST" }),
     verifyTotp: (code: string) =>

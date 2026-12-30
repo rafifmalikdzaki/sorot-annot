@@ -258,7 +258,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ projects });
           await get().selectProject(projects[0].id);
         }
-        if (/^\/(masuk|setup-admin|undang)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+        if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
         set({ workspace: ws, projects, route: startRoute(me.user.role, projects[0]), ready: true });
         return;
       }
