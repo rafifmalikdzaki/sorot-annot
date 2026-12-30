@@ -1,5 +1,6 @@
 import type { AnnotationRevision, Decision } from "./domain.js";
 import type { AnswerPayload } from "./payloads.js";
+import { latestSubmitted } from "./submissions.js";
 
 export type ItemStatus =
   | "assigned"
@@ -68,12 +69,21 @@ export interface DeriveStatusOptions {
   minAnnotatorsForAutoApprove?: number;
 }
 
+/** Same answer, same key: ignores random ids and where a value came from. */
 function canonicalPayloadKey(payload: AnswerPayload[]): string {
-  const normalized = payload
-    .filter((p) => p.type !== "sample_tags")
-    .map((p) => JSON.stringify(p))
-    .sort();
-  return JSON.stringify(normalized);
+  const keyOf = (p: AnswerPayload, refs: ReadonlyMap<string, string>): string => {
+    const { id: _id, origin: _origin, initialDraft: _draft, ...rest } = p as AnswerPayload & Record<string, unknown>;
+    const linked = p.type === "relation" ? { from: refs.get(p.from) ?? p.from, to: refs.get(p.to) ?? p.to } : {};
+    return JSON.stringify(Object.entries({ ...rest, ...linked }).sort(([x], [y]) => (x < y ? -1 : 1)));
+  };
+  const refs = new Map<string, string>();
+  for (const p of payload) if (p.type !== "relation" && "id" in p) refs.set(p.id, keyOf(p, refs));
+  return JSON.stringify(
+    payload
+      .filter((p) => p.type !== "sample_tags")
+      .map((p) => keyOf(p, refs))
+      .sort()
+  );
 }
 
 /**
@@ -91,19 +101,19 @@ export function deriveItemStatus(
     const sortedDecisions = [...decisions].sort((a, b) =>
       a.createdAt.localeCompare(b.createdAt)
     );
-    const latest = sortedDecisions[sortedDecisions.length - 1];
-    if (latest) {
-      if (latest.action === "tie_break_approve") {
-        return "approved";
-      }
-      if (latest.action === "request_revision") {
-        return "in_progress";
-      }
+    const latest = sortedDecisions[sortedDecisions.length - 1]!;
+    if (latest.action === "tie_break_approve") {
+      return "approved";
+    }
+    const sentBackIndex = sortedDecisions.findLastIndex((d) => d.action === "request_revision");
+    const sentBack = sortedDecisions[sentBackIndex];
+    if (sentBack === latest && !latestSubmitted(revisions).some((r) => r.createdAt > latest.createdAt)) {
+      return "in_progress";
     }
 
     // Check reviewer decisions by distinct reviewerId
     const latestByReviewer = new Map<string, Decision>();
-    for (const d of sortedDecisions) {
+    for (const d of sortedDecisions.slice(sentBackIndex + 1)) {
       latestByReviewer.set(d.reviewerId, d);
     }
     const reviewerDecisions = [...latestByReviewer.values()].filter(
@@ -125,14 +135,7 @@ export function deriveItemStatus(
     return "assigned";
   }
 
-  // Group latest revision per actor
-  const latestByActor = new Map<string, AnnotationRevision>();
-  const sortedRevs = [...revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const rev of sortedRevs) {
-    latestByActor.set(rev.actorId, rev);
-  }
-
-  const submitted = [...latestByActor.values()].filter((r) => r.submittedAt !== null);
+  const submitted = latestSubmitted(revisions);
   if (submitted.length === 0) {
     return "in_progress";
   }

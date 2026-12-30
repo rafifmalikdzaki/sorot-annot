@@ -28,5 +28,6 @@
   "useVersion": "Use this version",
   "returnWithChecks": "Return with notes",
   "diffChar": "Character diff",
-  "diffWord": "Word diff"
+  "diffWord": "Word diff",
+  "decideApproveOne": "Approve {name}"
 }

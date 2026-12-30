@@ -241,7 +241,7 @@ export function VerifyResults() {
     n === null ? "—" : formatNumber(n, locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const alphaText = (votes: Votes) => {
     const a = alpha(votes);
-    return a.defined ? score(a.value) : t("verify:undefinedScore");
+    return a.defined ? score(a.value) : <span style={{ fontSize: "14px" }}>{t("verify:undefinedScore")}</span>;
   };
 
   return (

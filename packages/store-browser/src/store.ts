@@ -2,6 +2,7 @@ import {
   RevisionConflictError,
   SelfReviewError,
   type AnnotationRevision,
+  isSubmitted,
   type Capabilities,
   type Decision,
   type StorePort
@@ -130,7 +131,7 @@ export function createBrowserStore(dbName = "sorot-browser-db"): StorePort {
           return all.filter((r) => r.actorId === viewer.actorId);
         }
         const actorSubmitted = all.some(
-          (r) => r.actorId === viewer.actorId && r.submittedAt !== null
+          (r) => r.actorId === viewer.actorId && isSubmitted(r)
         );
         return actorSubmitted ? all : all.filter((r) => r.actorId === viewer.actorId);
       }

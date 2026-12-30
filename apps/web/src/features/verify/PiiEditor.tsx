@@ -248,7 +248,7 @@ export function PiiEditor({
               if (e.key === "Escape") close();
             }}
           />
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px", maxHeight: "190px", overflowY: "auto" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px", padding: "6px", maxHeight: "190px", overflowY: "auto" }}>
             {found.map((l) => (
               <button
                 key={l.id}

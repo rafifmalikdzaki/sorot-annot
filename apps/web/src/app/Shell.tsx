@@ -212,13 +212,13 @@ export function Shell({ children }: { children: ReactNode }) {
             background: "var(--sorot-surface)"
           }}
         >
-          <button
+          <div className="md:hidden"><button
             type="button"
-            className="md:hidden sorot-btn"
+            className="sorot-btn"
             onClick={() => setMenuOpen((v) => !v)}
           >
             {menuOpen ? t("nav:closeMenu") : t("nav:openMenu")}
-          </button>
+          </button></div>
           {!store.capabilities.serverEnforcedBlindMode && (
             <span style={{ fontSize: "12px", fontWeight: 600 }}>
               {t("common:browserOnlyNotice")}

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { deriveItemStatus } from "@sorot/core";
+import { busiestPair, deriveItemStatus, latestSubmitted, type AnnotationRevision } from "@sorot/core";
 import {
   buildCocoJson,
   buildConllBio,
@@ -126,29 +126,25 @@ export function ResultsScreen() {
   }, [items, project]);
 
   const pairedRows = useMemo(() => {
+    const answered = items
+      .filter((item) => fixedAgreementIds.has(item.id))
+      .map((item) => ({ item, latest: latestSubmitted(revisions.filter((r) => r.itemId === item.id)) }));
+    const pair = busiestPair(answered.map((x) => x.latest.map((r) => r.actorId)));
     const out: Array<{ itemId: string; A: string; B: string; fakultas: string; gVer: number }> = [];
-    for (const item of items) {
-      if (!fixedAgreementIds.has(item.id)) continue;
-      const itemRevs = revisions
-        .filter((r) => r.itemId === item.id && r.submittedAt !== null)
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      const byActor = new Map<string, string>();
-      let gVer = 1;
-      for (const r of itemRevs) {
-        const firstLabel = r.payload.find((p) => p.type === "class" || p.type === "span");
-        byActor.set(r.actorId, firstLabel ? firstLabel.label : "__empty__");
-        gVer = Math.max(gVer, r.guidelineVersion);
-      }
-      const vals = [...byActor.values()];
-      if (vals.length >= 2) {
-        out.push({
-          itemId: item.id,
-          A: vals[0]!,
-          B: vals[1]!,
-          fakultas: String(item.datasetTags.fakultas ?? "unknown"),
-          gVer
-        });
-      }
+    if (!pair) return out;
+    const labelOf = (rev: AnnotationRevision) =>
+      rev.payload.find((p) => p.type === "class" || p.type === "span")?.label ?? "__empty__";
+    for (const { item, latest } of answered) {
+      const a = latest.find((r) => r.actorId === pair[0]);
+      const b = latest.find((r) => r.actorId === pair[1]);
+      if (!a || !b) continue;
+      out.push({
+        itemId: item.id,
+        A: labelOf(a),
+        B: labelOf(b),
+        fakultas: String(item.datasetTags.fakultas ?? "unknown"),
+        gVer: Math.max(a.guidelineVersion, b.guidelineVersion)
+      });
     }
     return out;
   }, [items, revisions, fixedAgreementIds]);
