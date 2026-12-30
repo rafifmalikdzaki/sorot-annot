@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+**/node_modules
+dist
+**/dist
+dist-pages
+.sorot-data
+*.zip
+docs/ux
+e2e
+apps/site
+master-prompt-sorot.md
+**/__pycache__
+**/.pytest_cache
+*.log

@@ -34,7 +34,7 @@ pnpm --filter @sorot/web build
 mkdir -p "$BIN_DIR"
 cat > "$BIN_DIR/sorot" <<EOF
 #!/usr/bin/env sh
-exec node --experimental-strip-types "$SCRIPT_DIR/apps/server/src/cli.ts" "\$@"
+exec node --experimental-strip-types "$SCRIPT_DIR/apps/server/bin/sorot.mjs" "\$@"
 EOF
 chmod +x "$BIN_DIR/sorot"
 

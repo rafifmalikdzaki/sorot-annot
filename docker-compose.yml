@@ -1,0 +1,71 @@
+# Zero-config Sorot stack (PocketBase-style)
+#
+# Default (SQLite, zero env vars required):
+#   docker compose up -d
+#
+# With Postgres 16:
+#   docker compose --profile postgres up -d
+#
+# With FastAPI + MCP Agent sidecar:
+#   docker compose --profile agent up -d
+
+services:
+  sorot:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    image: sorot:latest
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      SOROT_DATA: "/data"
+      SOROT_URL: "${SOROT_URL:-http://localhost:3000}"
+      SOROT_CORS_ORIGINS: "${SOROT_CORS_ORIGINS:-}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      SMTP_URL: "${SMTP_URL:-}"
+      MAIL_FROM: "${MAIL_FROM:-}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_ACCESS_KEY: "${S3_ACCESS_KEY:-}"
+      S3_SECRET_KEY: "${S3_SECRET_KEY:-}"
+      SOROT_ALLOWED_DOMAINS: "${SOROT_ALLOWED_DOMAINS:-}"
+    volumes:
+      - sorot_data:/data
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-sorot}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-sorot-change-me}"
+      POSTGRES_DB: "${POSTGRES_DB:-sorot}"
+    volumes:
+      - sorot_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sorot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    image: sorot-agent:latest
+    profiles: ["agent"]
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      SOROT_SERVER_URL: "http://sorot:3000"
+      FASTAPI_PUBLIC_URL: "${FASTAPI_PUBLIC_URL:-http://localhost:8000}"
+    depends_on:
+      - sorot
+
+volumes:
+  sorot_data:
+  sorot_pg:

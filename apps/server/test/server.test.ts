@@ -296,7 +296,26 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       mkdirSync(staticDir, { recursive: true });
       writeFileSync(join(staticDir, "index.html"), "<!doctype html><html><body>Sorot SPA</body></html>");
 
-      const app = createSorotApp({ db, authConfig: authCfg, staticDir });
+      const app = createSorotApp({
+        db,
+        authConfig: authCfg,
+        corsOrigins: ["https://partner.github.io"],
+        staticDir
+      });
+
+      // 0. CORS preflight for configured origin succeeds with credentials; untrusted origin rejected
+      const okPre = await app.request("/api/health", {
+        method: "OPTIONS",
+        headers: { origin: "https://partner.github.io" }
+      });
+      expect(okPre.status).toBe(204);
+      expect(okPre.headers.get("access-control-allow-origin")).toBe("https://partner.github.io");
+      expect(okPre.headers.get("access-control-allow-credentials")).toBe("true");
+      const badPre = await app.request("/api/health", {
+        method: "OPTIONS",
+        headers: { origin: "https://evil.example" }
+      });
+      expect(badPre.status).toBe(403);
 
       // 1. Unauthenticated access to store & activity is rejected with 401
       expect((await app.request("/api/store/projects")).status).toBe(401);

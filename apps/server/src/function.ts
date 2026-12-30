@@ -63,9 +63,15 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
           ? createNodemailerSender(env.SMTP_URL, env.MAIL_FROM)
           : null;
 
+      const corsOrigins = (env.SOROT_CORS_ORIGINS ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       cachedApp = createSorotApp({
         db,
         ...(files ? { files } : {}),
+        ...(corsOrigins.length > 0 ? { corsOrigins } : {}),
         authConfig: {
           publicUrl: env.SOROT_URL!,
           serverSecret: env.SOROT_SECRET!,

@@ -102,15 +102,31 @@ export async function startNodeServer() {
     console.log("===================================================================\n");
   }
 
+  const corsOrigins = (process.env.SOROT_CORS_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const staticDir = resolveWebDistDir();
   const app = createSorotApp({
     db,
     files,
     authConfig,
+    ...(corsOrigins.length > 0 ? { corsOrigins } : {}),
     ...(staticDir ? { staticDir } : {})
   });
 
-  serve({ fetch: app.fetch, hostname: host, port });
+  const server = serve({ fetch: app.fetch, hostname: host, port });
+  const shutdown = async () => {
+    server.close();
+    await db.close();
+    cleanupLock();
+    process.exit(0);
+  };
+  process.removeAllListeners("SIGINT");
+  process.removeAllListeners("SIGTERM");
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
   console.log(
     `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
   );

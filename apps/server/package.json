@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "sorot": "./src/cli.ts"
+    "sorot": "./bin/sorot.mjs"
   },
   "exports": {
     ".": "./src/app.ts"

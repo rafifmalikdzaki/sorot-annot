@@ -34,6 +34,8 @@ export interface SorotAppOptions {
   files?: FileStorePort;
   authConfig: AuthConfig;
   hmacKey?: string;
+  /** Optional additional allowed browser origins for CORS + CSRF (e.g. SOROT_CORS_ORIGINS). */
+  corsOrigins?: string[];
   /** Optional directory containing built apps/web/dist static SPA assets. */
   staticDir?: string;
   /** Optional serverless background task hook (e.g. Vercel/Cloudflare waitUntil). */
@@ -83,15 +85,41 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   const hmacKey = opts.hmacKey ?? opts.authConfig.serverSecret;
   const auth = createAuthService(db, opts.authConfig);
   const app = new Hono();
-  const allowedOrigin = new URL(opts.authConfig.publicUrl).origin;
+  const allowedOrigins = new Set<string>([
+    new URL(opts.authConfig.publicUrl).origin,
+    ...(opts.corsOrigins ?? []).map((o) => {
+      try {
+        return new URL(o.trim()).origin;
+      } catch {
+        return o.trim();
+      }
+    })
+  ]);
   const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
 
-  // Strict security headers + Origin CSRF guard on mutating requests
+  // Strict security headers + CORS preflight + Origin CSRF guard on mutating requests
   app.use("*", async (c, next) => {
     const method = c.req.method.toUpperCase();
-    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-      const origin = c.req.header("origin");
-      if (origin && origin !== allowedOrigin) {
+    const origin = c.req.header("origin");
+    const originAllowed = Boolean(origin && allowedOrigins.has(origin));
+
+    if (originAllowed && origin) {
+      c.header("Access-Control-Allow-Origin", origin);
+      c.header("Access-Control-Allow-Credentials", "true");
+      c.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      c.header("Vary", "Origin");
+    }
+
+    if (method === "OPTIONS") {
+      if (origin && !originAllowed) {
+        return c.json({ error: "invalid_origin" }, 403);
+      }
+      return c.body(null, 204);
+    }
+
+    if (method !== "GET" && method !== "HEAD") {
+      if (origin && !originAllowed) {
         return c.json({ error: "invalid_origin" }, 403);
       }
     }
@@ -108,7 +136,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     c.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; frame-ancestors 'none'"
     );
     if (opts.authConfig.publicUrl.startsWith("https://")) {
       c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
