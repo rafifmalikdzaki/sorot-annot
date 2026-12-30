@@ -7,25 +7,27 @@ import { VerifyError, errorKey, itemEntities, verifyCall, type Task } from "./ap
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
 import { useSavedAnswer } from "./useSavedAnswer";
 
-const REFILL_BELOW = 3;
-
 export function VerifyWorkbench() {
   const { t } = useTranslation();
   const guidelines = useAppStore((s) => s.guidelines);
   const [mode, setMode] = useState<"queue" | "mine">("queue");
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [batch, setBatch] = useState(0);
+  const [noneLeft, setNoneLeft] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const load = useCallback(async (from: "queue" | "mine", keep: Task[] = []) => {
+  const load = useCallback(async (from: "queue" | "mine", claim = false) => {
     setFailed(false);
+    setTasks(null);
     try {
       const res = await (from === "queue"
-        ? verifyCall<{ tasks: Task[] }>("/next", {})
-        : verifyCall<{ tasks: Task[] }>("/mine"));
-      const have = new Set(keep.map((k) => k.item.id));
-      setTasks([...keep, ...res.tasks.filter((x) => !have.has(x.item.id))]);
+        ? verifyCall<{ tasks: Task[]; batch: number }>("/next", { claim })
+        : verifyCall<{ tasks: Task[]; batch?: number }>("/mine"));
+      setTasks(res.tasks);
+      setBatch(res.batch ?? 0);
+      setNoneLeft(claim && res.tasks.length === 0);
     } catch {
-      if (keep.length === 0) setFailed(true);
+      setFailed(true);
     }
   }, []);
 
@@ -35,25 +37,29 @@ export function VerifyWorkbench() {
 
   const switchTo = (next: "queue" | "mine") => {
     setMode(next);
-    setTasks(null);
     void load(next);
   };
 
   const done = () => {
     const rest = (tasks ?? []).slice(1);
-    if (rest.length === 0) setTasks(null);
-    else setTasks(rest);
-    if (mode === "queue" && rest.length < REFILL_BELOW) void load("queue", rest);
-    if (mode === "mine" && rest.length === 0) switchTo("queue");
+    if (rest.length > 0) setTasks(rest);
+    // Asking again shows any row that was sent back meanwhile.
+    else switchTo("queue");
   };
 
   const current = tasks?.[0];
+  const checked = Math.max(0, batch - (tasks?.length ?? 0));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
           <h1 style={{ fontSize: "24px" }}>{t(mode === "queue" ? "verify:title" : "verify:previous")}</h1>
-          {tasks && <p style={{ fontSize: "14px" }}>{t("verify:held", { count: tasks.length })}</p>}
+          {current && mode === "queue" && (
+            <>
+              <p style={{ fontSize: "14px" }}>{t("verify:batchProgress", { done: checked, total: batch })}</p>
+              <progress className="sorot-progress" max={batch} value={checked} aria-label={t("verify:progressTitle")} />
+            </>
+          )}
         </div>
         <Button onClick={() => switchTo(mode === "queue" ? "mine" : "queue")}>
           {t(mode === "queue" ? "verify:previous" : "verify:backToQueue")}
@@ -67,7 +73,19 @@ export function VerifyWorkbench() {
       ) : !tasks ? (
         <Card>{t("verify:loading")}</Card>
       ) : !current ? (
-        <Card>{t(mode === "queue" ? "verify:empty" : "verify:previousEmpty")}</Card>
+        <Card>
+          {mode === "mine" || noneLeft ? (
+            <p>{t(mode === "queue" ? "verify:empty" : "verify:previousEmpty")}</p>
+          ) : (
+            <>
+              <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(batch > 0 ? "verify:batchDone" : "verify:batchFirst")}</h2>
+              <p style={{ marginBottom: "14px" }}>{t(batch > 0 ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
+              <Button variant="primary" onClick={() => void load("queue", true)}>
+                {t(batch > 0 ? "verify:batchNext" : "verify:batchStart")}
+              </Button>
+            </>
+          )}
+        </Card>
       ) : (
         <TaskView key={`${mode}-${current.item.id}-${current.parentId}`} task={current} onDone={done} onReload={() => switchTo(mode)} />
       )}

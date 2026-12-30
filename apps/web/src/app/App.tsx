@@ -7,6 +7,7 @@ import { DataScreen } from "../features/data/DataScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { TextWorkbench } from "../features/work/TextWorkbench";
 import { LearnScreen, PracticeScreen, TourScreen } from "../features/learn/LearnScreens";
+import { WelcomeScreen } from "../features/auth/WelcomeScreen";
 import { AccountScreen } from "../features/account/AccountScreen";
 import { ReviewScreen } from "../features/review/ReviewScreen";
 import { VerifyDecisions } from "../features/verify/VerifyDecisions";
@@ -16,7 +17,7 @@ import { ResultsScreen } from "../features/results/ResultsScreen";
 
 export function App() {
   const { t } = useTranslation();
-  const { ready, hydrate, route, activeProjectId } = useAppStore();
+  const { ready, hydrate, route, activeProjectId, store, authState, serverDown } = useAppStore();
   const isVerify = useIsVerifyProject();
 
   useEffect(() => {
@@ -29,6 +30,10 @@ export function App() {
         {t("common:loading")}
       </div>
     );
+  }
+
+  if (serverDown || (store.capabilities.auth && (!authState?.authenticated || authState.session?.requiresTotp))) {
+    return <WelcomeScreen />;
   }
 
   return (

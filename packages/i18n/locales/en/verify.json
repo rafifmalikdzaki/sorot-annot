@@ -1,7 +1,6 @@
 {
   "title": "Check sentences",
   "left": "{count} rows left",
-  "held": "{count} rows in your queue",
   "loading": "Loading…",
   "empty": "No rows are waiting for you right now.",
   "loadFailed": "Couldn't load the data.",
@@ -95,5 +94,12 @@
   "sentenceFix": "Proposed correct sentence",
   "sentenceFixHint": "Edit it here. The original text is kept and your proposal is exported separately. Clear it to return to the original.",
   "proposed": "Proposed sentence: {text}",
-  "markSelection": "Mark “{text}”"
+  "markSelection": "Mark “{text}”",
+  "batchProgress": "{done} of {total} checked in this batch",
+  "batchFirst": "Ready for your first batch?",
+  "batchFirstBody": "You get 20 rows at a time. Your answers save as you go, so you can stop whenever you like.",
+  "batchStart": "Get my first 20 rows",
+  "batchDone": "Batch finished. Thank you!",
+  "batchDoneBody": "Take a break if you like. More rows come only when you ask for them.",
+  "batchNext": "Get 20 more rows"
 }

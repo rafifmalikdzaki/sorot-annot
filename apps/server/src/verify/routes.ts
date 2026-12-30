@@ -1,3 +1,4 @@
+import { memberNames } from "../members.js";
 import type { Context, Hono } from "hono";
 import {
   PII_LABEL_RE,
@@ -26,7 +27,13 @@ import type { UserRecord } from "../auth/service.js";
 import type { AsyncTxQuery, DbPort } from "../db/port.js";
 import { stateCte, type VerifyState } from "./state.js";
 
-const QUEUE_SIZE = 10;
+function pageStart(after: string | undefined): number {
+  const n = Number(after ?? -1);
+  return Number.isSafeInteger(n) ? n : -1;
+}
+
+/** Rows a reviewer gets at a time; the next batch comes only when they ask for it. */
+const BATCH_SIZE = 20;
 const PAGE = 50;
 const DECISION_PAGE = 10;
 const EXPORT_PAGE = 500;
@@ -158,6 +165,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
        WHERE r.project_id = ? AND r.submitted = 1 GROUP BY r.actor_id, u.username ORDER BY n DESC`,
       [ctx.projectId]
     );
+    const names = await memberNames(db);
     const counts = { open: 0, decision: 0, verified: 0 };
     const test = { total: 0, verified: 0 };
     for (const s of states) {
@@ -172,7 +180,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       ...counts,
       test,
       mine: Number(people.find((p) => p.id === ctx.actor.id)?.n ?? 0),
-      people: canManage(ctx) ? people.map((p) => ({ ...p, n: Number(p.n) })) : []
+      people: canManage(ctx) ? people.map((p) => ({ id: p.id, name: names.get(p.id) ?? p.name, n: Number(p.n) })) : []
     });
   });
 
@@ -217,6 +225,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   // Hands out rows on demand, so fast and late-joining reviewers never wait on a fixed split.
   route("post", "/next", "annotation.submit", async (c, ctx) => {
     const me = ctx.actor.id;
+    const { claim } = (await c.req.json()) as { claim?: boolean };
     const rows = await db.tx(function* (q) {
       const mine = () =>
         q.all<Row & { id: string }>(
@@ -227,22 +236,23 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
                SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.actor_id = ? AND r.submitted = 1
                  AND r.created_at > COALESCE((SELECT MAX(d.created_at) FROM decisions d
                    WHERE d.item_id = i.id AND d.action = 'request_revision'), ''))
-           ORDER BY i.position LIMIT ${QUEUE_SIZE}`,
+           ORDER BY i.position LIMIT ${2 * BATCH_SIZE}`,
           [ctx.projectId, me, me]
         );
       const held = (yield mine()) as Array<Row & { id: string }>;
-      if (held.length >= QUEUE_SIZE) return held;
+      if (held.length > 0 || !claim) return held;
       const free = (yield q.all<{ id: string }>(
         `SELECT i.id FROM items i WHERE i.project_id = ?
            AND (SELECT COUNT(*) FROM assignments a WHERE a.item_id = i.id) < i.slots
            AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)
            AND NOT EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.actor_id = ? AND r.submitted = 1)
            AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = i.id AND (d.action = 'approve' OR d.reviewer_id = ?))
-         ORDER BY i.position LIMIT ${QUEUE_SIZE - held.length}`,
+         ORDER BY i.position LIMIT ${BATCH_SIZE}`,
         [ctx.projectId, me, me, me]
       )) as Array<{ id: string }>;
+      const createdAt = new Date().toISOString();
       for (const { id: itemId } of free) {
-        const a = { id: createId(), projectId: ctx.projectId, itemId, annotatorId: me, createdAt: new Date().toISOString() };
+        const a = { id: createId(), projectId: ctx.projectId, itemId, annotatorId: me, createdAt };
         yield q.run(
           "INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES (?, ?, ?, ?, ?)",
           [a.id, a.projectId, a.itemId, a.annotatorId, JSON.stringify(a)]
@@ -250,7 +260,18 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       }
       return free.length > 0 ? ((yield mine()) as Array<Row & { id: string }>) : held;
     });
-    return c.json({ tasks: await Promise.all(rows.map((r) => taskFor(parse<Item>(r), me))) });
+    // A batch shares one timestamp, so its size is known even after a reload.
+    const latest = (
+      await db.all<Row>("SELECT data_json FROM assignments WHERE project_id = ? AND annotator_id = ? ORDER BY id DESC LIMIT ?", [
+        ctx.projectId,
+        me,
+        BATCH_SIZE
+      ])
+    ).map((r) => parse<{ createdAt: string }>(r).createdAt);
+    return c.json({
+      tasks: await Promise.all(rows.map((r) => taskFor(parse<Item>(r), me))),
+      batch: latest.filter((at) => at === latest[0]).length
+    });
   });
 
   async function taskFor(item: Item, actorId: string) {
@@ -280,7 +301,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
          WHERE project_id = ? AND actor_id = ? AND submitted = 1 GROUP BY item_id
        ) m ON m.item_id = i.id
        WHERE NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = i.id)
-       ORDER BY m.at DESC LIMIT ${QUEUE_SIZE}`,
+       ORDER BY m.at DESC LIMIT ${BATCH_SIZE}`,
       [ctx.projectId, ctx.actor.id]
     );
     return c.json({ tasks: await Promise.all(rows.map((r) => taskFor(parse<Item>(r), ctx.actor.id))) });
@@ -357,7 +378,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
 
   // Rows needing a second pair of eyes. Never includes rows this person answered.
   route("get", "/decisions", "decision.create", async (c, ctx) => {
-    const after = Number(c.req.query("after") ?? -1);
+    const after = pageStart(c.req.query("after"));
     const cte = stateCte(ctx.projectId);
     const rows = await db.all<Row & { id: string; position: number }>(
       `WITH ${cte.sql} SELECT i.id, i.position, i.data_json FROM state s JOIN items i ON i.id = s.item_id
@@ -436,7 +457,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   });
 
   route("get", "/items", "project.manage", async (c, ctx) => {
-    const after = Number(c.req.query("after") ?? -1);
+    const after = pageStart(c.req.query("after"));
     const state = c.req.query("state") ?? "";
     const search = (c.req.query("q") ?? "").trim().toLowerCase();
     const cte = stateCte(ctx.projectId);

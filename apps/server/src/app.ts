@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import {
   createId,
@@ -30,6 +30,8 @@ import {
   type UserRecord
 } from "./auth/service.js";
 import { detectAlerts, recordActivity, verifyLogChain, type ActivityRow } from "./audit.js";
+import { bodyLimit } from "hono/body-limit";
+import { memberNames } from "./members.js";
 import { need } from "./policy.js";
 import { registerVerifyRoutes } from "./verify/routes.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
@@ -102,6 +104,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   ]);
   const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
 
+  // Say nothing about the cause to the caller; details go to the server log only.
+  app.onError((err, c) => {
+    if (err instanceof SyntaxError || err instanceof URIError) return c.json({ error: "invalid_request" }, 400);
+    console.error(err);
+    return c.json({ error: "server_error" }, 500);
+  });
+
   // Strict security headers + CORS preflight + Origin CSRF guard on mutating requests
   app.use("*", async (c, next) => {
     const method = c.req.method.toUpperCase();
@@ -134,6 +143,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const pathname = new URL(c.req.url).pathname;
     if (pathname.startsWith("/api/")) c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
     c.header(
       "Referrer-Policy",
       pathname.startsWith("/masuk") || pathname.startsWith("/setup-admin")
@@ -142,7 +153,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     c.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
     );
     if (opts.authConfig.publicUrl.startsWith("https://")) {
       c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -231,6 +242,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return { ok: true, actor: authRes.actor, session: authRes.session, user: authRes.user };
   }
 
+  // Small requests only, where anyone can knock or where a single answer is sent.
+  const smallBody = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) });
+  for (const path of ["/api/auth/*", "/api/invitations/*", "/api/verify/*"]) app.use(path, smallBody);
+
   app.get("/api/health", async (c) =>
     c.json({
       ok: true,
@@ -249,11 +264,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       return c.json({ authenticated: false, hasAdmin: await auth.hasAnyAdmin() });
     }
     const projectIds = await resolveActorProjectIds(verified.user.id);
+    const names = await memberNames(db);
     return c.json({
       authenticated: true,
       user: {
         id: verified.user.id,
         username: verified.user.username,
+        displayName: names.get(verified.user.id) ?? null,
         email: verified.user.email,
         role: verified.user.role,
         totpEnabled: verified.user.totp_enabled === 1
@@ -472,6 +489,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const res = await requireAuth(c, { allowPendingTotp: true });
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
+    // A password alone must not be enough to replace an authenticator that is already in use.
+    if (res.user.totp_enabled === 1 && res.session.aal < 2) return c.json({ error: "totp_required" }, 403);
     const setup = await auth.setupTotp(res.user.id);
     await recordActivity(
       db,
@@ -494,6 +513,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
+    if (!(await auth.allowSecondFactorTry(res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.verifyTotp(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -509,6 +529,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_totp" }, 401);
+    await auth.clearSecondFactorTries(res.user.id);
     return c.json({ ok: true, aal: 2 });
   });
 
@@ -517,6 +538,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!res.ok) return res.response;
     if (res.bypassed) return c.json({ error: "unauthenticated" }, 401);
     const body = (await c.req.json()) as { code?: string };
+    if (!(await auth.allowSecondFactorTry(res.user.id))) return c.json({ error: "too_many_attempts" }, 429);
     const ok = await auth.redeemRecoveryCode(res.user.id, res.session.id, body.code ?? "");
     await recordActivity(
       db,
@@ -532,6 +554,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       hmacKey
     );
     if (!ok) return c.json({ error: "invalid_recovery_code" }, 401);
+    await auth.clearSecondFactorTries(res.user.id);
     return c.json({ ok: true, aal: 2 });
   });
 
@@ -546,9 +569,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/auth/test-email", async (c) => {
-    const res = await requireAuth(c);
+    const res = await enforceNeed(c, "user.manage", { kind: "workspace" });
     if (!res.ok) return res.response;
-    if (res.bypassed) return c.json({ ok: false, reason: "smtp_not_configured" }, 400);
+    if (!res.user) return c.json({ ok: false, reason: "smtp_not_configured" }, 400);
     const body = (await c.req.json()) as { to?: string };
     const target = body.to ?? res.user.email ?? "";
     if (!target) return c.json({ error: "email_required" }, 400);
@@ -625,11 +648,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
 
+    const role = body.role ?? "annotator";
+    if (!["annotator", "reviewer", "organizer", "admin"].includes(role)) return c.json({ error: "invalid_role" }, 400);
+    // Nobody can hand out more power than they have.
+    if (role === "admin" && guard.user && guard.user.role !== "admin") return c.json({ error: "admin_only" }, 403);
+
     try {
       const created = await auth.createInvitation({
         projectId,
         email: body.email ?? null,
-        role: body.role ?? "annotator"
+        role
       });
       if (guard.user) {
         await recordActivity(
@@ -669,7 +697,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.query("projectId") ?? "";
     const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    await auth.revokeInvitation(c.req.param("id"));
+    await auth.revokeInvitation(c.req.param("id"), projectId);
     return c.json({ ok: true });
   });
 
@@ -1004,6 +1032,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         };
       }
     }
+    if (key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
     const found = await opts.files.get(key, range);
     if (!found) return c.json({ error: "not_found" }, 404);
     const buf = found.data.buffer.slice(
@@ -1248,7 +1277,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/items/bulk", async (c) => {
+    const authed = await requireAuth(c);
+    if (!authed.ok) return authed.response;
     const rows = (await c.req.json()) as ProjectRow[];
+    if (!Array.isArray(rows)) return c.json({ error: "invalid_request" }, 400);
     for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
       const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
@@ -1597,7 +1629,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/store/quarantine/bulk", async (c) => {
+    const authed = await requireAuth(c);
+    if (!authed.ok) return authed.response;
     const rows = (await c.req.json()) as ProjectRow[];
+    if (!Array.isArray(rows)) return c.json({ error: "invalid_request" }, 400);
     for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
       const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
@@ -1637,7 +1672,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
       const candidate = resolve(staticRoot, rel);
       // Guard against path traversal outside staticRoot
-      if (candidate.startsWith(staticRoot) && existsSync(candidate) && statSync(candidate).isFile()) {
+      if (candidate.startsWith(staticRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()) {
         const mime = MIME_BY_EXT[extname(candidate).toLowerCase()] ?? "application/octet-stream";
         return new Response(readFileSync(candidate), {
           status: 200,

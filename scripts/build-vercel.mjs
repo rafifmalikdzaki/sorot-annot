@@ -56,10 +56,12 @@ writeFileSync(resolve(fn, "package.json"), JSON.stringify({ type: "module" }));
 // Static files bypass the Hono app, so its security headers are repeated here.
 const headers = {
   "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
   "Referrer-Policy": "no-referrer",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 };
 writeFileSync(
   resolve(out, "config.json"),

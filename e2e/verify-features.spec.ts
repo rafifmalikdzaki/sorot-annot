@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "playwright";
 import { WIDTHS, fits, problems } from "./layout.ts";
-import { expect, inventedRow, shot, startVerification } from "./verify-helpers.ts";
+import { PASSWORD, expect, inventedRow, shot, startVerification } from "./verify-helpers.ts";
 
 /** Every verification control, and every screen at phone, tablet and desktop widths. */
 
@@ -16,10 +16,38 @@ async function run() {
     inventedRow(3, "Layanan 1500-123 dihubungi Budi.", [["1500-123", "PHONE_NUMBER"], ["Budi", "PERSON"]])
   ];
   rows[2]!.hard_negatives = [{ start: 0, end: 7, kind: "hotline", value: "Layanan" }];
-  const { admin, browser, invite, nav, stop } = await startVerification(rows, 0);
+  const { admin, browser, baseUrl, invite, nav, stop } = await startVerification(rows, 0);
   let failed = true;
   try {
+    // Signed out, every address shows the introduction and the sign-in form, and nothing else.
+    const visitor = await (await browser.newContext({ locale: "en-US" })).newPage();
+    for (const path of ["/", "/settings", "/masuk"]) {
+      await visitor.goto(baseUrl + path, { waitUntil: "networkidle" });
+      await visitor.getByRole("heading", { name: "Check personal data together" }).waitFor();
+      expect((await visitor.getByRole("navigation").count()) === 0, `${path} shows the app without signing in`);
+    }
+    await fits(visitor, "welcome");
+    await visitor.getByLabel("Email").fill("nobody@uji.test");
+    await visitor.getByLabel("Password").fill("salah sekali ini 123");
+    await visitor.keyboard.press("Enter");
+    await visitor.getByText("Email or password is wrong.").waitFor();
+
+    // Each role starts on its own page.
+    const dzaki = await invite("Dzaki", "organizer");
+    await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
+    await dzaki.getByRole("button", { name: "My account" }).click();
+    await dzaki.getByRole("heading", { name: "Dzaki", exact: true }).waitFor();
+    await fits(dzaki, "organizer-account");
+    await dzaki.getByRole("button", { name: "Sign out", exact: true }).click();
+    await dzaki.getByLabel("Email").fill("dzaki@uji.test");
+    await dzaki.getByLabel("Password").fill(PASSWORD);
+    await dzaki.getByRole("button", { name: "Sign in" }).click();
+    await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
+
     const bima = await invite("bima");
+    await bima.getByText("Ready for your first batch?").waitFor();
+    await fits(bima, "batch-start");
+    await bima.getByRole("button", { name: "My account" }).click();
     const sentence = (page: Page) => page.getByTestId("pii-sentence");
     const preview = (page: Page) => page.getByTestId("pii-preview");
     const saved = (page: Page) => page.getByTestId("save-state").getByText("Saved", { exact: true }).waitFor();
@@ -31,6 +59,7 @@ async function run() {
     await bima.getByText("3 rows left").waitFor();
     await fits(bima, "home");
     await nav(bima, "Label");
+    await bima.getByRole("button", { name: "Get my first 20 rows" }).click();
 
     // Each row exercises different controls, in whatever order the queue gives them.
     for (let i = 0; i < 3; i += 1) {
@@ -78,6 +107,8 @@ async function run() {
       }
       await bima.waitForFunction((old) => document.querySelector('[data-testid="pii-sentence"]')?.textContent !== old, text);
     }
+    await bima.getByText("Batch finished. Thank you!").waitFor();
+    await bima.getByRole("button", { name: "Get 20 more rows" }).click();
     await bima.getByText("No rows are waiting for you right now.").waitFor();
 
     // A mistake can be corrected until someone decides.
@@ -132,7 +163,7 @@ async function run() {
     await phone.getByRole("button", { name: "PERSON", exact: true }).tap();
     await preview(phone).getByText("dihubungi [PERSON].").waitFor();
     await phone.getByRole("button", { name: "Submit and next" }).tap();
-    await phone.getByText("No rows are waiting for you right now.").waitFor();
+    await phone.getByText("Batch finished. Thank you!").waitFor();
     await phoneContext.close();
 
     await nav(admin, "Home");

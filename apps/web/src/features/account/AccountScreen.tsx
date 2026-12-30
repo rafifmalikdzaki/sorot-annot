@@ -1,42 +1,39 @@
 import { useTranslation } from "react-i18next";
+import { createAuthClient } from "@sorot/store-server";
 import { useAppStore } from "../../app/store";
-import { Badge, Card } from "../../ui/primitives";
-import { ActiveDevicesPanel, ActivityLogPanel, LoginScreen } from "../auth/LoginAndActivity";
+import { Badge, Button, Card } from "../../ui/primitives";
+import { ActiveDevicesPanel, ActivityLogPanel } from "../auth/LoginAndActivity";
 
 export function AccountScreen() {
   const { t } = useTranslation();
-  const { actorName, role, store, authState } = useAppStore();
-  const isServerAuthed = store.capabilities.auth && authState?.authenticated && !authState.session?.requiresTotp;
+  const { actorName, role, store, authState, apiBaseUrl, refreshAuth } = useAppStore();
+  const online = store.capabilities.auth;
+  const email = authState?.user?.username;
+
+  const signOut = async () => {
+    await createAuthClient(apiBaseUrl).logout();
+    await refreshAuth();
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px", maxWidth: "720px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <h1 style={{ fontSize: "26px" }}>{t("auth:accountTitle")}</h1>
-        <Badge bg={store.capabilities.auth ? "var(--sorot-label-1)" : "var(--sorot-active)"}>
-          {store.capabilities.auth ? t("auth:serverModeBadge") : t("auth:browserModeBadge")}
-        </Badge>
+        {!online && <Badge bg="var(--sorot-active)">{t("auth:browserModeBadge")}</Badge>}
       </div>
       <Card>
-        <p>
-          <strong>{t("home:wizard.yourName")}</strong>: {actorName}
-        </p>
-        <p>
-          <strong>{t("common:role")}</strong>: {t(`common:roles.${role}`)}
-        </p>
-        {!store.capabilities.auth && (
-          <p style={{ marginTop: "10px", fontSize: "13px" }}>{t("common:browserOnlyNotice")}</p>
-        )}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <div style={{ overflowWrap: "anywhere", minWidth: 0 }}>
+            <h2 style={{ fontSize: "20px" }}>{actorName}</h2>
+            {email && email !== actorName && <p>{email}</p>}
+            <p>{t(`common:roles.${role}`)}</p>
+          </div>
+          {online && <Button onClick={() => void signOut()}>{t("auth:signOut")}</Button>}
+        </div>
+        {!online && <p style={{ marginTop: "10px", fontSize: "13px" }}>{t("common:browserOnlyNotice")}</p>}
       </Card>
-      {store.capabilities.auth && <LoginScreen />}
-      {isServerAuthed && <ActiveDevicesPanel />}
-      {isServerAuthed ? (
-        <ActivityLogPanel />
-      ) : (
-        <Card>
-          <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("auth:activityLog")}</h2>
-          <p style={{ fontSize: "13px" }}>{t("auth:whatIsLogged")}</p>
-        </Card>
-      )}
+      {online && <ActiveDevicesPanel />}
+      {online && (role === "admin" || role === "organizer") && <ActivityLogPanel />}
     </div>
   );
 }

@@ -140,6 +140,8 @@ pnpm sorot import-pii train.parquet test.parquet \
 - It checks every row first and imports nothing if any offset or masked text does not match. Running it again adds only missing rows.
 - The test split is handed out first. `--overlap` sets the share of rows checked by two people.
 - If a sentence is wrong, the reviewer can propose a corrected one. The original text never changes; an approved proposal is exported as `verification.suggested_text`.
+- Reviewers work in batches of 20 rows and ask for the next batch when they are ready.
+- Signed-out visitors see only the welcome and sign-in screen. Organizers start on the dashboard, reviewers on their batch.
 - Reviewers can add a label the dataset lacks; everyone in the project can then use it.
 - Rows accepted unchanged are done. Any change, complaint or disagreement needs a decision from someone who did not check that row.
 - **Results** shows agreement once 20 rows have two answers, and exports JSONL with corrected marks, masked text and comments. Reviewer names become `R1`, `R2`.

@@ -9,7 +9,7 @@ import { chromium, type Page } from "playwright";
 
 /** Shared by the verification browser tests: a real server, seeded with invented rows. */
 
-const PASSWORD = "kopi malang pagi enak banget 2026";
+export const PASSWORD = "kopi malang pagi enak banget 2026";
 const shots = process.env.SOROT_E2E_SHOTS;
 
 export function expect(ok: unknown, message: string): asserts ok {
@@ -25,10 +25,16 @@ function freePort(): Promise<number> {
   });
 }
 
+/** Reads the key the way an authenticator app does. */
+function base32(key: string): Buffer {
+  const bits = [...key].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  return Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+}
+
 function totp(secretHex: string): string {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const mac = createHmac("sha1", Buffer.from(secretHex, "hex")).update(buf).digest();
+  const mac = createHmac("sha1", base32(secretHex)).update(buf).digest();
   const offset = mac[mac.length - 1]! & 0x0f;
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
@@ -126,30 +132,30 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
 
   const admin = await newPage();
   await admin.goto(setupUrl, { waitUntil: "networkidle" });
-  await admin.getByLabel("Username").fill("labadmin");
+  await admin.getByLabel("Email").fill("labadmin@uji.test");
   await admin.getByLabel("Password").fill(PASSWORD);
   await admin.getByRole("button", { name: "Confirm" }).click();
   await admin.getByRole("button", { name: "Enable authenticator (TOTP)" }).click();
   const secret = (await admin.getByTestId("totp-secret").textContent())!.trim();
   await admin.getByLabel("Authenticator code (TOTP)").fill(totp(secret));
   await admin.getByRole("button", { name: "Confirm" }).click();
-  await admin.getByText("Signed in").waitFor();
+  await admin.getByRole("navigation").waitFor();
 
 
-  const invite = async (username: string) => {
+  const invite = async (username: string, role = "reviewer") => {
     await nav(admin, "Settings");
     await admin.getByRole("button", { name: "Team & Invites" }).click();
-    await admin.getByTestId("invite-role").selectOption("reviewer");
+    await admin.getByTestId("invite-role").selectOption(role);
     await admin.getByRole("button", { name: "Create 7-day invite link" }).click();
     const url = (await admin.getByTestId("invite-url").textContent())!.trim();
     await nav(admin, "Home");
     const page = await newPage();
     await page.goto(url, { waitUntil: "networkidle" });
-    await page.getByLabel("Display name").fill(username);
-    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Name").fill(username);
+    await page.getByLabel("Email").fill(`${username}@uji.test`);
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("button", { name: "Confirm" }).click();
-    await page.getByText("Signed in").waitFor();
+    await page.getByRole("navigation").waitFor();
     return page;
   };
   const stop = async (failed: boolean) => {

@@ -26,7 +26,7 @@ async function run() {
     const second = await invite("sari");
 
     const checkAll = async (page: Page, fixOddRow: boolean) => {
-      await nav(page, "Label");
+      await page.getByRole("button", { name: "Get my first 20 rows" }).click();
       for (let i = 0; i < ROWS; i += 1) {
         const sentence = page.getByTestId("pii-sentence");
         const text = (await sentence.textContent())!;
@@ -53,6 +53,12 @@ async function run() {
           (old) => document.querySelector('[data-testid="pii-sentence"]')?.textContent !== old,
           text
         );
+        // 21 rows: a full batch of 20, then one more on request.
+        if (i === 18) await page.getByText("19 of 20 checked in this batch").waitFor();
+        if (i === 19 || i === 20) {
+          await page.getByText("Batch finished. Thank you!").waitFor();
+          await page.getByRole("button", { name: "Get 20 more rows" }).click();
+        }
       }
       await page.getByText("No rows are waiting for you right now.").waitFor();
     };

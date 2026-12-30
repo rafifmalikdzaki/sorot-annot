@@ -45,7 +45,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
   });
   afterEach(() => srv.close());
 
-  const next = async (u: TestUser) => (await u.call("POST", `${base}/next`, {})).body.tasks as any[];
+  const next = async (u: TestUser) => (await u.call("POST", `${base}/next`, { claim: true })).body.tasks as any[];
   const strip = (e: any) => ({ start: e.start, end: e.end, label: e.label, text: e.text, action: e.action });
   const answer = (task: any, extra: Record<string, unknown> = {}) => ({
     id: createId(), parentId: task.parentId, kind: "submit", seconds: 5,
@@ -114,7 +114,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     }
     expect(await lead("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(200);
     expect(await reviewer("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(403);
-    expect(await reviewer("POST", `${base}/next`, {})).toBe(200);
+    expect(await reviewer("POST", `${base}/next`, { claim: true })).toBe(200);
   });
 
   it("lets a reviewer add a label that everyone can then use", async () => {
@@ -169,7 +169,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     await setup(1, 1);
     const [a] = await next(ani);
     await submit(ani, a, { entities: [], maskOk: false, comment: "rahasia-ani" });
-    const seen = await budi.call("POST", `${base}/next`, {});
+    const seen = await budi.call("POST", `${base}/next`, { claim: true });
     expect(seen.text).not.toContain("rahasia-ani");
     for (const path of [`${base}/decisions`, `/api/store/projects/${pid}/revisions`, `/api/store/projects/${pid}/decisions`]) {
       expect((await budi.call("GET", path)).text).not.toContain("rahasia-ani");

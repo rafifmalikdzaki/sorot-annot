@@ -15,26 +15,53 @@ export type LoginFlowState =
   | "link_expired"
   | "second_factor"
   | "setup_admin"
-  | "accept_invite"
-  | "success";
+  | "accept_invite";
 
-function extractHashToken(): { kind: "magic" | "setup_admin" | "invite" | null; token: string } {
-  if (typeof window === "undefined") return { kind: null, token: "" };
+/** Authenticator apps take keys in base32, not hex. */
+function toBase32(hex: string): string {
+  const bits = [...hex].map((c) => parseInt(c, 16).toString(2).padStart(4, "0")).join("");
+  return (bits.match(/.{1,5}/g) ?? []).map((b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(b.padEnd(5, "0"), 2)]).join("");
+}
+
+const formatTime = (iso: string) =>
+  new Date(iso).toLocaleString(document.documentElement.lang || "id", { dateStyle: "medium", timeStyle: "short" });
+
+/** "Firefox, Linux" reads better in the device list than a raw browser signature. */
+function deviceLabel(): string {
+  const ua = navigator.userAgent;
+  const pick = (names: Array<[RegExp, string]>) => names.find(([re]) => re.test(ua))?.[1];
+  const browser = pick([[/Edg\//, "Edge"], [/Firefox\//, "Firefox"], [/Chrome\//, "Chrome"], [/Safari\//, "Safari"]]);
+  const system = pick([[/Android/, "Android"], [/iPhone|iPad/, "iOS"], [/Windows/, "Windows"], [/Mac OS/, "macOS"], [/Linux/, "Linux"]]);
+  return [browser, system].filter(Boolean).join(", ") || "Browser";
+}
+
+const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
+
+interface HashToken {
+  kind: "magic" | "setup_admin" | "invite" | null;
+  token: string;
+  /** Suggested name an invite link may carry; the person can change it. */
+  name: string;
+}
+
+function extractHashToken(): HashToken {
+  if (typeof window === "undefined") return { kind: null, token: "", name: "" };
   const hash = window.location.hash;
   const m = /#token=([^&]+)/.exec(hash);
-  if (!m || !m[1]) return { kind: null, token: "" };
+  if (!m || !m[1]) return { kind: null, token: "", name: "" };
   const token = decodeURIComponent(m[1]);
+  const name = new URLSearchParams(hash.slice(1)).get("name") ?? "";
   const path = window.location.pathname;
   // Strip sensitive token from address bar immediately
   window.history.replaceState(null, "", path);
-  if (path.startsWith("/setup-admin")) return { kind: "setup_admin", token };
-  if (path.startsWith("/undang")) return { kind: "invite", token };
-  return { kind: "magic", token };
+  if (path.startsWith("/setup-admin")) return { kind: "setup_admin", token, name };
+  if (path.startsWith("/undang")) return { kind: "invite", token, name };
+  return { kind: "magic", token, name };
 }
 
-export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
+export function LoginScreen() {
   const { t } = useTranslation();
-  const { apiBaseUrl, authState, refreshAuth } = useAppStore();
+  const { apiBaseUrl, authState, refreshAuth, emailSignIn } = useAppStore();
   const client = createAuthClient(apiBaseUrl);
 
   const [initialHash] = useState(() => extractHashToken());
@@ -43,14 +70,12 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
     if (initialHash.kind === "invite") return "accept_invite";
     if (initialHash.kind === "magic") return "link_opened";
     if (authState?.authenticated && authState.session?.requiresTotp) return "second_factor";
-    if (authState?.authenticated) return "success";
     return "initial";
   });
 
   const [hashToken] = useState(initialHash.token);
-  const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(initialHash.name);
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [totp, setTotp] = useState("");
@@ -65,7 +90,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
   const handleRequestLink = async () => {
     setBusy(true);
     setErrorCode(null);
-    await client.requestLink({ email, deviceLabel: navigator.userAgent.slice(0, 60) });
+    await client.requestLink({ email: username, deviceLabel: deviceLabel() });
     setBusy(false);
     setFlow("check_email");
   };
@@ -74,9 +99,9 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
     setBusy(true);
     setErrorCode(null);
     const res = await client.redeem({
-      email,
+      email: username,
       otp: normalizedOtp,
-      deviceLabel: navigator.userAgent.slice(0, 60)
+      deviceLabel: deviceLabel()
     });
     setBusy(false);
     if (!res.ok) {
@@ -85,12 +110,11 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       return;
     }
     if (res.data.requiresTotp) {
+      await refreshAuth();
       setFlow("second_factor");
       return;
     }
     await refreshAuth();
-    setFlow("success");
-    onSuccess?.();
   };
 
   const handleRedeemMagicLink = async () => {
@@ -98,7 +122,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
     setErrorCode(null);
     const res = await client.redeem({
       token: hashToken,
-      deviceLabel: navigator.userAgent.slice(0, 60)
+      deviceLabel: deviceLabel()
     });
     setBusy(false);
     if (!res.ok) {
@@ -107,12 +131,11 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       return;
     }
     if (res.data.requiresTotp) {
+      await refreshAuth();
       setFlow("second_factor");
       return;
     }
     await refreshAuth();
-    setFlow("success");
-    onSuccess?.();
   };
 
   const handlePasswordLogin = async () => {
@@ -121,7 +144,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
     const res = await client.login({
       username,
       password,
-      deviceLabel: navigator.userAgent.slice(0, 60)
+      deviceLabel: deviceLabel()
     });
     setBusy(false);
     if (!res.ok) {
@@ -129,12 +152,11 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       return;
     }
     if (res.data.requiresTotp) {
+      await refreshAuth();
       setFlow("second_factor");
       return;
     }
     await refreshAuth();
-    setFlow("success");
-    onSuccess?.();
   };
 
   const handleSetupAdmin = async () => {
@@ -144,13 +166,14 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       token: hashToken,
       username,
       password,
-      deviceLabel: navigator.userAgent.slice(0, 60)
+      deviceLabel: deviceLabel()
     });
     setBusy(false);
     if (!res.ok) {
       setErrorCode(res.data.error ?? "invalid_or_used");
       return;
     }
+    await refreshAuth();
     setFlow("second_factor");
   };
 
@@ -161,8 +184,8 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       token: hashToken,
       username,
       password,
-      displayName: displayName || username,
-      deviceLabel: navigator.userAgent.slice(0, 60)
+      displayName: displayName.trim(),
+      deviceLabel: deviceLabel()
     });
     setBusy(false);
     if (!res.ok) {
@@ -170,8 +193,6 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       return;
     }
     await refreshAuth();
-    setFlow("success");
-    onSuccess?.();
   };
 
   const handleSetupTotp = async () => {
@@ -197,23 +218,15 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       return;
     }
     await refreshAuth();
-    setFlow("success");
-    onSuccess?.();
-  };
-
-  const handleLogout = async () => {
-    await client.logout();
-    await refreshAuth();
-    setFlow("initial");
   };
 
   return (
-    <Card style={{ maxWidth: "480px" }}>
-      <h2 style={{ fontSize: "20px", marginBottom: "10px" }}>{t("auth:loginTitle")}</h2>
+    <Card style={{ maxWidth: "480px", width: "100%" }}>
+      {flow === "initial" && <h2 style={{ fontSize: "20px", marginBottom: "10px" }}>{t("auth:loginTitle")}</h2>}
 
       {errorCode && (
         <div role="alert" style={{ marginBottom: "10px" }}>
-          <Badge bg="var(--sorot-unsure)">{t("auth:authError", { code: errorCode })}</Badge>
+          <Badge bg="var(--sorot-unsure)">{t(`auth:errors.${errorCode}`, { defaultValue: t("auth:authError", { code: errorCode }) })}</Badge>
         </div>
       )}
 
@@ -221,9 +234,9 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:setupAdminTitle")}</strong>
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:usernameLabel")}
+            {t("auth:emailLabel")}
             <input
-              type="text"
+              type="email"
               autoComplete="username"
               className="sorot-input"
               value={username}
@@ -239,8 +252,9 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
           </label>
-          <Button variant="primary" disabled={busy} onClick={() => void handleSetupAdmin()}>
+          <Button variant="primary" disabled={busy || !isEmail(username) || !password} onClick={() => void handleSetupAdmin()}>
             {t("common:confirm")}
           </Button>
         </div>
@@ -253,15 +267,16 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
             {t("auth:displayNameLabel")}
             <input
               type="text"
+              autoComplete="name"
               className="sorot-input"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </label>
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:usernameLabel")}
+            {t("auth:emailLabel")}
             <input
-              type="text"
+              type="email"
               autoComplete="username"
               className="sorot-input"
               value={username}
@@ -277,33 +292,27 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
           </label>
-          <Button variant="primary" disabled={busy} onClick={() => void handleAcceptInvite()}>
+          <Button variant="primary" disabled={busy || !displayName.trim() || !isEmail(username) || !password} onClick={() => void handleAcceptInvite()}>
             {t("common:confirm")}
           </Button>
         </div>
       )}
 
       {flow === "initial" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+        <form
+          style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handlePasswordLogin();
+          }}
+        >
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
             {t("auth:emailLabel")}
             <input
-              type="email"
-              autoComplete="username"
-              className="sorot-input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          <Button variant="primary" disabled={busy || !email} onClick={() => void handleRequestLink()}>
-            {t("auth:requestLink")}
-          </Button>
-          <hr style={{ border: "none", borderTop: "1px solid var(--sorot-border)" }} />
-          <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:usernameLabel")}
-            <input
               type="text"
+              inputMode="email"
               autoComplete="username"
               className="sorot-input"
               value={username}
@@ -320,10 +329,16 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
-          <Button disabled={busy || !username || !password} onClick={() => void handlePasswordLogin()}>
+          <Button type="submit" variant="primary" disabled={busy || !username || !password}>
             {t("auth:signInPassword")}
           </Button>
-        </div>
+          {emailSignIn && (
+            <Button type="button" disabled={busy || !isEmail(username)} onClick={() => void handleRequestLink()}>
+              {t("auth:requestLink")}
+            </Button>
+          )}
+          <p style={{ fontSize: "13px" }}>{t("auth:needInvite")}</p>
+        </form>
       )}
 
       {flow === "check_email" && (
@@ -373,7 +388,7 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
       {flow === "second_factor" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:secondFactorTitle")}</strong>
-          {!totpSecret && (
+          {!totpSecret && !authState?.user?.totpEnabled && (
             <Button disabled={busy} onClick={() => void handleSetupTotp()}>
               {t("auth:setupTotpBtn")}
             </Button>
@@ -381,8 +396,10 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
           {totpSecret && (
             <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "10px", borderRadius: "8px" }}>
               <div>{t("auth:totpSecretLabel")}</div>
+              <a href={`otpauth://totp/Sorot?secret=${toBase32(totpSecret)}&issuer=Sorot`}>{t("auth:totpOpenApp")}</a>
+              <br />
               <code data-testid="totp-secret" style={{ wordBreak: "break-all", fontWeight: 700 }}>
-                {totpSecret}
+                {toBase32(totpSecret)}
               </code>
               {recoveryCodes.length > 0 && (
                 <div style={{ marginTop: "8px" }}>
@@ -415,13 +432,6 @@ export function LoginScreen({ onSuccess }: { onSuccess?: () => void }) {
           <Button variant="primary" disabled={busy || (!totp && !recovery)} onClick={() => void handleVerifyTotp()}>
             {t("common:confirm")}
           </Button>
-        </div>
-      )}
-
-      {flow === "success" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <Badge bg="var(--sorot-label-1)">{t("auth:loginSuccessTitle")}</Badge>
-          <Button onClick={() => void handleLogout()}>{t("auth:signOut")}</Button>
         </div>
       )}
     </Card>
@@ -475,7 +485,7 @@ export function ActiveDevicesPanel() {
             }}
           >
             <div>
-              <strong>{s.deviceLabel}</strong> ({s.authMethod}) — {s.lastSeenAt.slice(0, 19)}
+              <strong>{s.deviceLabel}</strong>, {formatTime(s.lastSeenAt)}
             </div>
             {s.id !== currentId && (
               <Button
@@ -515,7 +525,8 @@ export function ActivityLogPanel() {
     const rows = events
       .map((e) =>
         [e.id, e.at, e.actor_label, e.actor_role ?? "", e.category, e.action, e.result, e.reason ?? ""]
-          .map((v) => `"${String(v).replaceAll('"', '""')}"`)
+          // A leading quote stops spreadsheets from running text as a formula.
+          .map((v) => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`)
           .join(",")
       )
       .join("\n");
@@ -551,7 +562,7 @@ export function ActivityLogPanel() {
         <div style={{ maxHeight: "240px", overflowY: "auto", fontSize: "12px" }}>
           {events.slice(0, 30).map((e) => (
             <div key={e.id} style={{ padding: "4px 0", borderBottom: "1px solid var(--sorot-border)" }}>
-              <strong>{e.action}</strong> ({e.result}) — {e.actor_label} — {e.at.slice(0, 19)}
+              <strong>{e.action}</strong> ({e.result}), {e.actor_label}, {formatTime(e.at)}
             </div>
           ))}
         </div>

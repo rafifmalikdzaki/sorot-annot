@@ -49,6 +49,12 @@ export function verifyPasswordScrypt(password: string, stored: string): boolean 
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
+/** Checked when the account does not exist, so response time never reveals who has one. */
+const NO_ACCOUNT_HASH = hashPasswordScrypt(randomBytes(16).toString("hex"));
+
+const SECOND_FACTOR_TRIES = 10;
+const SECOND_FACTOR_WINDOW_MS = 15 * 60_000;
+
 export interface PasswordCheckResult {
   ok: boolean;
   code?: "passwordShort" | "passwordTooLong" | "passwordBreached" | "passwordContainsName";
@@ -463,7 +469,8 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         "SELECT * FROM users WHERE (username = ? OR (email = ? AND email_verified = 1)) AND active = 1",
         [uname, uname]
       );
-      if (!user || !user.password_hash || !verifyPasswordScrypt(password, user.password_hash)) {
+      const passwordOk = verifyPasswordScrypt(password, user?.password_hash ?? NO_ACCOUNT_HASH);
+      if (!user || !user.password_hash || !passwordOk) {
         await db.tx(function* (q) {
           yield q.run(
             `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
@@ -543,7 +550,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       const enc = encryptSecret(secretHex, cfg.serverSecret);
       const { plain, hashes } = generateRecoveryCodes(10);
       await db.tx(function* (q) {
-        yield q.run("UPDATE users SET totp_secret_enc = ?, totp_enabled = 1 WHERE id = ?", [
+        yield q.run("UPDATE users SET totp_secret_enc = ?, totp_enabled = 0, totp_last_step = NULL WHERE id = ?", [
           enc,
           userId
         ]);
@@ -558,6 +565,29 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return { secretHex, recoveryCodes: plain };
     },
 
+    /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */
+    async allowSecondFactorTry(userId: string): Promise<boolean> {
+      const now = Date.now();
+      const row = await db.get<{ count: number }>(
+        `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           count = CASE WHEN rate_counters.window_start < ? THEN 1 ELSE rate_counters.count + 1 END,
+           window_start = CASE WHEN rate_counters.window_start < ? THEN excluded.window_start ELSE rate_counters.window_start END
+         RETURNING count`,
+        [
+          `2fa:${userId}`,
+          new Date(now).toISOString(),
+          new Date(now - SECOND_FACTOR_WINDOW_MS).toISOString(),
+          new Date(now - SECOND_FACTOR_WINDOW_MS).toISOString()
+        ]
+      );
+      return Number(row?.count ?? 0) <= SECOND_FACTOR_TRIES;
+    },
+
+    async clearSecondFactorTries(userId: string): Promise<void> {
+      await db.run("DELETE FROM rate_counters WHERE key = ?", [`2fa:${userId}`]);
+    },
+
     async verifyTotp(userId: string, sessionId: string, code: string): Promise<boolean> {
       const user = await db.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId]);
       if (!user || !user.totp_secret_enc) return false;
@@ -569,7 +599,12 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         if (user.totp_last_step !== null && s <= user.totp_last_step) continue;
         if (computeTotpCode(secretHex, s) === code.replace(/\s+/g, "")) {
           const nowIso = new Date().toISOString();
-          await db.run("UPDATE users SET totp_last_step = ? WHERE id = ?", [s, userId]);
+          // The first correct code turns the authenticator on; each code works once.
+          const used = await db.run(
+            "UPDATE users SET totp_last_step = ?, totp_enabled = 1 WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)",
+            [s, userId, s]
+          );
+          if (used.changes !== 1) return false;
           await db.run("UPDATE sessions SET aal = 2, recent_auth_at = ? WHERE id = ?", [
             nowIso,
             sessionId
@@ -784,7 +819,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const nowIso = new Date().toISOString();
       const uname = input.username.trim().toLowerCase();
-      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+      if (uname.length < 2 || uname.length > 254) return { ok: false, code: "invalid_username" };
 
       return db.tx(function* (q) {
         const meta = (yield q.get<{ value: string }>(
@@ -870,10 +905,10 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       }));
     },
 
-    async revokeInvitation(id: string): Promise<void> {
+    async revokeInvitation(id: string, projectId: string): Promise<void> {
       await db.run(
-        "UPDATE invitations SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
-        [new Date().toISOString(), id]
+        "UPDATE invitations SET revoked_at = ? WHERE id = ? AND project_id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
+        [new Date().toISOString(), id, projectId]
       );
     },
 
@@ -892,7 +927,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const nowIso = new Date().toISOString();
       const uname = input.username.trim().toLowerCase();
-      if (uname.length < 2) return { ok: false, code: "invalid_username" };
+      if (uname.length < 2 || uname.length > 254) return { ok: false, code: "invalid_username" };
 
       return db.tx(function* (q) {
         const inv = (yield q.get<{
@@ -945,7 +980,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           id: memberId,
           projectId: inv.project_id,
           userId,
-          name: input.displayName?.trim() || uname,
+          name: input.displayName?.trim().slice(0, 80) || uname,
           role: inv.role,
           createdAt: nowIso
         };

@@ -205,6 +205,7 @@ export interface AuthMeResponse {
   user?: {
     id: string;
     username: string | null;
+    displayName?: string | null;
     email: string | null;
     role: "admin" | "organizer" | "annotator" | "reviewer";
     totpEnabled: boolean;
@@ -259,7 +260,7 @@ export function createAuthClient(
   }
 
   return {
-    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean }>("/api/health"),
+    health: () => call<{ ok: boolean; dialect: string; hasAdmin: boolean; smtpVerified: boolean; authProviders?: Array<{ id: string; available: boolean }> }>("/api/health"),
     me: () => call<AuthMeResponse>("/api/auth/me"),
     setupAdmin: (body: { token: string; username: string; password: string; deviceLabel?: string }) =>
       call<{ ok?: boolean; error?: string; requiresTotp?: boolean }>("/api/auth/setup-admin", {

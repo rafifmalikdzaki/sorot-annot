@@ -30,19 +30,60 @@ const ROUTE_LABEL_KEY: Record<RouteKey, string> = {
   account: "nav:account"
 };
 
-export function Shell({ children }: { children: ReactNode }) {
+export function LanguageSwitch() {
   const { t, i18n } = useTranslation();
-  const { role, setRole, locale, setLocale, route, setRoute, store, actorName, setActorName } =
+  const { locale, setLocale } = useAppStore();
+  const handleLang = (next: "id" | "en") => {
+    setLocale(next);
+    void i18n.changeLanguage(next);
+  };
+
+  return (
+    <div role="group" aria-label={t("common:language")} style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
+      <button
+        type="button"
+        onClick={() => handleLang("id")}
+        aria-pressed={locale === "id"}
+        style={{
+          flex: 1,
+          padding: "4px 8px",
+          borderRadius: "6px",
+          border: "2px solid var(--sorot-ink)",
+          background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          fontWeight: 700,
+          cursor: "pointer"
+        }}
+      >
+        ID
+      </button>
+      <button
+        type="button"
+        onClick={() => handleLang("en")}
+        aria-pressed={locale === "en"}
+        style={{
+          flex: 1,
+          padding: "4px 8px",
+          borderRadius: "6px",
+          border: "2px solid var(--sorot-ink)",
+          background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          fontWeight: 700,
+          cursor: "pointer"
+        }}
+      >
+        EN
+      </button>
+    </div>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const { role, setRole, route, setRoute, store, actorName, setActorName } =
     useAppStore();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const isVerify = useIsVerifyProject();
   const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role];
-
-  const handleLang = (next: "id" | "en") => {
-    setLocale(next);
-    void i18n.changeLanguage(next);
-  };
 
   const navigate = (r: RouteKey) => {
     setRoute(r);
@@ -164,40 +205,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </label>
           )}
 
-          <div role="group" aria-label={t("common:language")} style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
-            <button
-              type="button"
-              onClick={() => handleLang("id")}
-              aria-pressed={locale === "id"}
-              style={{
-                flex: 1,
-                padding: "4px 8px",
-                borderRadius: "6px",
-                border: "2px solid var(--sorot-ink)",
-                background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-            >
-              ID
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLang("en")}
-              aria-pressed={locale === "en"}
-              style={{
-                flex: 1,
-                padding: "4px 8px",
-                borderRadius: "6px",
-                border: "2px solid var(--sorot-ink)",
-                background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
-                fontWeight: 700,
-                cursor: "pointer"
-              }}
-            >
-              EN
-            </button>
-          </div>
+          <LanguageSwitch />
         </div>
       </aside>
 

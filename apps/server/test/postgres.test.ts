@@ -96,7 +96,7 @@ describe.skipIf(!adminUrl)("Postgres integration", () => {
             })
           )
         );
-      expect((await send("/next", () => ({}))).map((r) => r.status)).toEqual(Array(10).fill(200));
+      expect((await send("/next", () => ({ claim: true }))).map((r) => r.status)).toEqual(Array(10).fill(200));
       expect((await send("/labels", (i) => ({ name: `LABEL_${"ABCDEFGHIJ"[i]}` }))).map((r) => r.status)).toEqual(Array(10).fill(200));
     } finally {
       await Promise.all(pools.map((p) => p.close()));

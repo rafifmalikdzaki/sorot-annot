@@ -1,7 +1,6 @@
 {
   "title": "Periksa kalimat",
   "left": "Sisa {count} baris",
-  "held": "{count} baris di antrean kamu",
   "loading": "Memuat…",
   "empty": "Tidak ada baris yang menunggu kamu sekarang.",
   "loadFailed": "Gagal memuat data.",
@@ -95,5 +94,12 @@
   "sentenceFix": "Usulan kalimat yang benar",
   "sentenceFixHint": "Ubah langsung di sini. Teks asli tetap tersimpan dan usulanmu diekspor terpisah. Kosongkan untuk kembali ke teks asli.",
   "proposed": "Usulan kalimat: {text}",
-  "markSelection": "Tandai “{text}”"
+  "markSelection": "Tandai “{text}”",
+  "batchProgress": "{done} dari {total} sudah dicek di paket ini",
+  "batchFirst": "Siap untuk paket pertama?",
+  "batchFirstBody": "Kamu dapat 20 baris sekali ambil. Jawabanmu tersimpan otomatis, jadi boleh berhenti kapan saja.",
+  "batchStart": "Ambil 20 baris pertama",
+  "batchDone": "Paket selesai. Terima kasih!",
+  "batchDoneBody": "Istirahat dulu kalau mau. Baris baru hanya datang kalau kamu minta.",
+  "batchNext": "Ambil 20 baris lagi"
 }

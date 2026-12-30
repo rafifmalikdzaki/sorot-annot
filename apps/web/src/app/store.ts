@@ -39,6 +39,9 @@ export interface AppState {
   store: StorePort;
   apiBaseUrl: string;
   authState: AuthMeResponse | null;
+  /** The server answers but cannot work right now; never fall back to browser-only data then. */
+  serverDown: boolean;
+  emailSignIn: boolean;
   locale: SupportedLocale;
   role: Role;
   actorId: string;
@@ -111,6 +114,7 @@ const DEFAULT_SAMPLES_ID = [
 
 const LANG_KEY = "sorot-lang";
 const TOUR_KEY = "sorot-tour-done";
+const SERVER_KEY = "sorot-uses-server";
 const TPL_KEY = "sorot-templates";
 
 function readStorage(key: string): string | null {
@@ -151,17 +155,30 @@ function makeHash(text: string): string {
 
 const browserStore = createBrowserStore("sorot-web-db");
 
+const SIGNED_OUT = {
+  projects: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: [], ready: true
+} satisfies Partial<AppState>;
+
+/** Where each role starts: managers on the dashboard, everyone else on their own work. */
+function startRoute(role: Role, project: Project | undefined): RouteKey {
+  if (role === "admin" || role === "organizer") return "home";
+  return role === "annotator" || project?.workflow === "pii_verify" ? "work" : "review";
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   store: browserStore,
   apiBaseUrl: "",
   authState: null,
+  serverDown: false,
+  emailSignIn: false,
   locale: detectInitialLocale(
     readStorage(LANG_KEY),
     typeof navigator !== "undefined" ? navigator.language : "id"
   ),
   role: "organizer",
   actorId: "local-user-1",
-  actorName: "Rani",
+  actorName: "Anonim",
   route: "home",
   tourCompleted: readStorage(TOUR_KEY) === "1",
   workspace: null,
@@ -217,7 +234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const client = createAuthClient(apiBaseUrl);
     const meRes = await client.me();
     if (!meRes.ok) {
-      set({ authState: { authenticated: false }, ready: true });
+      set(meRes.status >= 500 ? { serverDown: true, ready: true } : { ...SIGNED_OUT, authState: { authenticated: false } });
       return;
     }
     const me = meRes.data;
@@ -225,7 +242,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         authState: me,
         actorId: me.user.id,
-        actorName: me.user.username ?? me.user.email ?? me.user.id,
+        actorName: me.user.displayName ?? me.user.username ?? me.user.email ?? me.user.id,
         role: me.user.role
       });
       if (!me.session?.requiresTotp) {
@@ -237,16 +254,18 @@ export const useAppStore = create<AppState>((set, get) => ({
           await store.putWorkspace(ws);
         }
         const projects = await store.listProjects(ws?.id);
-        set({ workspace: ws, projects, ready: true });
         if (projects[0]) {
+          set({ projects });
           await get().selectProject(projects[0].id);
         }
+        if (/^\/(masuk|setup-admin|undang)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+        set({ workspace: ws, projects, route: startRoute(me.user.role, projects[0]), ready: true });
         return;
       }
-      set({ route: "account", ready: true });
+      set({ ready: true });
       return;
     }
-    set({ authState: me, route: "account", ready: true });
+    set({ ...SIGNED_OUT, authState: me });
   },
 
   async hydrate() {
@@ -259,21 +278,30 @@ export const useAppStore = create<AppState>((set, get) => ({
         const h = await client.health();
         if (h.ok && h.data && h.data.ok === true && typeof h.data.dialect === "string") {
           const serverStore = createServerStore({ baseUrl });
-          const path = window.location.pathname;
-          const isAuthUrl =
-            path.startsWith("/masuk") ||
-            path.startsWith("/setup-admin") ||
-            path.startsWith("/undang");
+          writeStorage(SERVER_KEY, "1");
           set({
             store: serverStore,
             apiBaseUrl: baseUrl,
-            ...(isAuthUrl ? { route: "account" as RouteKey } : {})
+            emailSignIn: h.data.authProviders?.some((p) => p.id === "email" && p.available) ?? false
           });
+          // An invite or sign-in link is handled first, even when someone is already signed in here.
+          if (window.location.hash.startsWith("#token=")) {
+            set({ ...SIGNED_OUT, authState: { authenticated: false } });
+            return;
+          }
           await get().refreshAuth();
           return;
         }
+        if (h.status >= 500 || readStorage(SERVER_KEY)) {
+          set({ serverDown: true, ready: true });
+          return;
+        }
       } catch {
-        // Offline or static hosting — fall through to browser-only IndexedDB mode
+        // Offline or static hosting — fall through to browser-only IndexedDB mode, unless this site has a server
+        if (readStorage(SERVER_KEY)) {
+          set({ serverDown: true, ready: true });
+          return;
+        }
       }
     }
 

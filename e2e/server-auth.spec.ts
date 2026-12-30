@@ -21,10 +21,16 @@ function getFreePort(): Promise<number> {
   });
 }
 
+/** Reads the key the way an authenticator app does. */
+function base32(key: string): Buffer {
+  const bits = [...key].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  return Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+}
+
 function computeTotpCode(secretHex: string, step: number): string {
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(step));
-  const hmac = createHmac("sha1", Buffer.from(secretHex, "hex")).update(buf).digest();
+  const hmac = createHmac("sha1", base32(secretHex)).update(buf).digest();
   const offset = hmac[hmac.length - 1]! & 0x0f;
   const bin =
     ((hmac[offset]! & 0x7f) << 24) |
@@ -87,7 +93,7 @@ async function run() {
     const adminCtx = await browser.newContext({ locale: "en-US" });
     const adminPage = await adminCtx.newPage();
     await adminPage.goto(setupUrl, { waitUntil: "networkidle" });
-    await adminPage.getByLabel("Username").fill("labadmin");
+    await adminPage.getByLabel("Email").fill("labadmin@uji.test");
     await adminPage.getByLabel("Password").fill("kopi malang pagi enak banget 2026");
     await adminPage.getByRole("button", { name: "Confirm" }).click();
 
@@ -96,7 +102,7 @@ async function run() {
     const code = computeTotpCode(secretHex, Math.floor(Date.now() / 30_000));
     await adminPage.getByLabel("Authenticator code (TOTP)").fill(code);
     await adminPage.getByRole("button", { name: "Confirm" }).click();
-    await adminPage.getByText("Signed in").waitFor();
+    await adminPage.getByRole("navigation").waitFor();
 
     // 2. Admin creates a project (wizard opens automatically when no projects exist)
     await adminPage.getByRole("button", { name: "Home" }).click();
@@ -118,11 +124,11 @@ async function run() {
     const annCtx = await browser.newContext({ locale: "en-US" });
     const annPage = await annCtx.newPage();
     await annPage.goto(inviteUrl, { waitUntil: "networkidle" });
-    await annPage.getByLabel("Display name").fill("Bima");
-    await annPage.getByLabel("Username").fill("bima_ann");
+    await annPage.getByLabel("Name").fill("Bima");
+    await annPage.getByLabel("Email").fill("bima@uji.test");
     await annPage.getByLabel("Password").fill("teh hangat pagi malang 2026");
     await annPage.getByRole("button", { name: "Confirm" }).click();
-    await annPage.getByText("Signed in").waitFor();
+    await annPage.getByRole("navigation").waitFor();
 
     await annPage.getByRole("button", { name: "Label" }).click();
     await annPage.getByRole("button", { name: /Submit/i }).first().waitFor();
