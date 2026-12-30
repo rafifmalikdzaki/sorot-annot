@@ -66,6 +66,11 @@ async function run() {
     expect(!phone.url().includes("token"), "Reset token stayed in the address bar");
     await fits(phone, "reset");
     await phone.getByLabel("New password").fill("sambal matah enak sekali 2026");
+    // A slip in the second box is caught before the one-time link is used.
+    await phone.getByLabel("Repeat password").fill("sambal matah enak sekali 2025");
+    await phone.getByRole("button", { name: "Save new password" }).click();
+    await phone.getByText("The passwords don't match.").first().waitFor();
+    await phone.getByLabel("Repeat password").fill("sambal matah enak sekali 2026");
     await phone.getByRole("button", { name: "Save new password" }).click();
     await phone.getByText("Password changed. Sign in with the new one.").waitFor();
     await phone.getByLabel("Email").fill("bima@uji.test");
@@ -96,6 +101,7 @@ async function run() {
     await bima.getByRole("heading", { name: "Choose a new password" }).waitFor();
     await fits(bima, "own-account");
     await bima.getByLabel("New password").fill("gudeg jogja manis sekali 2026");
+    await bima.getByLabel("Repeat password").fill("gudeg jogja manis sekali 2026");
     await bima.getByRole("button", { name: "Save new password" }).click();
     await bima.getByText(/Password saved/).waitFor();
     expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);

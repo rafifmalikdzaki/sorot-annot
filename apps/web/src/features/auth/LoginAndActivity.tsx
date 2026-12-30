@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   createAuthClient,
@@ -88,6 +88,7 @@ export function LoginScreen() {
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [forgot, setForgot] = useState(false);
   const totpOn = authState?.user?.totpEnabled === true;
@@ -157,6 +158,10 @@ export function LoginScreen() {
   };
 
   const handleReset = async () => {
+    if (password !== repeat) {
+      setErrorCode("passwordMismatch");
+      return;
+    }
     setBusy(true);
     setErrorCode(null);
     const res = await client.resetPassword({ token: hashToken, password });
@@ -166,6 +171,7 @@ export function LoginScreen() {
       return;
     }
     setPassword("");
+    setRepeat("");
     setNotice(t("auth:passwordChanged"));
     setFlow("initial");
   };
@@ -192,6 +198,10 @@ export function LoginScreen() {
   };
 
   const handleSetupAdmin = async () => {
+    if (password !== repeat) {
+      setErrorCode("passwordMismatch");
+      return;
+    }
     setBusy(true);
     setErrorCode(null);
     const res = await client.setupAdmin({
@@ -206,10 +216,14 @@ export function LoginScreen() {
       return;
     }
     await refreshAuth();
-    setFlow("second_factor");
+    if (res.data.requiresTotp) setFlow("second_factor");
   };
 
   const handleAcceptInvite = async () => {
+    if (password !== repeat) {
+      setErrorCode("passwordMismatch");
+      return;
+    }
     setBusy(true);
     setErrorCode(null);
     const res = await client.acceptInvitation({
@@ -276,18 +290,8 @@ export function LoginScreen() {
               onChange={(e) => setUsername(e.target.value)}
             />
           </label>
-          <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:passwordLabel")}
-            <input
-              type="password"
-              autoComplete="new-password"
-              className="sorot-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
-          </label>
-          <Button variant="primary" disabled={busy || !isEmail(username) || !password} onClick={() => void handleSetupAdmin()}>
+          <NewPasswordFields label={t("auth:passwordLabel")} value={password} onChange={setPassword} repeat={repeat} onRepeat={setRepeat} />
+          <Button variant="primary" disabled={busy || !isEmail(username) || !password || !repeat} onClick={() => void handleSetupAdmin()}>
             {t("common:confirm")}
           </Button>
         </div>
@@ -316,18 +320,8 @@ export function LoginScreen() {
               onChange={(e) => setUsername(e.target.value)}
             />
           </label>
-          <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:passwordLabel")}
-            <input
-              type="password"
-              autoComplete="new-password"
-              className="sorot-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
-          </label>
-          <Button variant="primary" disabled={busy || !displayName.trim() || !isEmail(username) || !password} onClick={() => void handleAcceptInvite()}>
+          <NewPasswordFields label={t("auth:passwordLabel")} value={password} onChange={setPassword} repeat={repeat} onRepeat={setRepeat} />
+          <Button variant="primary" disabled={busy || !displayName.trim() || !isEmail(username) || !password || !repeat} onClick={() => void handleAcceptInvite()}>
             {t("common:confirm")}
           </Button>
         </div>
@@ -446,18 +440,8 @@ export function LoginScreen() {
           }}
         >
           <h2 style={{ fontSize: "20px" }}>{t("auth:newPasswordTitle")}</h2>
-          <label style={{ fontSize: "13px", fontWeight: 600 }}>
-            {t("auth:newPassword")}
-            <input
-              type="password"
-              autoComplete="new-password"
-              className="sorot-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
-          </label>
-          <Button type="submit" variant="primary" disabled={busy || !password}>
+          <NewPasswordFields label={t("auth:newPassword")} value={password} onChange={setPassword} repeat={repeat} onRepeat={setRepeat} />
+          <Button type="submit" variant="primary" disabled={busy || !password || !repeat}>
             {t("auth:savePassword")}
           </Button>
         </form>
@@ -569,19 +553,74 @@ export function LoginScreen() {
   );
 }
 
+/** Choosing a password: typed twice, so a slip does not lock anyone out. */
+function NewPasswordFields(props: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  repeat: string;
+  onRepeat: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const hint = useId();
+  const differs = !props.value.startsWith(props.repeat);
+  return (
+    <>
+      <div style={{ fontSize: "13px" }}>
+        <label style={{ fontWeight: 600 }}>
+          {props.label}
+          <input
+            type="password"
+            autoComplete="new-password"
+            className="sorot-input"
+            aria-describedby={hint}
+            value={props.value}
+            onChange={(e) => props.onChange(e.target.value)}
+          />
+        </label>
+        <span id={hint}>{t("auth:passwordHint")}</span>
+      </div>
+      <div style={{ fontSize: "13px" }}>
+        <label style={{ fontWeight: 600 }}>
+          {t("auth:repeatPassword")}
+          <input
+            type="password"
+            autoComplete="new-password"
+            className="sorot-input"
+            aria-invalid={differs}
+            value={props.repeat}
+            onChange={(e) => props.onRepeat(e.target.value)}
+          />
+        </label>
+        {differs && (
+          <span role="status" style={{ fontWeight: 600 }}>
+            {t("auth:errors.passwordMismatch")}
+          </span>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function ChangePasswordPanel() {
   const { t } = useTranslation();
   const { apiBaseUrl, authState } = useAppStore();
   const skipCurrent = authState?.session?.maySkipCurrentPassword === true;
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
   const [message, setMessage] = useState<string | null>(null);
 
   const save = async () => {
+    if (next !== repeat) {
+      setMessage(t("auth:errors.passwordMismatch"));
+      return;
+    }
     const res = await createAuthClient(apiBaseUrl).changePassword({ current, next });
     if (res.ok) {
       setCurrent("");
       setNext("");
+      setRepeat("");
     }
     setMessage(
       res.ok ? t("auth:passwordSaved") : t(`auth:errors.${res.data.error}`, { defaultValue: t("auth:authError", { code: res.data.error }) })
@@ -604,12 +643,8 @@ export function ChangePasswordPanel() {
             <input type="password" autoComplete="current-password" className="sorot-input" value={current} onChange={(e) => setCurrent(e.target.value)} />
           </label>
         )}
-        <label style={{ fontSize: "13px", fontWeight: 600 }}>
-          {t("auth:newPassword")}
-          <input type="password" autoComplete="new-password" className="sorot-input" value={next} onChange={(e) => setNext(e.target.value)} />
-          <span style={{ display: "block", fontWeight: 400 }}>{t("auth:passwordHint")}</span>
-        </label>
-        <Button type="submit" variant="primary" disabled={!next || (!skipCurrent && !current)}>
+        <NewPasswordFields label={t("auth:newPassword")} value={next} onChange={setNext} repeat={repeat} onRepeat={setRepeat} />
+        <Button type="submit" variant="primary" disabled={!next || !repeat || (!skipCurrent && !current)}>
           {t("auth:savePassword")}
         </Button>
         {message && <p role="status">{message}</p>}

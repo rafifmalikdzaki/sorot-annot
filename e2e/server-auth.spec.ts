@@ -94,7 +94,8 @@ async function run() {
     const adminPage = await adminCtx.newPage();
     await adminPage.goto(setupUrl, { waitUntil: "networkidle" });
     await adminPage.getByLabel("Email").fill("labadmin@uji.test");
-    await adminPage.getByLabel("Password").fill("kopi malang pagi enak banget 2026");
+    await adminPage.getByLabel("Password", { exact: true }).fill("kopi malang pagi enak banget 2026");
+    await adminPage.getByLabel("Repeat password").fill("kopi malang pagi enak banget 2026");
     await adminPage.getByRole("button", { name: "Confirm" }).click();
 
     await adminPage.getByRole("button", { name: "Enable authenticator (TOTP)" }).click();
@@ -126,7 +127,8 @@ async function run() {
     await annPage.goto(inviteUrl, { waitUntil: "networkidle" });
     await annPage.getByLabel("Name").fill("Bima");
     await annPage.getByLabel("Email").fill("bima@uji.test");
-    await annPage.getByLabel("Password").fill("teh hangat pagi malang 2026");
+    await annPage.getByLabel("Password", { exact: true }).fill("teh hangat pagi malang 2026");
+    await annPage.getByLabel("Repeat password").fill("teh hangat pagi malang 2026");
     await annPage.getByRole("button", { name: "Confirm" }).click();
     await annPage.getByRole("navigation").waitFor();
 

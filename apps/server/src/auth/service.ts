@@ -199,6 +199,8 @@ export interface AuthConfig {
   allowedDomains?: string[];
   allowedRedirectPaths?: string[];
   mailSender?: MailSender | null;
+  /** Admins confirm sign-in with an authenticator app unless this is false (SOROT_ADMIN_2FA=off). */
+  adminSecondStep?: boolean;
 }
 
 export interface SessionRecord {
@@ -517,7 +519,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
 
       const sessionToken = randomBytes(32).toString("base64url");
       const sessionId = randomBytes(16).toString("hex");
-      const requiresTotp = user.role === "admin";
+      const requiresTotp = this.needsSecondStep(user);
 
       await db.run(
         `INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, device_label, area_hint, auth_method, aal, recent_auth_at, revoked_at)
@@ -594,6 +596,10 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         }
       });
       return { secretHex, recoveryCodes: plain };
+    },
+
+    needsSecondStep(user: { role: string }, session?: { aal: number }): boolean {
+      return cfg.adminSecondStep !== false && user.role === "admin" && (session?.aal ?? 1) < 2;
     },
 
     /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */

@@ -195,11 +195,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!verified) {
       return { ok: false, response: c.json({ error: "unauthenticated" }, 401) };
     }
-    if (
-      !options.allowPendingTotp &&
-      verified.user.role === "admin" &&
-      verified.session.aal < 2
-    ) {
+    if (!options.allowPendingTotp && auth.needsSecondStep(verified.user, verified.session)) {
       return { ok: false, response: c.json({ error: "totp_required" }, 403) };
     }
     const projectIds = await resolveActorProjectIds(verified.user.id);
@@ -294,7 +290,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       session: {
         id: verified.session.id,
         aal: verified.session.aal,
-        requiresTotp: verified.user.role === "admin" && verified.session.aal < 2,
+        requiresTotp: auth.needsSecondStep(verified.user, verified.session),
         maySkipCurrentPassword: auth.maySkipCurrentPassword(verified.session),
         recentAuthValid: auth.hasRecentAuth(verified.session, 10)
       },
@@ -337,7 +333,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ok: true,
       userId: res.user.id,
       role: res.user.role,
-      requiresTotp: true
+      requiresTotp: auth.needsSecondStep(res.user)
     });
   });
 
@@ -428,7 +424,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       ok: true,
       userId: res.user.id,
       role: res.user.role,
-      requiresTotp: res.user.role === "admin"
+      requiresTotp: auth.needsSecondStep(res.user)
     });
   });
 

@@ -133,7 +133,8 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
   const admin = await newPage();
   await admin.goto(setupUrl, { waitUntil: "networkidle" });
   await admin.getByLabel("Email").fill("labadmin@uji.test");
-  await admin.getByLabel("Password").fill(PASSWORD);
+  await admin.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await admin.getByLabel("Repeat password").fill(PASSWORD);
   await admin.getByRole("button", { name: "Confirm" }).click();
   await admin.getByRole("button", { name: "Enable authenticator (TOTP)" }).click();
   const secret = (await admin.getByTestId("totp-secret").textContent())!.trim();
@@ -153,7 +154,8 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
     await page.goto(url, { waitUntil: "networkidle" });
     await page.getByLabel("Name").fill(username);
     await page.getByLabel("Email").fill(`${username}@uji.test`);
-    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByLabel("Repeat password").fill(PASSWORD);
     await page.getByRole("button", { name: "Confirm" }).click();
     await page.getByRole("navigation").waitFor();
     return page;

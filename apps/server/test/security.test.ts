@@ -251,6 +251,29 @@ it("never serves a file from outside the public or upload folder", async () => {
   }
 });
 
+it("asks admins for an authenticator unless the server turns it off", async () => {
+  const srv = await createTestServer("sqlite");
+  const open = async (adminSecondStep?: boolean) => {
+    const authConfig = {
+      publicUrl: "http://127.0.0.1:3000",
+      serverSecret: "test-only-secret-32-characters-min",
+      ...(adminSecondStep === undefined ? {} : { adminSecondStep })
+    };
+    const app = createSorotApp({ db: srv.db, authConfig });
+    const login = await app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "labadmin", password: "kopi malang pagi enak banget 2026" })
+    });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    return (await app.request("/api/activity", { headers: { cookie } })).status;
+  };
+  await srv.admin();
+  expect(await open()).toBe(403);
+  expect(await open(false)).toBe(200);
+  await srv.close();
+});
+
 it("starts again on a database it has already upgraded", async () => {
   const srv = await createTestServer("sqlite");
   await expect(runMigrations(srv.db)).resolves.toBeGreaterThan(2);

@@ -90,6 +90,7 @@ export async function startNodeServer() {
     publicUrl,
     serverSecret: secret,
     mailSender,
+    adminSecondStep: process.env.SOROT_ADMIN_2FA !== "off",
     ...(process.env.SOROT_ALLOWED_DOMAINS
       ? { allowedDomains: process.env.SOROT_ALLOWED_DOMAINS.split(",").map((d) => d.trim()).filter(Boolean) }
       : {})

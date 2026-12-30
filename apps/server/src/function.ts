@@ -80,7 +80,8 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
         authConfig: {
           publicUrl: env.SOROT_URL!,
           serverSecret: env.SOROT_SECRET!,
-          mailSender
+          mailSender,
+          adminSecondStep: env.SOROT_ADMIN_2FA !== "off"
         },
         waitUntil: (p) => {
           if (currentWaitUntil) currentWaitUntil(p);
