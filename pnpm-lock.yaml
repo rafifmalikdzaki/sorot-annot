@@ -218,6 +218,9 @@ importers:
       '@sorot/quality':
         specifier: workspace:*
         version: link:../../packages/quality
+      '@sorot/sources':
+        specifier: workspace:*
+        version: link:../../packages/sources
       '@sorot/template':
         specifier: workspace:*
         version: link:../../packages/template

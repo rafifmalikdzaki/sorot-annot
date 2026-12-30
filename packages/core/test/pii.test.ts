@@ -19,7 +19,7 @@ describe("PII verification rules", () => {
   it("masks exact character ranges and leaves kept spans visible", () => {
     expect(findPiiProblem(text, [name, id])).toBeNull();
     expect(buildMaskedText(text, [name, id])).toBe('Halo 👋 {"id": "[CUSTOMER_ID]"}, saya [PERSON].');
-    expect(buildMaskedText(text, [id, { ...name, action: "keep" }])).toBe('Halo 👋 {"id": "[CUSTOMER_ID]"}, saya Sari.');
+    expect(buildMaskedText(text, [id, { ...name, action: "retain" }])).toBe('Halo 👋 {"id": "[CUSTOMER_ID]"}, saya Sari.');
   });
 
   it("names the problem with an invalid span", () => {

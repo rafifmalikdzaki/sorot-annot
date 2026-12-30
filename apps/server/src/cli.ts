@@ -1,11 +1,14 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { createLocalBytesSource } from "@sorot/sources";
 import { validateTemplate } from "@sorot/template";
 import { openSqliteDb } from "./db/sqlite.js";
 import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
 import { createAuthService } from "./auth/service.js";
+import { importPii, type PiiImportSplit } from "./verify/import.js";
 import { loadOrCreateSecret } from "./node.js";
 import type { DbPort } from "./db/port.js";
 
@@ -183,6 +186,62 @@ async function openByArg(spec: string): Promise<DbPort> {
   return openSqliteDb(spec);
 }
 
+function openConfigured(dataDir: string): DbPort {
+  if (process.env.DATABASE_URL) return openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env));
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  return openSqliteDb(join(dataDir, "sorot.db"));
+}
+
+async function readSplit(split: string, path: string): Promise<PiiImportSplit> {
+  const source = createLocalBytesSource(path, readFileSync(path));
+  const { rowCount } = await source.describe();
+  if (!rowCount) throw new Error(`${path} has no rows.`);
+  return { split, rows: await source.rows(0, rowCount) };
+}
+
+async function runImportPii(args: string[], dataDir: string) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      dataset: { type: "string" },
+      revision: { type: "string" },
+      name: { type: "string", default: "Indonesian PII" },
+      overlap: { type: "string", default: "0.1" }
+    }
+  });
+  const [train, test] = positionals;
+  const overlap = Number(values.overlap);
+  if (!train || !test || !values.dataset || !values.revision || !(overlap >= 0 && overlap <= 1)) {
+    throw new Error(
+      "Usage: sorot import-pii <train.parquet> <test.parquet> --dataset <owner/name> --revision <commit> [--name <project>] [--overlap 0.1]"
+    );
+  }
+  // Test first: if checking stops early, the evaluation set is the part that is finished.
+  const splits = [await readSplit("test", test), await readSplit("train", train)];
+  const db = openConfigured(dataDir);
+  try {
+    await runMigrations(db);
+    let shown = 0;
+    const res = await importPii(db, splits, {
+      projectName: values.name,
+      dataset: values.dataset,
+      revision: values.revision,
+      overlap,
+      onProgress: (done, total) => {
+        if (done - shown < 5000 && done < total) return;
+        shown = done;
+        console.log(`${done} / ${total}`);
+      }
+    });
+    console.log(
+      `Project "${values.name}": ${res.added} rows added, ${res.alreadyThere} already there, ${res.doubleChecked} to be checked by two people.`
+    );
+  } finally {
+    await db.close();
+  }
+}
+
 async function main() {
   const [, , cmd, arg1, arg2] = process.argv;
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
@@ -217,14 +276,16 @@ async function main() {
   if (cmd === "admin") {
     const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
     const publicUrl = process.env.SOROT_URL ?? `http://${process.env.HOST ?? "127.0.0.1"}:${process.env.PORT ?? "3000"}`;
-    const db = process.env.DATABASE_URL
-      ? openPostgresDb(process.env.DATABASE_URL, postgresOptionsFromEnv(process.env))
-      : openSqliteDb(join(dataDir, "sorot.db"));
+    const db = openConfigured(dataDir);
     await runMigrations(db);
     const auth = createAuthService(db, { publicUrl, serverSecret: secret });
     const setup = await auth.createAdminSetupToken();
     await db.close();
     console.log(`One-time admin setup link (expires ${setup.expiresAt}):\n${setup.url}`);
+    return;
+  }
+  if (cmd === "import-pii") {
+    await runImportPii(process.argv.slice(3), dataDir);
     return;
   }
   if (cmd === "move" && arg1 && arg2) {
@@ -241,9 +302,12 @@ async function main() {
     await startNodeServer();
     return;
   }
-  console.log("Usage: sorot <start|admin|doctor|backup [file]|restore <file>|move <src> <dst>|template <file>>");
+  console.log("Usage: sorot <start|admin|doctor|backup [file]|restore <file>|move <src> <dst>|template <file>|import-pii <train> <test>>");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  void main();
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
 }

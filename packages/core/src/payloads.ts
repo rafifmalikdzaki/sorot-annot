@@ -51,7 +51,7 @@ export const SpanPayloadSchema = z
     end: z.number().int().min(1),
     quote: z.string().min(1),
     /** Redaction projects: hide this span, or keep it visible. */
-    action: z.enum(["mask", "keep"]).optional(),
+    action: z.enum(["mask", "retain"]).optional(),
     origin: AnnotationOriginSchema.optional()
   })
   .refine((v) => v.end > v.start, { message: "span end must be greater than start" });

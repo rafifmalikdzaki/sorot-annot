@@ -154,7 +154,7 @@ export function PiiEditor({
                 data-label={e.label}
                 aria-label={`${content}, ${e.label}, ${t(`verify:${e.action}`)}`}
                 aria-pressed={selected === index}
-                className={`sorot-pii-mark${e.action === "keep" ? " sorot-pii-keep" : ""}`}
+                className={`sorot-pii-mark${e.action === "retain" ? " sorot-pii-keep" : ""}`}
                 style={{ "--mark": colors.get(e.label) ?? "var(--sorot-active)" } as React.CSSProperties}
                 onClick={open}
                 onKeyDown={(ev) => {
@@ -191,7 +191,7 @@ export function PiiEditor({
           </div>
           {current && !pending && (
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>
-              {(["mask", "keep"] as const).map((action) => (
+              {(["mask", "retain"] as const).map((action) => (
                 <Button
                   key={action}
                   variant={current.action === action ? "primary" : "default"}

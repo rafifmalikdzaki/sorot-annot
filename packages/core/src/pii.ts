@@ -2,7 +2,7 @@ import { createId } from "./ids.js";
 import type { AnswerPayload } from "./payloads.js";
 import { toCodePoints } from "./unicode.js";
 
-export type PiiAction = "mask" | "keep";
+export type PiiAction = "mask" | "retain";
 
 /** Offsets are zero-based Unicode code points; `end` is exclusive. */
 export interface PiiEntity {
@@ -40,7 +40,7 @@ export function findPiiProblem(text: string, entities: readonly PiiEntity[]): Pi
     }
     if (chars.slice(e.start, e.end).join("") !== e.text) return "text_mismatch";
     if (!PII_LABEL_RE.test(e.label)) return "bad_label";
-    if (e.action !== "mask" && e.action !== "keep") return "bad_action";
+    if (e.action !== "mask" && e.action !== "retain") return "bad_action";
     if (e.start < previousEnd) return "overlap";
     previousEnd = e.end;
   }

@@ -20,7 +20,7 @@
   "findLabel": "Search labels…",
   "noLabel": "No matching label.",
   "mask": "Mask",
-  "keep": "Keep visible",
+  "retain": "Keep visible",
   "remove": "Remove mark",
   "close": "Close",
   "startBack": "Start: one character left",

@@ -2,7 +2,7 @@
 export const PII_GUIDELINE = `Baca kalimat, lalu periksa setiap bagian yang ditandai. Semua data di sini sintetis.
 
 SAMARKAN (mask): data yang menunjuk ke satu orang atau pelanggan, termasuk nomor pesanan, resi, atau faktur miliknya, walau tanpa awalan.
-BIARKAN (keep): nomor layanan umum, kode formulir publik, kode produk, jumlah uang, dan tanggal umum.
+BIARKAN (retain): nomor layanan umum, kode formulir publik, kode produk, jumlah uang, dan tanggal umum.
 
 - Batas harus pas: tanpa spasi, tanda kutip, atau titik di ujung.
 - Pilih label yang paling cocok dengan isi dan konteksnya.
