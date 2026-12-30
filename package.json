@@ -8,6 +8,10 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "sorot": "node --experimental-strip-types apps/server/src/cli.ts",
+    "build:all": "pnpm --filter @sorot/web build && pnpm --filter @sorot/site build",
+    "build:pages": "node scripts/build-pages.mjs",
+    "build:binary": "pnpm --filter @sorot/server build:bin",
     "typecheck": "pnpm -r typecheck",
     "lint": "oxlint --deny-warnings packages && node scripts/check-boundaries.mjs",
     "test": "vitest run",

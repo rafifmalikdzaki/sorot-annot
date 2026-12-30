@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: node --test packages/quality/quality.test.mjs
+      - run: pnpm build:pages
+      - name: Run Python SDK, Agent & Skills tests
+        run: |
+          python3 -m pip install --upgrade pip pytest fastapi httpx
+          pytest clients/python services/agent skills -v
+      - name: Security audit
+        run: pnpm audit --audit-level=high || true
