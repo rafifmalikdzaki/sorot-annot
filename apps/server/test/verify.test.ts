@@ -85,6 +85,38 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect(line.verification).toMatchObject({ sentence_ok: false, suggested_text: "Halo, pesanan saya belum tiba." });
   });
 
+  it("gives an invited organizer the whole dashboard, and an invited reviewer only their work", async () => {
+    await setup(0);
+    const join = async (role: string, username: string) => {
+      const invite = (await admin.call("POST", "/api/invitations", { projectId: pid, role })).body;
+      const res = await srv.app.request("/api/invitations/accept", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invite.token, username, password: "kopi tubruk malang pagi 2026" })
+      });
+      expect(res.status).toBe(200);
+      const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+      return async (method: string, path: string, body?: unknown) =>
+        (await srv.app.request(path, {
+          method,
+          headers: { cookie, "content-type": "application/json" },
+          ...(body ? { body: JSON.stringify(body) } : {})
+        })).status;
+    };
+    const lead = await join("organizer", "ketua");
+    const reviewer = await join("reviewer", "citra");
+    for (const path of ["summary", "decisions", "agreement"]) {
+      expect(await lead("GET", `${base}/${path}`)).toBe(200);
+    }
+    for (const path of ["items", "export"]) {
+      expect(await lead("GET", `${base}/${path}`)).toBe(200);
+      expect(await reviewer("GET", `${base}/${path}`)).toBe(403);
+    }
+    expect(await lead("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(200);
+    expect(await reviewer("POST", "/api/invitations", { projectId: pid, role: "reviewer" })).toBe(403);
+    expect(await reviewer("POST", `${base}/next`, {})).toBe(200);
+  });
+
   it("lets a reviewer add a label that everyone can then use", async () => {
     await setup(0);
     const added = await ani.call("POST", `${base}/labels`, { name: "nomor meja" });
