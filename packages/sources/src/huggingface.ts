@@ -7,6 +7,8 @@ export interface HuggingFaceSourceOptions {
   config?: string;
   split?: string;
   revision?: string;
+  /** Optional in-memory Hugging Face token for private/gated datasets (never persisted or logged). */
+  token?: string;
   fetchImpl?: typeof fetch;
   proxyBaseUrl?: string;
   onRateLimit?: (waitSeconds: number) => void;
@@ -55,13 +57,18 @@ async function fetchWithRateLimit(
   }
 }
 
-function createHttpRangeFile(url: string, fetchImpl: typeof fetch, size: number) {
+function createHttpRangeFile(
+  url: string,
+  fetchImpl: typeof fetch,
+  size: number,
+  authHeaders?: Record<string, string>
+) {
   return {
     byteLength: size,
     async slice(start: number, end?: number): Promise<ArrayBuffer> {
       const rangeEnd = end !== undefined ? end - 1 : size - 1;
       const res = await fetchImpl(url, {
-        headers: { Range: `bytes=${start}-${rangeEnd}` }
+        headers: { ...authHeaders, Range: `bytes=${start}-${rangeEnd}` }
       });
       if (!res.ok && res.status !== 206) {
         throw new Error(`HTTP Range request failed with status ${res.status}`);
@@ -73,20 +80,73 @@ function createHttpRangeFile(url: string, fetchImpl: typeof fetch, size: number)
 
 export function createHuggingFaceSource(options: HuggingFaceSourceOptions): DatasetSource {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const config = options.config ?? "default";
-  const split = options.split ?? "train";
+  let config = options.config ?? "default";
+  let split = options.split ?? "train";
   const base = "https://datasets-server.huggingface.co";
   const encoded = encodeURIComponent(options.dataset);
+  const authHeaders: Record<string, string> | undefined = options.token
+    ? { Authorization: `Bearer ${options.token}` }
+    : undefined;
   let lockedRevision = options.revision ?? "main";
+  let discoveredSplits: string[] = [split];
+  let splitsChecked = false;
   const failureReasons: string[] = [];
+
+  async function discoverDefaultConfigAndSplit(): Promise<boolean> {
+    if (splitsChecked) return false;
+    splitsChecked = true;
+    try {
+      const res = await fetchWithRateLimit(
+        fetchImpl,
+        `${base}/splits?dataset=${encoded}`,
+        authHeaders ? { headers: authHeaders } : undefined,
+        options.onRateLimit,
+        options.maxRetries
+      );
+      if (!res.ok) return false;
+      const body = (await res.json()) as {
+        splits?: Array<{ config: string; split: string }>;
+      };
+      const list = body.splits ?? [];
+      if (list.length === 0) return false;
+      discoveredSplits = [...new Set(list.map((s) => s.split))];
+      // Prefer exact config if present; otherwise pick the dataset's advertised default (first config)
+      const exact = list.find((s) => s.config === config && s.split === split);
+      if (!exact) {
+        const matchSplit = list.find((s) => s.split === split) ?? list[0]!;
+        config = matchSplit.config;
+        split = matchSplit.split;
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
 
   async function tryRowsEndpoint(offset: number, count: number): Promise<{
     rows: Record<string, unknown>[];
     total: number | null;
   }> {
     const safeLen = Math.min(Math.max(1, count), 100);
-    const url = `${base}/rows?dataset=${encoded}&config=${encodeURIComponent(config)}&split=${encodeURIComponent(split)}&offset=${offset}&length=${safeLen}`;
-    const res = await fetchWithRateLimit(fetchImpl, url, undefined, options.onRateLimit, options.maxRetries);
+    const makeUrl = () =>
+      `${base}/rows?dataset=${encoded}&config=${encodeURIComponent(config)}&split=${encodeURIComponent(split)}&offset=${offset}&length=${safeLen}`;
+    let res = await fetchWithRateLimit(
+      fetchImpl,
+      makeUrl(),
+      authHeaders ? { headers: authHeaders } : undefined,
+      options.onRateLimit,
+      options.maxRetries
+    );
+    if (res.status === 404 && (await discoverDefaultConfigAndSplit())) {
+      res = await fetchWithRateLimit(
+        fetchImpl,
+        makeUrl(),
+        authHeaders ? { headers: authHeaders } : undefined,
+        options.onRateLimit,
+        options.maxRetries
+      );
+    }
     if (!res.ok) {
       throw new Error(`datasets-server /rows returned ${res.status}`);
     }
@@ -103,7 +163,13 @@ export function createHuggingFaceSource(options: HuggingFaceSourceOptions): Data
     total: number;
   }> {
     const listUrl = `${base}/parquet?dataset=${encoded}&config=${encodeURIComponent(config)}&split=${encodeURIComponent(split)}`;
-    const listRes = await fetchWithRateLimit(fetchImpl, listUrl, undefined, options.onRateLimit, options.maxRetries);
+    const listRes = await fetchWithRateLimit(
+      fetchImpl,
+      listUrl,
+      authHeaders ? { headers: authHeaders } : undefined,
+      options.onRateLimit,
+      options.maxRetries
+    );
     if (!listRes.ok) {
       throw new Error(`datasets-server /parquet returned ${listRes.status}`);
     }
@@ -116,12 +182,15 @@ export function createHuggingFaceSource(options: HuggingFaceSourceOptions): Data
     }
     let size = first.size;
     if (!size) {
-      const head = await fetchImpl(first.url, { method: "HEAD" });
+      const head = await fetchImpl(first.url, {
+        method: "HEAD",
+        ...(authHeaders ? { headers: authHeaders } : {})
+      });
       const cl = head.headers.get("content-length");
       if (!cl) throw new Error("Parquet server did not expose Content-Length for Range read");
       size = Number(cl);
     }
-    const rangeFile = createHttpRangeFile(first.url, fetchImpl, size);
+    const rangeFile = createHttpRangeFile(first.url, fetchImpl, size, authHeaders);
     const meta = await parquetMetadataAsync(rangeFile);
     const objects = await parquetReadObjects({
       file: rangeFile,
@@ -152,7 +221,10 @@ export function createHuggingFaceSource(options: HuggingFaceSourceOptions): Data
 
   async function fetchLicenseAndRevision(): Promise<string | null> {
     try {
-      const res = await fetchImpl(`https://huggingface.co/api/datasets/${options.dataset}`);
+      const res = await fetchImpl(
+        `https://huggingface.co/api/datasets/${options.dataset}`,
+        authHeaders ? { headers: authHeaders } : undefined
+      );
       if (!res.ok) return null;
       const meta = (await res.json()) as {
         sha?: string;
@@ -211,7 +283,7 @@ export function createHuggingFaceSource(options: HuggingFaceSourceOptions): Data
         columns,
         rowCount,
         license,
-        splits: [split],
+        splits: [...discoveredSplits],
         fallbackReasons: [...failureReasons],
         cliHint: buildSorotPackCommand(options.dataset, split)
       };
