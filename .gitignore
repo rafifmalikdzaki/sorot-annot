@@ -11,4 +11,7 @@ coverage/
 *.zip
 master-prompt-sorot.md
 docs/ux/
+__pycache__/
+*.pyc
+.pytest_cache/
 
