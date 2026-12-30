@@ -52,8 +52,8 @@ writeFileSync(
       shouldAddHelpers: false,
       supportsResponseStreaming: true,
       maxDuration: 300,
-      // Run next to the database, for example lhr1 for a database in London.
-      ...(process.env.SOROT_VERCEL_REGION ? { regions: [process.env.SOROT_VERCEL_REGION] } : {})
+      // Run next to the database, which is in London. Anywhere else, every query pays for the distance.
+      regions: [process.env.SOROT_VERCEL_REGION || "lhr1"]
     },
     null,
     2
