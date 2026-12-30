@@ -228,6 +228,7 @@ export const DecisionSchema = z.object({
 export type Decision = z.infer<typeof DecisionSchema>;
 
 export const CommentKindSchema = z.enum(["tanya", "alasan", "usul_aturan"]);
+export type CommentKind = z.infer<typeof CommentKindSchema>;
 
 export const CommentSchema = z.object({
   id: UlidSchema,
