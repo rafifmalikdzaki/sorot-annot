@@ -1,0 +1,9 @@
+[project]
+name = "sorot-client"
+version = "0.1.0"
+description = "Thin Python client SDK for Sorot annotation server"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
