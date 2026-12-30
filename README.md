@@ -1,81 +1,224 @@
-# Sorot
-
-Aplikasi open source untuk anotasi dan verifikasi teks, gambar, dokumen, suara, video, irisan medis (penelitian), dan titik 3D — dirancang untuk mahasiswa yang mengerjakan skripsi, organizer project, reviewer, dan admin lab.
-
-## Pilih cara memakai Sorot (5 menit)
-
-| Pilihan | Cara jalan | Database | Catatan |
-| --- | --- | --- | --- |
-| **Sendiri (browser saja)** | Buka build statis `apps/web/dist` | IndexedDB (Dexie) | Tanpa akun, tanpa server; tukar/gabung file `.sorot.json`. |
-| **Satu lab / laptop** | `node --experimental-strip-types apps/server/src/cli.ts start` | SQLite (`node:sqlite`, bawaan) | Nol pengaturan wajib; data disimpan di `./.sorot-data`. |
-| **Container (Railway / Fly.io / VPS)** | `deploy/Dockerfile` (non-root) | SQLite (disk tetap) atau Postgres 14+ | `deploy/railway.toml`, `deploy/fly.toml`, `deploy/Caddyfile`. |
-| **Serverless (Vercel / Netlify)** | `apps/server/src/function.ts` | Postgres 14+ wajib | SQLite ditolak (503) di hosting tanpa disk; wajib `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
-
-*(Catatan: lebih dari satu salinan server hanya boleh memakai Postgres.)*
+<div align="center">
+  <img src="docs/assets/sorot-banner.svg" alt="Sorot — Open-source research annotation and verification" width="820" />
+  <br /><br />
+  <p>
+    <strong>Open-source text &amp; multimodal annotation, blind verification, and unbiased agreement for research teams.</strong><br />
+    <em>Aplikasi open source untuk anotasi dan verifikasi data riset — langsung di browser atau server lab sendiri.</em>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/license-MIT-17201D?style=flat-square" alt="MIT License" />
+    <img src="https://img.shields.io/badge/node-%3E%3D22.13-B8F28A?style=flat-square&logo=node.js&logoColor=17201D" alt="Node >= 22.13" />
+    <img src="https://img.shields.io/badge/TypeScript-7_strict-7FD0FF?style=flat-square&logo=typescript&logoColor=17201D" alt="TypeScript 7 strict" />
+    <img src="https://img.shields.io/badge/UI-ID_%7C_EN-FFE94D?style=flat-square" alt="Bilingual ID & EN" />
+    <img src="https://img.shields.io/badge/DB-SQLite_%7C_Postgres-FF9DB8?style=flat-square" alt="SQLite & Postgres" />
+  </p>
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#docker--deployment">Docker &amp; Deploy</a> ·
+    <a href="#roles--login">Roles &amp; Login</a> ·
+    <a href="#cli-reference">CLI</a> ·
+    <a href="#formats--tasks">63 Formats</a> ·
+    <a href="#architecture">Architecture</a>
+  </p>
+</div>
 
 ---
 
-## Mulai cepat (pengembangan & verifikasi)
+## Preview
 
-Prasyarat: **Node.js >= 22.13**, **pnpm 12**, dan **uv** (untuk tes Python).
+<table>
+  <tr>
+    <td><img src="docs/assets/landing-preview.png" alt="Sorot interactive landing demo with ink-stacking comparison" /></td>
+    <td><img src="docs/assets/workbench-preview.png" alt="Sorot text and multimodal annotation workbench" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Interactive product page &amp; ink-stacking demo (<code>apps/site</code>)</sub></td>
+    <td align="center"><sub>Bilingual annotation workbench with shortcuts &amp; autosave (<code>apps/web</code>)</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/assets/review-preview.png" alt="Sorot blind review and disagreement adjudication screen" width="760" /><br />
+  <sub>Blind review screen with ink stacking, anchored comments, and self-review protection</sub>
+</p>
+
+---
+
+## Features
+
+- **26 Annotation Payload Types & 23 Bilingual Templates** — Overlapping/nested text spans, classification, relations, pairwise preferences, QA, OCR transcription, document fields, hierarchical trees, bounding boxes, rotated boxes (OBB), polygons with holes, pose keypoints, COCO RLE masks, PDF regions, overlapping audio segments, video tracks, medical slices (research only), and 3D cuboids.
+- **Blind Mode & Unbiased Quality Control** — Annotators never see teammates' labels before (or after, in blind mode) submission; reviewers cannot adjudicate items they annotated themselves; hidden test questions (`forBrowser` strips `test` flags server-side); pre-randomized agreement sets so Kappa is never biased by active-learning order.
+- **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox.
+- **Automatic Deterministic Schema Inference** — Infers column types, PII defaults (`do_not_import`), leading-zero text, UTF-16 vs Unicode code-point offsets, and ambiguous box formats with zero AI or network calls, plus quarantine & drift detection.
+- **63 Two-Way Formats & Direct Delivery** — Native in-browser exports (`.sorot.json`, CSV, Excel-safe CSV with `=+-@` neutralization, TSV, JSON, JSONL, CoNLL BIO, spaCy, Parquet, COCO, YOLO, Pascal VOC, TRL Chat, DPO, FUNSD, PaddleOCR, PAGE XML, SQuAD 2, WebVTT, Praat TextGrid, RTTM, MOTChallenge, OpenPCDet, PDF report), 63-format `sorot-convert`, and private-by-default direct delivery to Hugging Face Hub & Zenodo drafts.
+- **Zero-Config Self-Hosting (PocketBase-Style)** — Single command (`sorot start`) or single Docker container serves both the Web UI and Hono API over built-in SQLite (`node:sqlite`) with zero required environment variables, or scales to Postgres 14+ and S3/R2 storage.
+- **Safe AI Agents (MCP)** — FastAPI + MCP service (`services/agent`) with scoped tokens that can only suggest and flag — human labels return `403` and are logged.
+
+---
+
+## Quick Start
+
+### 1. Browser-Only (No Server, No Account)
+Deploy `dist-pages/` to GitHub Pages (automated via `.github/workflows/pages.yml`) or run locally:
+```bash
+pnpm install
+pnpm build:pages
+```
+Open `/app/` directly in any modern browser. All data stays locally in IndexedDB and exports/merges via lossless `.sorot.json`.
+
+### 2. Local / Lab Server (One Command, Zero Config)
+Requires **Node.js >= 22.13**.
+```bash
+git clone https://github.com/dzakirm/sorot-annot.git
+cd sorot-annot
+./scripts/install.sh
+sorot start
+```
+On first start, Sorot creates `.sorot-data/` (`0700`), initializes SQLite in WAL mode, prints a **1-hour single-use Admin Setup URL** (`/setup-admin#token=...`), and serves both the UI and API at `http://127.0.0.1:3000`.
+
+### 3. Docker (PocketBase-Style Single Container)
+```bash
+# Default: zero-config SQLite in persistent volume
+docker compose up -d
+
+# Optional: with Postgres 16
+docker compose --profile postgres up -d
+
+# Optional: with FastAPI + MCP Agent sidecar
+docker compose --profile agent up -d
+```
+Run any CLI command inside the container (`ENTRYPOINT` is `sorot`):
+```bash
+docker compose exec sorot doctor
+docker compose exec sorot admin
+docker compose exec sorot backup /data/backup.db
+```
+
+### 4. Python SDK
+```bash
+pip install -e clients/python
+export SOROT_TOKEN="sorot_..."
+```
+```python
+import sorot
+
+client = sorot.Client("http://127.0.0.1:3000")
+# Token is read from SOROT_TOKEN and never printed in repr() or tracebacks
+```
+
+---
+
+## Docker & Deployment
+
+| Deployment | Command / Entry | Database | Media Storage | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Browser-only / GitHub Pages** | `pnpm build:pages` → `dist-pages/` | IndexedDB (Dexie) | Local / OPFS | Landing page at `/` & `/en/`, live app at `/app/`. |
+| **Laptop / Lab Server** | `sorot start` | Built-in SQLite (`node:sqlite`) | Local disk | Zero required env vars; data in `./.sorot-data`. |
+| **Docker / Railway / Fly.io / VPS** | `deploy/Dockerfile` (multi-stage, non-root) | SQLite (persistent disk) or Postgres 14+ | Disk or S3/R2 | Built-in `/api/health` `HEALTHCHECK`; see `deploy/`. |
+| **Serverless (Vercel / Netlify)** | `apps/server/src/function.ts` | Postgres 14+ **required** | S3/R2 | SQLite rejected (`503`); requires `SOROT_URL`, `SOROT_SECRET`, `DATABASE_URL`. |
+
+### Zero-Friction CORS & Configuration
+Copy [`.env.example`](.env.example) only if you want to customize public URLs, CORS, Postgres, SMTP, or S3:
+- **`SOROT_URL`**: Public origin for cookies, magic links, and invite links (defaults to `http://127.0.0.1:3000`).
+- **`SOROT_CORS_ORIGINS`**: Comma-separated extra browser origins allowed for CORS preflight (`OPTIONS`) & credentials (e.g., `https://yourname.github.io,http://localhost:5173`).
+- **`DATABASE_URL`**: Switch from SQLite to any Postgres 14+ instance with one variable — no vendor-specific SDKs or RLS required.
+
+---
+
+## Roles & Login
+
+In **Browser-Only** mode, roles are local UI labels (explicitly noted on the Account screen). In **Server Mode**, authentication is **invite-only** (no open signup, no social login) with `HttpOnly; SameSite=Lax` DB-backed sessions:
+
+| Role | Onboarding | Login Methods | 2FA (TOTP) | Session (Idle / Max) | Access |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`admin`** | CLI / 1-hour setup link | Password (15–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
+| **`organizer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Recommended | `12h` / `7d` | Own projects, data, labels, invites, webhooks, exports |
+| **`reviewer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Anonymized review (`A1`/`A2`), no self-review, no raw export |
+| **`annotator`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Own items only, server-enforced blind mode, hidden test Qs |
+| **`agent`** *(API)* | Admin Bearer token (`sorot_...`) | `Authorization: Bearer ...` | — | Scoped TTL | Suggest & flag only; human labels return `403` |
+
+*(External collaborators join via a 7-day project invite under `annotator`, `reviewer`, or `organizer` — or collaborate offline via `.sorot.json`.)*
+
+---
+
+## CLI Reference
+
+```bash
+pnpm sorot start                    # Start UI + API server (prints first-admin link if none exists)
+pnpm sorot admin                    # Generate a fresh 1-hour one-time admin setup/recovery link
+pnpm sorot doctor                   # Verify Node version, writable data dir, hash chain, SMTP, HTTPS
+pnpm sorot backup [out.db]          # Atomic VACUUM INTO backup + SQLite integrity_check
+pnpm sorot restore <backup.db>      # Verify integrity, refuse if server running, back up old DB & restore
+pnpm sorot move <src> <dst>         # Atomic SQLite <-> Postgres migration + activity hash-chain check
+pnpm sorot template <file.json>     # Validate a pure-data project template JSON
+```
+
+---
+
+## Formats & Tasks
+
+- **Browser-native (`packages/format`):** `.sorot.json` (verified lossless across 1,000 `fast-check` random cases), CSV, CSV (Excel-safe), TSV, JSON, JSONL, CoNLL BIO, spaCy JSONL, Parquet, ZIP, PDF Report, COCO, YOLO (no `path:` key), Pascal VOC, TRL Chat, DPO Preferences, FUNSD, PaddleOCR (`###` for unreadable), PAGE XML 2019-07-15, SQuAD 2, WebVTT, Praat TextGrid, RTTM, MOTChallenge, OpenPCDet.
+- **63-format converter (`tools/sorot-convert`):** Bidirectional Python CLI (`formats`, `check`, `export`, `import`) with `plan()` loss reporting across image, text, audio, signal, and medical datasets.
+
+---
+
+## Architecture
+
+Layer boundaries are enforced by `scripts/check-boundaries.mjs` (`packages/core` imports zero React, DOM, DB, or network code; zero `eval()`, `new Function()`, `dangerouslySetInnerHTML`, or raw prose JSX strings):
+
+| Path | Responsibility |
+| :--- | :--- |
+| `packages/core` | Domain entities, 26 Zod 4 payloads, history-derived state machine, `apply`/`invert` commands, `can()` policy, Unicode code-point segmentation, `StorePort` |
+| `packages/template` | Pure-data template validator + 23 bilingual built-in templates (`id` / `en`) |
+| `packages/format` | Lossless `.sorot.json` + tabular, NLP, vision, OCR, audio, video, 3D, Parquet, ZIP & PDF exporters |
+| `packages/schema` | Deterministic 2,000-row seeded schema inference, PII guard, quarantine, drift detection |
+| `packages/quality` | Practice grading, hidden test-question planting (`plant`/`forBrowser`), Wilson CI, Naive Bayes ordering, `agreementSet` |
+| `packages/metrics` | Agreement metrics (verified within `1e-6` against golden fixtures) + zero-`eval` LoD/LaTeX AST interpreter |
+| `packages/i18n` | 11 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
+| `packages/sources` / `destinations` | Local + Hugging Face streaming (`/rows` → Parquet Range → proxy → `sorot-pack`) & HF PKCE / Drive / Zenodo |
+| `packages/store-*` | Shared `@sorot/store-contract` passing on both `@sorot/store-browser` (Dexie) and `@sorot/store-server` (HTTP) |
+| `apps/web` | React 19 + Vite 8 + Tailwind 4 app (auto-switches between Server Mode and Offline IndexedDB Mode) |
+| `apps/server` | Hono 5 server (`node:sqlite` + `pg`), append-only triggers, auth/TOTP/invites, hash-chained audit log, SSRF-safe webhooks, disk/S3 files, CLI |
+| `apps/site` | Static bilingual GitHub Pages product page (`/` ID, `/en/` EN, `./app/` live demo, `< 3 KB` gzip JS) |
+| `clients/python` / `services/agent` / `skills` | Python SDK, FastAPI + MCP agent service (5 tools), and 4 `agentskills.io` skills |
+
+---
+
+## Development & Verification
 
 ```bash
 pnpm install
-pnpm typecheck
-pnpm lint
-pnpm test
-node --test packages/quality/quality.test.mjs
-pnpm --filter @sorot/web build
-pnpm --filter @sorot/site build
+pnpm typecheck                                         # TypeScript 7 strict across all 13 workspaces
+pnpm lint                                              # oxlint + architecture/i18n/security boundary guard
+pnpm test                                              # All Vitest unit, contract, and HTTP RBAC suites
+node --test packages/quality/quality.test.mjs          # 18 quality engine tests
+pnpm build:pages                                       # Build GitHub Pages bundle (dist-pages/)
+node --experimental-strip-types e2e/stage2.spec.ts     # 2 annotators x 50 items + 390px bilingual tour
+node --experimental-strip-types e2e/stage5.spec.ts     # Landing page 390px & 1280px (ID + EN + /app/)
+node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Admin TOTP + Invite + RBAC
+uv run --with pytest pytest clients/python skills -v
+uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 ```
 
-### Perintah CLI server
-
-```bash
-node --experimental-strip-types apps/server/src/cli.ts start
-node --experimental-strip-types apps/server/src/cli.ts doctor
-node --experimental-strip-types apps/server/src/cli.ts backup [file.db]
-node --experimental-strip-types apps/server/src/cli.ts move <asal> <tujuan>
-node --experimental-strip-types apps/server/src/cli.ts template <file.json>
-```
-
----
-
-## Peta arsitektur (Tahap 1–8)
-
-| Path | Isi |
-| --- | --- |
-| `packages/core` | Entitas domain, 26 payload jawaban (Zod 4), state machine riwayat, command `apply`/`invert`, policy `can()`, segmentasi Unicode, registry, dan `StorePort`. Nol impor React/DOM/DB/jaringan. |
-| `packages/template` | Validator rancangan project data murni + 23 rancangan bawaan dua bahasa (`id`/`en`). |
-| `packages/format` | `.sorot.json` lossless (1.000 kasus `fast-check`), CSV/Excel/TSV/JSON/JSONL, CoNLL BIO, spaCy JSONL, Parquet, ZIP, PDF report, COCO, YOLO (tanpa `path:`), Pascal VOC, TRL chat, DPO, FUNSD, PaddleOCR (`###`), PAGE XML 2019, SQuAD 2, WebVTT, Praat TextGrid, RTTM, MOTChallenge, dan OpenPCDet. |
-| `packages/schema` | Tebak skema deterministik (`inferSchema`), PII default `do_not_import`, karantina, dan deteksi drift kolom. |
-| `packages/quality` | Prototipe asli `sorot-quality` beserta tipe TS dan 18 tes (`grade`, `trainResult`, `plant`, `forBrowser`, `wilson`, `watch`, `bayes`, `agreementSet`, `order`, `readLesson`). |
-| `packages/i18n` | 11 namespace dua bahasa (`id` dan `en`) + pemeriksa paritas kunci/placeholder + format angka/tanggal `Intl`. |
-| `packages/sources` | File lokal (CSV/TSV/JSON/JSONL/Parquet w/ cek UTF-8) + Hugging Face fallback berurutan (`/rows` → Parquet Range → proxy → `sorot-pack`) + `429 RateLimit`. |
-| `packages/metrics` | Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, hierarchical Kappa, ICC, Bland-Altman, Span/Box/Event/Relation F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap CI, Dawid-Skene, dan interpreter rumus LoD/LaTeX tanpa `eval`. |
-| `packages/destinations` | Hugging Face PKCE OAuth (`/.well-known/oauth-cimd`, privat bawaan, resume upload), Google Drive resumable, dan draf Zenodo. |
-| `packages/store-contract` / `store-browser` / `store-server` | Satu paket tes kontrak yang lulus di Dexie/IndexedDB maupun Hono + SQLite. |
-| `apps/web` | Aplikasi web React 19 + Vite 8 + Tailwind 4: Beranda, Buat project 3 langkah, Data/Skema/Karantina/Gabung, Meja kerja teks, Settings (WCAG/deutan), Kenali Sorot/Belajar/Latihan, Review tumpukan tinta, Hasil/Peta beda/Export/Semua format, Login 6 keadaan, `ImageCanvas`, LRU cache big data, sandbox Pyodide, dan helper media Tahap 8. |
-| `apps/site` | Landing page statis Vite murni (`/` ID dan `/en` EN, `hreflang`, `1,76 KB` gzip JS) dengan demo stabilo interaktif berbasis `@sorot/core`. |
-| `apps/server` | Server Hono 5 (SQLite `node:sqlite` + Postgres `pg`), trigger append-only, file store disk/S3 w/ HTTP Range, auth/magic-link/OTP/TOTP, audit log rantai hash, webhook anti-SSRF, CLI, dan handler serverless. |
-| `clients/python` | Pustaka `sorot-client` (token tidak pernah tercetak di error/`repr`). |
-| `services/agent` | Layanan FastAPI + adapter MCP 5 tool yang tidak dapat membaca label manusia. |
-| `skills/` | 4 Agent Skills mengikuti `agentskills.io` beserta tes pemicu. |
-| `tools/sorot-convert` & `tools/sorot-pack` | Pengubah 63 format dua arah & pembuat paket sampel Parquet. |
-| `deploy/` | Dockerfile tanpa root, Vercel, Netlify, Railway, Fly.io, dan Caddyfile. |
-
-## Catatan keputusan arsitektur (ADR)
-
+### Architecture Decision Records (ADRs)
 - [ADR 0001: Stage 1 Foundation](docs/adr/0001-stage-1-foundation.md)
 - [ADR 0002: Web i18n & Browser-First](docs/adr/0002-web-i18n-and-browser-first.md)
 - [ADR 0003: Metrics & Formula Interpreter](docs/adr/0003-metrics-formula-interpreter.md)
 - [ADR 0004: Dual-DB Server, Auth & Audit Log](docs/adr/0004-server-dual-db-auth-audit.md)
 - [ADR 0005: Multimodal, Big Data, Sandbox & Agent](docs/adr/0005-multimodal-sandbox-and-agent.md)
 
-## Batasan yang diketahui
+---
 
-- **Postgres langsung:** Instance Postgres lokal di `:5432` tidak berjalan saat verifikasi ini; driver `pg`, pengonversi placeholder `$1/$2`, trigger Postgres, dan `pg_advisory_xact_lock` sudah diimplementasikan, tetapi CI dengan Postgres 14+ sungguhan masih perlu dijalankan sebelum produksi.
-- **Tinjauan keamanan manusia:** Sesuai spesifikasi Tahap 4, alur login, TOTP, sesi, dan webhook wajib ditinjau manusia sebelum dipakai dengan data sensitif/asli. Email magic-link/OTP bukan faktor kuat menurut **NIST SP 800-63B-4**; slot `AuthProvider` disediakan untuk passkey dan SSO kampus.
-- **Paket Python opsional:** `tools/sorot-convert/` membutuhkan dependensi eksternal (`datumaro`, `spacy`, `nibabel`, `highdicom`, dll.) yang tidak dipasang di lingkungan Node ini, sehingga tes 39/39 gambar dan 24/24 format lain perlu dijalankan di lingkungan Python khusus.
-- **Integrasi UI penuh Tahap 8:** Format export Tahap 8 (WebVTT, Praat TextGrid, RTTM, MOTChallenge, OpenPCDet) dan fungsi domain helper (PDF scan detection, peak snap, WebCodecs guard, PHI stripping, 3D downsampling & cuboid count) sudah selesai dan teruji; komponen canvas interaktif WebGL/PDF.js/WebCodecs/DICOM penuh dijadwalkan saat ada project sungguhan per jenis media sesuai spesifikasi Tahap 8.
-- **Prototipe awal:** `packages/format`, `packages/schema`, dan `packages/template` dibangun bersih dari spesifikasi karena arsip `sorot-formats`, `sorot-schema`, dan `sorot-server` tidak berada di direktori kerja awal.
+## Security Notes & Known Limitations
+
+- **Human security review:** Review the server auth, TOTP, session, and webhook flows before deploying with sensitive production data. Email magic-link/OTP is not a phishing-resistant factor under **NIST SP 800-63B-4**; the `AuthProvider` interface reserves slots for Passkeys and campus SSO.
+- **Live Postgres CI:** The `pg` driver, `$1/$2` placeholder converter, Postgres triggers, and `pg_advisory_xact_lock` are implemented and unit-tested, but a live Postgres 14+ integration run should be executed in CI before multi-replica production use.
+- **Optional Python converters:** `tools/sorot-convert/` requires external Python libraries (`datumaro`, `spacy`, `nibabel`, `highdicom`, etc.) installed in a separate Python 3.12+ environment.
+- **Stage 8 interactive canvases:** Export builders and domain helpers for PDF/audio/video/medical/3D are complete and tested; dedicated interactive WebGL/PDF.js/WebCodecs/DICOM canvas screens are scoped for when a real project requests each modality.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
