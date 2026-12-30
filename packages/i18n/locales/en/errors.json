@@ -1,0 +1,13 @@
+{
+  "forbidden": "You do not have permission for this action.",
+  "notFound": "Item not found.",
+  "invalidCredentials": "Account or password did not match.",
+  "revisionConflict": "This item changed in another tab or device. Reload the latest version.",
+  "selfReview": "Reviewers cannot decide an item they annotated themselves.",
+  "passwordShort": "Password must be at least 15 characters.",
+  "passwordBreached": "This password appeared in a breach. Choose a different phrase.",
+  "passwordContainsName": "Password cannot include your username or Sorot.",
+  "brokenQuote": "Span quote does not match the text. Review manually without shifting offsets.",
+  "rateLimited": "Too many attempts. Wait a moment and try again.",
+  "unsupportedFile": "Unsupported file format."
+}

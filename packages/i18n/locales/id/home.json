@@ -1,0 +1,43 @@
+{
+  "title": "Beranda",
+  "annotatorHeading": "Tinggal {remaining} sampel lagi",
+  "annotatorSummary": "{project}. Kamu sudah mengerjakan {done} dari {total}.",
+  "annotatorCta": "Lanjut melabeli",
+  "reviewerHeading": "{waiting} sampel menunggu keputusanmu",
+  "reviewerSummary": "Annotator menjawab berbeda. Yang sudah sepakat tidak perlu kamu buka.",
+  "reviewerCta": "Mulai review",
+  "organizerHeading": "{total} sampel di project aktif",
+  "organizerSummary": "{approved} disetujui, {needsReview} menunggu review.",
+  "organizerCta": "Buka data",
+  "emptyTitle": "Belum ada project",
+  "emptyBody": "Buat project pertamamu dalam tiga langkah: Data, Tugas, Teman.",
+  "createProject": "Buat project baru",
+  "needsLook": "Perlu dilihat",
+  "wizard": {
+    "title": "Buat project baru",
+    "stepData": "Data",
+    "stepTask": "Tugas",
+    "stepTeam": "Teman",
+    "projectName": "Nama project",
+    "projectDesc": "Deskripsi singkat",
+    "sampleCount": "Tambahkan data contoh (10 baris)",
+    "orImportLater": "Kamu juga bisa impor file CSV, JSONL, atau Hugging Face di layar Data.",
+    "pickTemplate": "Pilih rancangan tugas",
+    "templateLocale": "Bahasa label project",
+    "templateLocaleHint": "Bahasa label dipilih sekali saat project dibuat lalu tetap.",
+    "perItem": "Annotator per sampel",
+    "blindMode": "Mode buta (sembunyikan jawaban orang lain)",
+    "yourName": "Namamu",
+    "teammateName": "Nama teman (opsional)",
+    "livePreview": "Pratinjau meja kerja",
+    "finish": "Buat project"
+  },
+  "items": {
+    "practice": "Latihan project ini",
+    "practiceDesc": "6 contoh dari aturan timmu, sekitar 4 menit",
+    "start": "Mulai",
+    "tour": "Kenali Sorot",
+    "tourDesc": "Satu putaran penuh, sekitar 3 menit",
+    "open": "Buka"
+  }
+}

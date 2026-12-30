@@ -1,0 +1,13 @@
+{
+  "forbidden": "Kamu tidak punya izin untuk aksi ini.",
+  "notFound": "Data tidak ditemukan.",
+  "invalidCredentials": "Akun atau password tidak cocok.",
+  "revisionConflict": "Data sudah berubah di tab atau perangkat lain. Muat ulang versi terbaru.",
+  "selfReview": "Reviewer tidak boleh memutuskan item yang ia anotasi sendiri.",
+  "passwordShort": "Password minimal 15 karakter.",
+  "passwordBreached": "Password ini pernah bocor. Pilih kalimat lain.",
+  "passwordContainsName": "Password tidak boleh memuat nama akun atau Sorot.",
+  "brokenQuote": "Kutipan sorotan tidak cocok dengan teks. Periksa manual tanpa digeser otomatis.",
+  "rateLimited": "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
+  "unsupportedFile": "Format file tidak didukung."
+}

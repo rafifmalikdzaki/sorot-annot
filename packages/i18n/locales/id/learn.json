@@ -1,0 +1,23 @@
+{
+  "title": "Belajar sambil mengerjakan",
+  "subtitle": "Semua latihan memakai data contoh. Project aslimu tidak berubah, dan kamu bisa berhenti kapan saja.",
+  "tabAnnotator": "Annotator",
+  "tabReviewer": "Reviewer",
+  "tabOrganizer": "Organizer",
+  "minutes": "{minutes} menit",
+  "completed": "Selesai",
+  "startLesson": "Mulai",
+  "repeatLesson": "Ulangi",
+  "helpSearchTitle": "Lupa caranya?",
+  "helpSearchPlaceholder": "Cari bantuan, misal: ragu, sorot, zoom, ekspor",
+  "tourTitle": "Kenali Sorot",
+  "tourSend": "Kirim jawaban",
+  "tourDone": "Selesai! Kamu sudah menjalankan satu putaran penuh.",
+  "tourGoPractice": "Lanjut ke latihan project",
+  "tourStepCounter": "Langkah {current} dari {total}",
+  "practiceTitle": "Latihan project",
+  "practicePassed": "Lulus! ({right}/{n})",
+  "practiceAgain": "Ulangi yang salah ({count} soal)",
+  "practiceGoing": "{right}/{n} benar. {left} soal lagi.",
+  "reportBadKey": "Laporkan kunci keliru"
+}

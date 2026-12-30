@@ -1,0 +1,23 @@
+{
+  "title": "Learn by doing",
+  "subtitle": "All practice uses sample data. Your real project stays unchanged, and you can stop anytime.",
+  "tabAnnotator": "Annotator",
+  "tabReviewer": "Reviewer",
+  "tabOrganizer": "Organizer",
+  "minutes": "{minutes} min",
+  "completed": "Done",
+  "startLesson": "Start",
+  "repeatLesson": "Repeat",
+  "helpSearchTitle": "Forgot how?",
+  "helpSearchPlaceholder": "Search help, e.g. unsure, highlight, zoom, export",
+  "tourTitle": "Get to know Sorot",
+  "tourSend": "Send answer",
+  "tourDone": "Done! You completed one full annotation round.",
+  "tourGoPractice": "Go to project practice",
+  "tourStepCounter": "Step {current} of {total}",
+  "practiceTitle": "Project practice",
+  "practicePassed": "Passed! ({right}/{n})",
+  "practiceAgain": "Retry wrong items ({count})",
+  "practiceGoing": "{right}/{n} right. {left} more to go.",
+  "reportBadKey": "Report bad key"
+}

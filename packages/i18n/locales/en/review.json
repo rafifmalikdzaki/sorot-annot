@@ -1,0 +1,32 @@
+{
+  "title": "Review",
+  "queueEmpty": "No items waiting for review.",
+  "inkLegendAgree": "Agreed (dense)",
+  "inkLegendLabel": "Label conflict (stripe + wave)",
+  "inkLegendBoundary": "Boundary conflict (dashed)",
+  "inkLegendPartial": "Partial highlight",
+  "selfReviewBlocked": "You cannot decide an item you annotated yourself.",
+  "decideApprove": "Approve",
+  "decideRevision": "Request revision",
+  "decisionReason": "Decision reason",
+  "comments": "Comments",
+  "commentPlaceholder": "Write a question, rationale, or rule proposal…",
+  "commentKind": {
+    "tanya": "Question",
+    "alasan": "Reason",
+    "usul_aturan": "Rule proposal"
+  },
+  "turnIntoRule": "Turn into rule",
+  "ruleAdded": "Added to guideline draft.",
+  "history": "Revision history",
+  "freeTextTitle": "Free-text review (no Kappa)",
+  "checklist": {
+    "visible": "Everything matches source",
+    "important": "Key details included",
+    "clear": "Clear phrasing"
+  },
+  "useVersion": "Use this version",
+  "returnWithChecks": "Return with notes",
+  "diffChar": "Character diff",
+  "diffWord": "Word diff"
+}

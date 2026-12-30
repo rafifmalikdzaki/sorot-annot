@@ -1,0 +1,15 @@
+{
+  "menuLabel": "Main menu",
+  "home": "Home",
+  "data": "Data",
+  "label": "Label",
+  "review": "Review",
+  "results": "Results",
+  "settings": "Settings",
+  "learn": "Learn",
+  "account": "My account",
+  "viewAs": "View as",
+  "menuRoleNote": "The menu follows your role. Places you cannot open are hidden.",
+  "openMenu": "Open menu",
+  "closeMenu": "Close menu"
+}

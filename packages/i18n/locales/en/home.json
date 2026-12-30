@@ -1,0 +1,43 @@
+{
+  "title": "Home",
+  "annotatorHeading": "{remaining} items left",
+  "annotatorSummary": "{project}. You finished {done} of {total}.",
+  "annotatorCta": "Continue labeling",
+  "reviewerHeading": "{waiting} items waiting for review",
+  "reviewerSummary": "Annotators disagreed. Agreed items stay out of your queue.",
+  "reviewerCta": "Start review",
+  "organizerHeading": "{total} items in active project",
+  "organizerSummary": "{approved} approved, {needsReview} need review.",
+  "organizerCta": "Open data",
+  "emptyTitle": "No project yet",
+  "emptyBody": "Create your first project in three steps: Data, Task, Team.",
+  "createProject": "Create project",
+  "needsLook": "Needs a look",
+  "wizard": {
+    "title": "Create a new project",
+    "stepData": "Data",
+    "stepTask": "Task",
+    "stepTeam": "Team",
+    "projectName": "Project name",
+    "projectDesc": "Short description",
+    "sampleCount": "Load sample dataset (10 rows)",
+    "orImportLater": "You can also import CSV, JSONL, or Hugging Face data from the Data screen.",
+    "pickTemplate": "Choose task template",
+    "templateLocale": "Project label language",
+    "templateLocaleHint": "Label language is locked once the project is created.",
+    "perItem": "Annotators per item",
+    "blindMode": "Blind mode (hide others' answers)",
+    "yourName": "Your name",
+    "teammateName": "Teammate name (optional)",
+    "livePreview": "Workbench preview",
+    "finish": "Create project"
+  },
+  "items": {
+    "practice": "Project practice",
+    "practiceDesc": "6 examples from your team rules, about 4 minutes",
+    "start": "Start",
+    "tour": "Get to know Sorot",
+    "tourDesc": "One full round, about 3 minutes",
+    "open": "Open"
+  }
+}

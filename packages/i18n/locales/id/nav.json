@@ -1,0 +1,15 @@
+{
+  "menuLabel": "Menu utama",
+  "home": "Beranda",
+  "data": "Data",
+  "label": "Label",
+  "review": "Review",
+  "results": "Hasil",
+  "settings": "Pengaturan",
+  "learn": "Belajar",
+  "account": "Akunku",
+  "viewAs": "Lihat sebagai",
+  "menuRoleNote": "Menu di kiri ikut peran. Yang tidak boleh dibuka tidak ditampilkan.",
+  "openMenu": "Buka menu",
+  "closeMenu": "Tutup menu"
+}
