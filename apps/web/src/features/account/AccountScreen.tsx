@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../app/store";
 import { Card } from "../../ui/primitives";
+import { LoginScreen } from "../auth/LoginAndActivity";
 
 export function AccountScreen() {
   const { t } = useTranslation();
@@ -24,6 +25,7 @@ export function AccountScreen() {
         <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("auth:activityLog")}</h2>
         <p style={{ fontSize: "13px" }}>{t("auth:whatIsLogged")}</p>
       </Card>
+      {store.capabilities.auth && <LoginScreen />}
     </div>
   );
 }
