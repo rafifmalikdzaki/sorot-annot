@@ -103,7 +103,7 @@ const INSTALL_SNIPPETS: Record<string, string> = {
   browser: isEn
     ? "# No installation required — opens offline in your browser (IndexedDB):\n# Click \"Try without an account\" above, or run locally:\npnpm --filter @sorot/web preview"
     : "# Tanpa instalasi — jalan penuh di browser (IndexedDB):\n# Klik \"Coba tanpa akun\" di atas, atau jalankan lokal:\npnpm --filter @sorot/web preview",
-  cli: "git clone https://github.com/dzakirm/sorot-annot.git\ncd sorot-annot\n./scripts/install.sh\nsorot start",
+  cli: "git clone https://github.com/rafifmalikdzaki/sorot-annot.git\ncd sorot-annot\n./scripts/install.sh\nsorot start",
   docker: "docker build -f deploy/Dockerfile -t sorot .\ndocker run -p 3000:3000 -v sorot-data:/data sorot",
   python: "pip install -e clients/python\nexport SOROT_TOKEN=\"sorot_...\"\npython -c \"import sorot; print(sorot.Client('http://127.0.0.1:3000'))\""
 };

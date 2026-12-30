@@ -13,6 +13,7 @@
     <img src="https://img.shields.io/badge/DB-SQLite_%7C_Postgres-FF9DB8?style=flat-square" alt="SQLite & Postgres" />
   </p>
   <p>
+    <a href="https://rafifmalikdzaki.github.io/sorot-annot/"><strong>Live Demo (github.io)</strong></a> ·
     <a href="#features">Features</a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#docker--deployment">Docker &amp; Deploy</a> ·
@@ -60,17 +61,17 @@
 ## Quick Start
 
 ### 1. Browser-Only (No Server, No Account)
-Deploy `dist-pages/` to GitHub Pages (automated via `.github/workflows/pages.yml`) or run locally:
+Deploy `dist-pages/` to GitHub Pages (automated on push to `main` via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) — enable **Settings → Pages → Source: GitHub Actions**) or build locally:
 ```bash
 pnpm install
 pnpm build:pages
 ```
-Open `/app/` directly in any modern browser. All data stays locally in IndexedDB and exports/merges via lossless `.sorot.json`.
+Your `github.io` site publishes the Indonesian landing page at `/`, English at `/en/`, and the live offline browser-only Sorot app at `/app/` (no server or account required; data stays in IndexedDB and exports/merges via lossless `.sorot.json`).
 
 ### 2. Local / Lab Server (One Command, Zero Config)
 Requires **Node.js >= 22.13**.
 ```bash
-git clone https://github.com/dzakirm/sorot-annot.git
+git clone https://github.com/rafifmalikdzaki/sorot-annot.git
 cd sorot-annot
 ./scripts/install.sh
 sorot start
@@ -176,7 +177,7 @@ Layer boundaries are enforced by `scripts/check-boundaries.mjs` (`packages/core`
 | `packages/quality` | Practice grading, hidden test-question planting (`plant`/`forBrowser`), Wilson CI, Naive Bayes ordering, `agreementSet` |
 | `packages/metrics` | Agreement metrics (verified within `1e-6` against golden fixtures) + zero-`eval` LoD/LaTeX AST interpreter |
 | `packages/i18n` | 11 bilingual namespaces (`id` / `en`) + key/placeholder parity test + `Intl` formatters |
-| `packages/sources` / `destinations` | Local + Hugging Face streaming (`/rows` → Parquet Range → proxy → `sorot-pack`) & HF PKCE / Drive / Zenodo |
+| `packages/sources` / `destinations` | Local + Hugging Face streaming (`/rows` w/ automatic `/splits` config discovery + optional in-memory token → Parquet Range → proxy → `sorot-pack`) & HF PKCE / Drive / Zenodo |
 | `packages/store-*` | Shared `@sorot/store-contract` passing on both `@sorot/store-browser` (Dexie) and `@sorot/store-server` (HTTP) |
 | `apps/web` | React 19 + Vite 8 + Tailwind 4 app (auto-switches between Server Mode and Offline IndexedDB Mode) |
 | `apps/server` | Hono 5 server (`node:sqlite` + `pg`), append-only triggers, auth/TOTP/invites, hash-chained audit log, SSRF-safe webhooks, disk/S3 files, CLI |
