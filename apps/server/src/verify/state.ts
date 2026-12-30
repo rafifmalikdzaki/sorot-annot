@@ -9,9 +9,11 @@ export type VerifyState = "open" | "decision" | "verified";
  * - decision: someone changed or flagged it, or answers differ. verified: enough people signed off.
  *   A shared row can be verified before its extra answers arrive; a later one that differs brings it back to decision.
  */
-export function stateCte(projectId: string, minReviewers: number, itemId?: string): { sql: string; params: SqlParam[] } {
-  const only = itemId ? " AND {c} = ?" : "";
-  const p: SqlParam[] = itemId ? [projectId, itemId] : [projectId];
+export function stateCte(projectId: string, minReviewers: number, itemIds?: readonly string[]): { sql: string; params: SqlParam[] } {
+  const only = itemIds ? ` AND {c} IN (${itemIds.map(() => "?").join(", ")})` : "";
+  const p: SqlParam[] = [projectId, ...(itemIds ?? [])];
+  // Without given rows, only rows someone has worked on are listed; every other row is open.
+  const from = itemIds ? "items i" : "(SELECT item_id FROM agg UNION SELECT item_id FROM last_dec) x JOIN items i ON i.id = x.item_id";
   return {
     sql: `last_dec AS (
       SELECT d.item_id, d.action, d.created_at FROM decisions d
@@ -36,7 +38,7 @@ export function stateCte(projectId: string, minReviewers: number, itemId?: strin
         WHEN a.n < i.slots AND a.dirty > 0 AND a.answers < 2 THEN 'open'
         WHEN a.dirty > 0 OR a.answers > 1 THEN 'decision'
         ELSE 'verified' END AS state
-      FROM items i LEFT JOIN agg a ON a.item_id = i.id LEFT JOIN last_dec d ON d.item_id = i.id
+      FROM ${from} LEFT JOIN agg a ON a.item_id = i.id LEFT JOIN last_dec d ON d.item_id = i.id
       WHERE i.project_id = ?${only.replace("{c}", "i.id")}
     )`,
     params: [...p, ...p, minReviewers, ...p]

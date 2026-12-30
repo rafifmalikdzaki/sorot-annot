@@ -109,6 +109,40 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect(text).toContain("pesanan ZX-1000 belum tiba, kata [PERSON]");
   });
 
+  it("shows results as they come in, but hides a row's answers from anyone who still has to check it", async () => {
+    await setup(1, 1);
+    const [mine] = await next(ani);
+    await submit(ani, mine, { sentenceOk: false, comment: "aneh" });
+    const boss = await srv.member(pid, "organizer", "boss");
+    const feed = async (u: TestUser, q = "") => (await u.call("GET", `${base}/feed${q}`)).body.events as any[];
+    expect((await feed(admin))[0]).toMatchObject({ kind: "check", what: "flagged", comment: "aneh" });
+    expect(await feed(admin, "?what=clean")).toEqual([]);
+    expect((await ani.call("GET", `${base}/feed`)).status).toBe(403);
+    await next(boss);
+    expect((await feed(boss))[0]).toMatchObject({ what: "hidden", comment: "" });
+    expect((await boss.call("GET", `${base}/items/${mine.item.id}`)).body).toMatchObject({ blind: true, answers: [] });
+    expect((await admin.call("GET", `${base}/items/${mine.item.id}`)).body).toMatchObject({ blind: false, answers: [{ answer: { comment: "aneh" } }] });
+    const team = (await summary()).team;
+    expect(team.people.find((p: any) => p.done === 1)).toMatchObject({ clean: 0, waiting: 0 });
+    expect(team.hours.reduce((n: number, h: any) => n + h.n, 0)).toBe(1);
+    expect((await ani.call("GET", `${base}/summary`)).body.team).toBeNull();
+  });
+
+  it("pages through rows and filters by part, label, status and text", async () => {
+    const splits = [{ split: "test", rows: rows(0, 60) }, { split: "train", rows: rows(60, 10) }];
+    pid = (await importPii(srv.db, splits, { ...opts, overlap: 0 })).projectId;
+    const get = async (q: string) => (await admin.call("GET", `/api/verify/${pid}/items${q}`)).body;
+    expect(await get("?page=2")).toMatchObject({ total: 70, pages: 2 });
+    expect((await get("?page=2")).items[0].number).toBe(51);
+    expect(await get("?split=train")).toMatchObject({ total: 10, items: { length: 10 } });
+    expect((await get("?label=PERSON&state=open")).total).toBe(70);
+    expect((await get("?label=PERS_N")).total).toBe(0);
+    expect((await get("?state=verified")).total).toBe(0);
+    expect((await get("?q=zx-1003")).items.map((i: any) => i.externalId)).toEqual(["rec3"]);
+    const counts = (await admin.call("GET", `/api/verify/${pid}/label-counts`)).body.labels;
+    expect(counts).toEqual([{ label: "ORDER_ID", n: 70 }, { label: "PERSON", n: 70 }]);
+  });
+
   it("lets organizers set how many people must sign off", async () => {
     await setup(0, 2);
     const [task] = await next(ani);

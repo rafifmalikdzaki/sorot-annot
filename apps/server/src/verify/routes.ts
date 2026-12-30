@@ -25,7 +25,7 @@ import {
 } from "@sorot/core";
 import { appendActivityTx } from "../audit.js";
 import type { UserRecord } from "../auth/service.js";
-import type { AsyncTxQuery, DbPort } from "../db/port.js";
+import type { AsyncTxQuery, DbPort, SqlParam } from "../db/port.js";
 import { stateCte, type VerifyState } from "./state.js";
 
 function pageStart(after: string | undefined): number {
@@ -39,6 +39,8 @@ const PAGE = 50;
 const DECISION_PAGE = 10;
 const EXPORT_PAGE = 500;
 /** Below this many double-checked rows an agreement score is too noisy to report. */
+const FEED_PAGE = 30;
+const EXCERPT = 280;
 const MIN_PAIRS = 20;
 
 type Row = { data_json: string };
@@ -99,12 +101,22 @@ function* nextTimestamp(q: AsyncTxQuery, itemId: string): Generator<Promise<unkn
 }
 
 function* itemState(q: AsyncTxQuery, projectId: string, minReviewers: number, itemId: string): Generator<Promise<unknown>, VerifyState, unknown> {
-  const cte = stateCte(projectId, minReviewers, itemId);
+  const cte = stateCte(projectId, minReviewers, [itemId]);
   const row = (yield q.get<{ state: VerifyState }>(`WITH ${cte.sql} SELECT state FROM state`, cte.params)) as
     | { state: VerifyState }
     | undefined;
   if (!row) throw new ApiError(404, "not_found");
   return row.state;
+}
+
+/** The start of a long row, with the marks that fit in it. */
+function excerpt(item: Item, entities: readonly PiiEntity[]) {
+  const chars = Array.from(String(item.content.text ?? ""));
+  return {
+    text: chars.slice(0, EXCERPT).join(""),
+    cut: chars.length > EXCERPT,
+    entities: entities.filter((e) => e.end <= EXCERPT).map(({ start, end, label, text, action }) => ({ start, end, label, text, action }))
+  };
 }
 
 export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): void {
@@ -153,37 +165,236 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
 
   const canManage = (ctx: Entered) => ctx.actor.role === "admin" || ctx.actor.role === "organizer";
 
+  // People who ask at the same moment share one answer instead of queueing for the database.
+  const running = new Map<string, Promise<unknown>>();
+  function shared<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const known = running.get(key) as Promise<T> | undefined;
+    if (known) return known;
+    const result = work().finally(() => running.delete(key));
+    running.set(key, result);
+    return result;
+  }
+
+  interface Split {
+    name: string;
+    count: number;
+    from: number;
+    to: number;
+  }
+  // Rows never change after an import, so facts about all of them are worked out once per import, not on every visit.
+  const perImport = new Map<string, Promise<unknown>>();
+  async function oncePerImport<T>(projectId: string, what: string, work: () => Promise<T>): Promise<T> {
+    const last = await db.get<{ last: number | null }>("SELECT MAX(position) AS last FROM items WHERE project_id = ?", [projectId]);
+    const key = `${projectId}:${what}:${last?.last ?? -1}`;
+    const known = perImport.get(key) as Promise<T> | undefined;
+    if (known) return known;
+    const result = work();
+    perImport.set(key, result);
+    result.catch(() => perImport.delete(key));
+    return result;
+  }
+  const splitsOf = (projectId: string) =>
+    oncePerImport(projectId, "splits", async () => {
+      const rows = await db.all<Split>(
+        `SELECT name, COUNT(*) AS count, MIN(position) AS "from", MAX(position) AS "to" FROM (
+           SELECT position, CASE WHEN data_json LIKE '%"batch":"test"%' THEN 'test' ELSE 'train' END AS name FROM items WHERE project_id = ?
+         ) x GROUP BY name ORDER BY MIN(position)`,
+        [projectId]
+      );
+      return rows.map((r) => ({ name: r.name, count: Number(r.count), from: Number(r.from), to: Number(r.to) }));
+    });
+  /** Splits are imported one after the other, so a range of positions finds one without reading each row. */
+  function inSplit(split: Split | undefined): { sql: string; params: SqlParam[] } {
+    if (!split) return { sql: "1 = 0", params: [] };
+    if (split.to - split.from + 1 === split.count) return { sql: "i.position BETWEEN ? AND ?", params: [split.from, split.to] };
+    return { sql: `i.data_json ${split.name === "test" ? "" : "NOT "}LIKE '%"batch":"test"%'`, params: [] };
+  }
+
   route("get", "/summary", "annotation.read_own", async (c, ctx) => {
     const cte = stateCte(ctx.projectId, ctx.minReviewers);
-    const states = await db.all<{ state: VerifyState; split: string | null; n: number }>(
-      `WITH ${cte.sql} SELECT s.state, i.batch_name AS split, COUNT(*) AS n FROM state s
-       JOIN (SELECT id, CASE WHEN data_json LIKE '%"batch":"test"%' THEN 'test' ELSE 'train' END AS batch_name FROM items WHERE project_id = ?) i
-         ON i.id = s.item_id GROUP BY s.state, i.batch_name`,
-      [...cte.params, ctx.projectId]
+    const splits = await splitsOf(ctx.projectId);
+    const testSplit = splits.find((x) => x.name === "test");
+    const test = inSplit(testSplit);
+    // One pass over the answers gives both the row states and what each person did.
+    type Tally = { kind: string; key: string; outcome: string | null; n: number; test: number | null; last: string | null };
+    const tally = await shared(`${ctx.projectId}:${ctx.minReviewers}`, () =>
+      db.all<Tally>(
+        `WITH ${cte.sql}
+         SELECT 'state' AS kind, s.state AS key, NULL AS outcome, COUNT(*) AS n, SUM(CASE WHEN ${test.sql} THEN 1 ELSE 0 END) AS test, NULL AS last
+         FROM state s JOIN items i ON i.id = s.item_id GROUP BY s.state
+         UNION ALL SELECT 'person', actor_id, outcome, COUNT(*), NULL, MAX(created_at) FROM fresh GROUP BY actor_id, outcome`,
+        [...cte.params, ...test.params]
+      )
     );
-    const people = await db.all<{ id: string; name: string; n: number }>(
-      `SELECT r.actor_id AS id, COALESCE(u.username, r.actor_id) AS name, COUNT(DISTINCT r.item_id) AS n
-       FROM annotation_revisions r LEFT JOIN users u ON u.id = r.actor_id
-       WHERE r.project_id = ? AND r.submitted = 1 GROUP BY r.actor_id, u.username ORDER BY n DESC`,
-      [ctx.projectId]
+    const states = tally.filter((x) => x.kind === "state").map((x) => ({ state: x.key, n: x.n, test: x.test }));
+    const answered = tally.filter((x) => x.kind === "person").map((x) => ({ id: x.key, outcome: x.outcome, n: x.n, last: x.last ?? "" }));
+    const count = (state: VerifyState, key: "n" | "test" = "n") => Number(states.find((x) => x.state === state)?.[key] ?? 0);
+    const total = splits.reduce((sum, x) => sum + x.count, 0);
+    const mine = await db.get<{ n: number }>(
+      "SELECT COUNT(DISTINCT item_id) AS n FROM annotation_revisions WHERE project_id = ? AND actor_id = ? AND submitted = 1",
+      [ctx.projectId, ctx.actor.id]
     );
-    const names = await memberNames(db);
-    const counts = { open: 0, decision: 0, verified: 0 };
-    const test = { total: 0, verified: 0 };
-    for (const s of states) {
-      counts[s.state] += Number(s.n);
-      if (s.split === "test") {
-        test.total += Number(s.n);
-        if (s.state === "verified") test.verified += Number(s.n);
-      }
-    }
     return c.json({
       minReviewers: ctx.minReviewers,
-      total: counts.open + counts.decision + counts.verified,
-      ...counts,
-      test,
-      mine: Number(people.find((p) => p.id === ctx.actor.id)?.n ?? 0),
-      people: canManage(ctx) ? people.map((p) => ({ id: p.id, name: names.get(p.id) ?? p.name, n: Number(p.n) })) : []
+      total,
+      decision: count("decision"),
+      verified: count("verified"),
+      open: total - count("decision") - count("verified"),
+      test: { total: testSplit?.count ?? 0, verified: count("verified", "test") },
+      mine: Number(mine?.n ?? 0),
+      team: canManage(ctx) ? await teamProgress(ctx, answered) : null
+    });
+  });
+
+  const CHART_DAYS = 14;
+  async function teamProgress(ctx: Entered, answered: Array<{ id: string; outcome: string | null; n: number; last: string }>) {
+    const held = await db.all<{ id: string; n: number }>(
+      "SELECT annotator_id AS id, COUNT(*) AS n FROM assignments WHERE project_id = ? GROUP BY annotator_id",
+      [ctx.projectId]
+    );
+    const since = new Date(Date.now() - CHART_DAYS * 86_400_000).toISOString();
+    // By hour in UTC, so each viewer's browser can group them into its own days.
+    const hours = await db.all<{ hour: string; n: number }>(
+      `SELECT SUBSTR(created_at, 1, 13) AS hour, COUNT(DISTINCT item_id) AS n FROM annotation_revisions
+       WHERE project_id = ? AND submitted = 1 AND created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY 1`,
+      [ctx.projectId, since]
+    );
+    const names = await memberNames(db);
+    const ids = [...new Set([...held.map((h) => h.id), ...answered.map((x) => x.id)])];
+    const people = ids.map((id) => {
+      const own = answered.filter((x) => x.id === id);
+      const done = own.reduce((sum, x) => sum + Number(x.n), 0);
+      return {
+        id,
+        name: names.get(id) ?? id,
+        done,
+        clean: own.reduce((sum, x) => sum + (x.outcome === "clean" ? Number(x.n) : 0), 0),
+        waiting: Math.max(0, Number(held.find((h) => h.id === id)?.n ?? 0) - done),
+        last: own.map((x) => x.last).sort().at(-1) ?? null
+      };
+    });
+    return {
+      people: people.sort((x, y) => y.done - x.done),
+      hours: hours.map((h) => ({ hour: `${h.hour}:00:00.000Z`, n: Number(h.n) }))
+    };
+  }
+
+  /** How many rows carry each label in the dataset itself. */
+  route("get", "/label-counts", "project.manage", async (c, ctx) => {
+    const rows = await oncePerImport(ctx.projectId, "labels", () =>
+      db.all<{ label: string; n: number }>(
+        db.dialect === "postgres"
+          ? `SELECT e->>'label' AS label, COUNT(DISTINCT i.id) AS n FROM items i,
+               json_array_elements(i.data_json::json #> '{content,entities}') e WHERE i.project_id = ? GROUP BY 1 ORDER BY 2 DESC, 1`
+          : `SELECT json_extract(e.value, '$.label') AS label, COUNT(DISTINCT i.id) AS n FROM items i,
+               json_each(i.data_json, '$.content.entities') e WHERE i.project_id = ? GROUP BY 1 ORDER BY 2 DESC, 1`,
+        [ctx.projectId]
+      )
+    );
+    return c.json({ labels: rows.map((r) => ({ label: r.label, n: Number(r.n) })) });
+  });
+
+  /** Rows I was given and have not answered yet: others' answers to them stay hidden from me. */
+  async function stillBlind(ctx: Entered, itemIds: string[]): Promise<Set<string>> {
+    if (itemIds.length === 0) return new Set();
+    const rows = await db.all<{ item_id: string }>(
+      `SELECT a.item_id FROM assignments a WHERE a.annotator_id = ? AND a.item_id IN (${itemIds.map(() => "?").join(", ")})
+         AND NOT EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = a.item_id AND r.actor_id = a.annotator_id AND r.submitted = 1)`,
+      [ctx.actor.id, ...itemIds]
+    );
+    return new Set(rows.map((r) => r.item_id));
+  }
+
+  /** Checks and decisions as they come in, newest first. */
+  route("get", "/feed", "project.manage", async (c, ctx) => {
+    const who = c.req.query("who") ?? "";
+    const what = c.req.query("what") ?? "";
+    const [beforeAt = "", beforeId = ""] = (c.req.query("before") ?? "").split("|");
+    const kinds: Record<string, string> = {
+      clean: "x.what = 'clean'",
+      changed: "x.what IN ('changed', 'flagged')",
+      decision: "x.kind = 'decision'"
+    };
+    const events = await db.all<{ id: string; item_id: string; actor_id: string; created_at: string; what: string; kind: string }>(
+      `SELECT x.* FROM (
+         SELECT id, item_id, actor_id, created_at, outcome AS what, 'check' AS kind FROM annotation_revisions WHERE project_id = ? AND submitted = 1
+         UNION ALL SELECT id, item_id, reviewer_id, created_at, action, 'decision' FROM decisions WHERE project_id = ?
+       ) x WHERE ${Object.hasOwn(kinds, what) ? kinds[what] : "1 = 1"} ${who ? "AND x.actor_id = ?" : ""}
+         ${beforeAt ? "AND (x.created_at, x.id) < (?, ?)" : ""}
+       ORDER BY x.created_at DESC, x.id DESC LIMIT ${FEED_PAGE}`,
+      [ctx.projectId, ctx.projectId, ...(who ? [who] : []), ...(beforeAt ? [beforeAt, beforeId] : [])]
+    );
+    const itemIds = [...new Set(events.map((e) => e.item_id))];
+    const marks = itemIds.map(() => "?").join(", ");
+    const revisionIds = events.filter((e) => e.kind === "check").map((e) => e.id);
+    const items = itemIds.length ? await db.all<Row>(`SELECT data_json FROM items WHERE id IN (${marks})`, itemIds) : [];
+    const revisions = revisionIds.length
+      ? await db.all<Row>(`SELECT data_json FROM annotation_revisions WHERE id IN (${revisionIds.map(() => "?").join(", ")})`, revisionIds)
+      : [];
+    const itemOf = new Map(items.map((r) => parse<Item>(r)).map((i) => [i.id, i]));
+    const answerOf = new Map(revisions.map((r) => parse<AnnotationRevision>(r)).map((r) => [r.id, fromPiiPayload(r.payload)]));
+    const names = await memberNames(db);
+    const blind = await stillBlind(ctx, itemIds);
+    const last = events.at(-1);
+    return c.json({
+      events: events.map((e) => {
+        const item = itemOf.get(e.item_id)!;
+        const hidden = blind.has(e.item_id);
+        const answer = answerOf.get(e.id);
+        return {
+          id: e.id,
+          itemId: e.item_id,
+          who: names.get(e.actor_id) ?? e.actor_id,
+          at: e.created_at,
+          kind: e.kind,
+          what: hidden ? "hidden" : e.what,
+          comment: hidden ? "" : (answer?.comment ?? ""),
+          ...excerpt(item, hidden || !answer ? originalEntities(item) : answer.entities)
+        };
+      }),
+      next: events.length === FEED_PAGE && last ? `${last.created_at}|${last.id}` : null
+    });
+  });
+
+  /** Everything known about one row. */
+  route("get", "/items/:iid", "project.manage", async (c, ctx) => {
+    const itemId = c.req.param("iid") ?? "";
+    const row = await db.get<Row>("SELECT data_json FROM items WHERE id = ? AND project_id = ?", [itemId, ctx.projectId]);
+    if (!row) throw new ApiError(404, "not_found");
+    const item = parse<Item>(row);
+    const cte = stateCte(ctx.projectId, ctx.minReviewers, [itemId]);
+    const state = await db.get<{ state: VerifyState }>(`WITH ${cte.sql} SELECT state FROM state`, cte.params);
+    const blind = (await stillBlind(ctx, [itemId])).size > 0;
+    const revisions = blind
+      ? []
+      : await db.all<Row>("SELECT data_json FROM annotation_revisions WHERE item_id = ? AND submitted = 1 ORDER BY created_at, id", [itemId]);
+    const decisions = blind ? [] : await db.all<Row>("SELECT data_json FROM decisions WHERE item_id = ? ORDER BY created_at, id", [itemId]);
+    const names = await memberNames(db);
+    const latest = new Map(revisions.map((r) => parse<AnnotationRevision>(r)).map((r) => [r.actorId, r]));
+    const decision = decisions.map((d) => parse<Decision>(d)).at(-1);
+    return c.json({
+      id: item.id,
+      externalId: item.externalId,
+      split: item.batch,
+      text: String(item.content.text ?? ""),
+      original: originalEntities(item).map(({ start, end, label, text, action }) => ({ start, end, label, text, action })),
+      state: state?.state ?? "open",
+      blind,
+      answers: [...latest.values()].map((r) => ({
+        id: r.id,
+        who: names.get(r.actorId) ?? r.actorId,
+        at: r.createdAt,
+        answer: fromPiiPayload(r.payload)
+      })),
+      decision: decision
+        ? {
+            who: names.get(decision.reviewerId) ?? decision.reviewerId,
+            at: decision.createdAt,
+            action: decision.action,
+            reason: decision.reason ?? "",
+            answer: decision.payload ? fromPiiPayload(decision.payload) : null
+          }
+        : null
     });
   });
 
@@ -311,11 +522,13 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
 
   // Every row I was given, oldest batch first, so I can move back and forth and correct a slip until someone approves it.
   route("get", "/rows", "annotation.submit", async (c, ctx) => {
-    const rows = await db.all<Row & { id: string; position: number; done: number }>(
+    const rows = await db.all<Row & { id: string; position: number; done: number; outcome: string | null }>(
       `SELECT i.id, i.position, a.data_json, CASE WHEN EXISTS (
          SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.actor_id = ? AND r.submitted = 1
            AND r.created_at > COALESCE((SELECT MAX(d.created_at) FROM decisions d
-             WHERE d.item_id = i.id AND d.action = 'request_revision'), '')) THEN 1 ELSE 0 END AS done
+             WHERE d.item_id = i.id AND d.action = 'request_revision'), '')) THEN 1 ELSE 0 END AS done,
+         (SELECT r.outcome FROM annotation_revisions r WHERE r.item_id = i.id AND r.actor_id = a.annotator_id AND r.submitted = 1
+          ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS outcome
        FROM assignments a JOIN items i ON i.id = a.item_id
        WHERE a.project_id = ? AND a.annotator_id = ?
          AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = i.id AND d.action = 'approve')`,
@@ -323,10 +536,10 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     );
     // A batch shares one timestamp.
     const given = rows
-      .map((r) => ({ id: r.id, done: Number(r.done) === 1, position: Number(r.position), at: parse<{ createdAt: string }>(r).createdAt }))
+      .map((r) => ({ id: r.id, done: Number(r.done) === 1, clean: r.outcome === "clean", position: Number(r.position), at: parse<{ createdAt: string }>(r).createdAt }))
       .sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.position - y.position));
     const newest = given.at(-1)?.at;
-    return c.json({ rows: given.map(({ id, done, at }) => ({ id, done, latest: at === newest })) });
+    return c.json({ rows: given.map(({ id, done, clean, at }) => ({ id, done, clean, latest: at === newest })) });
   });
 
   route("get", "/tasks", "annotation.submit", async (c, ctx) => {
@@ -421,21 +634,19 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
        ORDER BY s.position LIMIT ${DECISION_PAGE}`,
       [...cte.params, after, ctx.actor.id]
     );
-    const tasks = [];
-    for (const row of rows) {
-      const one = stateCte(ctx.projectId, ctx.minReviewers, row.id);
-      const answers = await db.all<Row>(
-        `WITH ${one.sql} SELECT r.data_json FROM fresh f JOIN annotation_revisions r ON r.id = f.id ORDER BY r.created_at`,
-        one.params
+    const answers = new Map<string, AnnotationRevision[]>();
+    if (rows.length > 0) {
+      const some = stateCte(ctx.projectId, ctx.minReviewers, rows.map((r) => r.id));
+      const found = await db.all<Row>(
+        `WITH ${some.sql} SELECT r.data_json FROM fresh f JOIN annotation_revisions r ON r.id = f.id ORDER BY r.created_at, r.id`,
+        some.params
       );
-      tasks.push({
-        item: parse<Item>(row),
-        answers: answers.map((a, i) => {
-          const rev = parse<AnnotationRevision>(a);
-          return { id: rev.id, name: `R${i + 1}`, answer: fromPiiPayload(rev.payload) };
-        })
-      });
+      for (const rev of found.map((r) => parse<AnnotationRevision>(r))) answers.set(rev.itemId, [...(answers.get(rev.itemId) ?? []), rev]);
     }
+    const tasks = rows.map((row) => ({
+      item: parse<Item>(row),
+      answers: (answers.get(row.id) ?? []).map((rev, i) => ({ id: rev.id, name: `R${i + 1}`, answer: fromPiiPayload(rev.payload) }))
+    }));
     return c.json({ tasks, next: rows.length === DECISION_PAGE ? Number(rows.at(-1)!.position) : null });
   });
 
@@ -463,7 +674,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       const own = (yield q.get("SELECT id FROM annotation_revisions WHERE item_id = ? AND actor_id = ? LIMIT 1", [itemId, ctx.actor.id])) as unknown;
       if (own) throw new ApiError(403, "self_review");
       if ((yield* itemState(q, ctx.projectId, ctx.minReviewers, itemId)) !== "decision") throw new ApiError(409, "already_decided");
-      const cte = stateCte(ctx.projectId, ctx.minReviewers, itemId);
+      const cte = stateCte(ctx.projectId, ctx.minReviewers, [itemId]);
       const current = (yield q.all<{ id: string }>(`WITH ${cte.sql} SELECT id FROM fresh`, cte.params)) as Array<{ id: string }>;
       const seen = new Set(body.basedOn ?? []);
       if (seen.size !== current.length || current.some((r) => !seen.has(r.id))) throw new ApiError(409, "changed_elsewhere");
@@ -490,23 +701,73 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     return c.json({ ok: true });
   });
 
+  // One numbered page of rows, with how many match in total.
   route("get", "/items", "project.manage", async (c, ctx) => {
-    const after = pageStart(c.req.query("after"));
+    const page = Math.max(1, Math.min(1_000_000, Math.trunc(Number(c.req.query("page") ?? 1)) || 1));
     const state = c.req.query("state") ?? "";
+    const label = c.req.query("label") ?? "";
+    const split = c.req.query("split") ?? "";
     const search = (c.req.query("q") ?? "").trim().toLowerCase();
+    const splits = await splitsOf(ctx.projectId);
+    const where: string[] = ["i.project_id = ?"];
+    const params: SqlParam[] = [ctx.projectId];
+    const like = (text: string) => `%${text.replace(/[!%_]/g, "!$&")}%`;
+    if (split) {
+      const range = inSplit(splits.find((x) => x.name === split));
+      where.push(range.sql);
+      params.push(...range.params);
+    }
+    if (label) {
+      where.push("i.data_json LIKE ? ESCAPE '!'");
+      params.push(like(`"label":${JSON.stringify(label)}`));
+    }
+    if (search) {
+      where.push("LOWER(i.data_json) LIKE ? ESCAPE '!'");
+      params.push(like(search));
+    }
+    if (state) {
+      where.push("COALESCE(s.state, 'open') = ?");
+      params.push(state);
+    }
     const cte = stateCte(ctx.projectId, ctx.minReviewers);
-    const rows = await db.all<Row & { state: VerifyState; position: number }>(
-      `WITH ${cte.sql} SELECT i.data_json, i.position, s.state FROM state s JOIN items i ON i.id = s.item_id
-       WHERE s.position > ? AND (? = '' OR s.state = ?) AND (? = '' OR LOWER(i.data_json) LIKE ? ESCAPE '!')
-       ORDER BY s.position LIMIT ${PAGE}`,
-      [...cte.params, after, state, state, search, `%${search.replace(/[!%_]/g, "!$&")}%`]
+    const from = state ? "items i LEFT JOIN state s ON s.item_id = i.id" : "items i";
+    const head = state ? `WITH ${cte.sql} ` : "";
+    const headParams = state ? cte.params : [];
+    const filtered = Boolean(state || label || search);
+    const total = filtered
+      ? Number((await db.get<{ n: number }>(`${head}SELECT COUNT(*) AS n FROM ${from} WHERE ${where.join(" AND ")}`, [...headParams, ...params]))?.n ?? 0)
+      : splits.filter((x) => !split || x.name === split).reduce((sum, x) => sum + x.count, 0);
+    const rows = await db.all<Row & { id: string; position: number }>(
+      `${head}SELECT i.id, i.position, i.data_json FROM ${from} WHERE ${where.join(" AND ")}
+       ORDER BY i.position LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
+      [...headParams, ...params]
     );
+    const some = rows.length > 0 ? stateCte(ctx.projectId, ctx.minReviewers, rows.map((r) => r.id)) : null;
+    const states = some
+      ? await db.all<{ item_id: string; state: VerifyState; n: number | null }>(
+          `WITH ${some.sql} SELECT s.item_id, s.state, a.n FROM state s LEFT JOIN agg a ON a.item_id = s.item_id`,
+          some.params
+        )
+      : [];
+    const stateOf = new Map(states.map((x) => [x.item_id, x]));
     return c.json({
+      total,
+      pages: Math.max(1, Math.ceil(total / PAGE)),
+      splits: splits.map(({ name, count }) => ({ name, count })),
       items: rows.map((r) => {
         const item = parse<Item>(r);
-        return { id: item.id, externalId: item.externalId, split: item.batch, text: item.content.text, state: r.state };
-      }),
-      next: rows.length === PAGE ? Number(rows.at(-1)!.position) : null
+        const found = stateOf.get(r.id);
+        return {
+          id: item.id,
+          number: Number(r.position) + 1,
+          externalId: item.externalId,
+          split: item.batch,
+          state: found?.state ?? "open",
+          checks: Number(found?.n ?? 0),
+          labels: [...new Set(originalEntities(item).map((e) => e.label))],
+          ...excerpt(item, originalEntities(item))
+        };
+      })
     });
   });
 
@@ -568,13 +829,6 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       )
     }));
     return c.json({ people: people.map((id, i) => names.get(id) ?? `R${i + 1}`), rows });
-  });
-
-  route("get", "/map/:iid", "project.manage", async (c, ctx) => {
-    const row = await db.get<Row>("SELECT data_json FROM items WHERE id = ? AND project_id = ?", [c.req.param("iid") ?? "", ctx.projectId]);
-    if (!row) throw new ApiError(404, "not_found");
-    const item = parse<Item>(row);
-    return c.json({ externalId: item.externalId, text: String(item.content.text ?? "") });
   });
 
   route("post", "/settings", "project.manage", async (c, ctx) => {

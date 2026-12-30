@@ -5,10 +5,11 @@ import { useAppStore, useIsVerifyProject } from "./store";
 import { WelcomeScreen } from "../features/auth/WelcomeScreen";
 import { VerifyReview } from "../features/verify/VerifyDecisions";
 import { ResetInbox } from "../features/settings/PeoplePanel";
-import { VerifyHome, VerifyItems, VerifyResults } from "../features/verify/VerifyOverview";
+import { VerifyHome, VerifyResults } from "../features/verify/VerifyOverview";
 import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
 
 // Loaded when first opened: most people only ever check rows, and these bring the import and export tools along.
+const VerifyData = lazy(() => import("../features/verify/VerifyData").then((m) => ({ default: m.VerifyData })));
 const HomeScreen = lazy(() => import("../features/home/HomeScreen").then((m) => ({ default: m.HomeScreen })));
 const DataScreen = lazy(() => import("../features/data/DataScreen").then((m) => ({ default: m.DataScreen })));
 const SettingsScreen = lazy(() => import("../features/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
@@ -46,7 +47,7 @@ export function App() {
       <Suspense fallback={<p style={{ fontWeight: 600 }}>{t("common:loading")}</p>}>
       {route === "home" && <ResetInbox />}
       {route === "home" && (isVerify ? <VerifyHome key={activeProjectId} /> : <HomeScreen />)}
-      {route === "data" && (isVerify ? <VerifyItems key={activeProjectId} /> : <DataScreen />)}
+      {route === "data" && (isVerify ? <VerifyData key={activeProjectId} /> : <DataScreen />)}
       {route === "work" && (isVerify ? <VerifyWorkbench key={activeProjectId} /> : <TextWorkbench />)}
       {route === "settings" && <SettingsScreen />}
       {route === "learn" && <LearnScreen />}

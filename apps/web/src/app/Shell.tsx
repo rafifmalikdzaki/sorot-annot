@@ -48,7 +48,7 @@ export function LanguageSwitch() {
           flex: 1,
           padding: "4px 8px",
           borderRadius: "6px",
-          border: "2px solid var(--sorot-ink)",
+          border: "1px solid var(--sorot-line)",
           background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
           fontWeight: 700,
           cursor: "pointer"
@@ -64,7 +64,7 @@ export function LanguageSwitch() {
           flex: 1,
           padding: "4px 8px",
           borderRadius: "6px",
-          border: "2px solid var(--sorot-ink)",
+          border: "1px solid var(--sorot-line)",
           background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
           fontWeight: 700,
           cursor: "pointer"
@@ -87,7 +87,7 @@ export function Shell({ children }: { children: ReactNode }) {
     void loadPeople();
     const timer = setInterval(() => void loadPeople(), 60_000);
     return () => clearInterval(timer);
-  }, [loadPeople, activeProjectId, role, route]);
+  }, [loadPeople, activeProjectId, role, route === "home"]);
 
   const isVerify = useIsVerifyProject();
   const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role];
@@ -128,10 +128,10 @@ export function Shell({ children }: { children: ReactNode }) {
                   textAlign: "left",
                   padding: "8px 12px",
                   borderRadius: "8px",
-                  border: active ? "2px solid var(--sorot-ink)" : "2px solid transparent",
+                  border: 0,
                   background: active ? "var(--sorot-active)" : "transparent",
                   color: "var(--sorot-ink)",
-                  fontWeight: active ? 700 : 500,
+                  fontWeight: 600,
                   cursor: "pointer",
                   fontSize: "15px"
                 }}
@@ -246,7 +246,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </header>
 
-        <main style={{ flex: 1, padding: "20px", maxWidth: "1200px", width: "100%", margin: "0 auto" }}>
+        <main style={{ flex: 1, padding: "20px", maxWidth: "1480px", width: "100%" }}>
           {children}
         </main>
       </div>

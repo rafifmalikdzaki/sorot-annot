@@ -1,27 +1,45 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createId, entitiesKey, type PiiAnswer } from "@sorot/core";
+import { createId, type PiiAnswer } from "@sorot/core";
 import { useAppStore } from "../../app/store";
-import { Badge, Button, Card } from "../../ui/primitives";
-import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask } from "./api";
+import { Tabs } from "../../ui/Tabs";
+import { Button, Card } from "../../ui/primitives";
+import { VerifyError, errorKey, itemEntities, verifyCall, type DecisionTask, type Summary } from "./api";
+import { Diff } from "./RowPanel";
+import { VerifyFeed } from "./VerifyFeed";
+import { useLoaded } from "./useLoaded";
 import { PiiEditor, PiiQuestions } from "./PiiEditor";
 import { VerifyMap } from "./VerifyMap";
+
+export type ReviewTab = "feed" | "queue" | "map";
+let startTab: ReviewTab = "feed";
+/** Choose which section Review opens with next time. */
+export function openReviewAt(tab: ReviewTab) {
+  startTab = tab;
+}
 
 export function VerifyReview() {
   const { t } = useTranslation();
   const role = useAppStore((s) => s.role);
-  const [tab, setTab] = useState<"queue" | "map">("queue");
+  const [tab, setTab] = useState<ReviewTab>(startTab);
+  const { data } = useLoaded<Summary>("/summary", 20_000);
   if (role !== "admin" && role !== "organizer") return <VerifyDecisions />;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-      <div role="group" aria-label={t("nav:review")} style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        {(["queue", "map"] as const).map((k) => (
-          <Button key={k} variant={tab === k ? "primary" : "default"} aria-pressed={tab === k} onClick={() => setTab(k)}>
-            {t(k === "queue" ? "verify:decisionsTitle" : "verify:mapTab")}
-          </Button>
-        ))}
-      </div>
-      {tab === "queue" ? <VerifyDecisions /> : <VerifyMap />}
+      <Tabs
+        label={t("nav:review")}
+        value={tab}
+        onChange={(next) => {
+          openReviewAt(next);
+          setTab(next);
+        }}
+        tabs={[
+          { key: "feed", name: t("verify:feedTitle") },
+          { key: "queue", name: t("verify:decisionsTitle"), count: data?.decision ?? 0 },
+          { key: "map", name: t("verify:mapTab") }
+        ]}
+      />
+      {tab === "feed" ? <VerifyFeed /> : tab === "queue" ? <VerifyDecisions /> : <VerifyMap />}
     </div>
   );
 }
@@ -66,7 +84,12 @@ function VerifyDecisions() {
         </Card>
       )}
       {!tasks && !failed && <Card>{t("verify:loading")}</Card>}
-      {tasks && !current && <Card>{t("verify:decisionsEmpty")}</Card>}
+      {tasks && !current && (
+        <Card>
+          <p style={{ fontWeight: 600 }}>{t("verify:decisionsEmpty")}</p>
+          <p>{t("verify:decisionsWhy")}</p>
+        </Card>
+      )}
       {current && (
         <>
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -146,7 +169,7 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
                 </span>
                 {a.answer.sentenceFix && <span>{t("verify:proposed", { text: a.answer.sentenceFix })}</span>}
                 {a.answer.comment && <span>“{a.answer.comment}”</span>}
-                <Diff original={original} answer={a.answer} />
+                <Diff original={original.entities} answer={a.answer} />
               </button>
             ))}
             <button type="button" className="sorot-pii-choice" aria-pressed={from === "original"} onClick={() => choose("original", original)}>
@@ -177,21 +200,3 @@ function DecisionView({ task, onDone, onReload }: { task: DecisionTask; onDone: 
 }
 
 /** Marks this reviewer added (+) or dropped (−) compared with the dataset. */
-function Diff({ original, answer }: { original: PiiAnswer; answer: PiiAnswer }) {
-  const { t } = useTranslation();
-  const before = new Set(original.entities.map((e) => entitiesKey([e])));
-  const after = new Set(answer.entities.map((e) => entitiesKey([e])));
-  const added = answer.entities.filter((e) => !before.has(entitiesKey([e])));
-  const dropped = original.entities.filter((e) => !after.has(entitiesKey([e])));
-  if (added.length + dropped.length === 0) return null;
-  return (
-    <span style={{ display: "flex", flexWrap: "wrap", gap: "4px" }}>
-      {dropped.map((e) => (
-        <Badge key={`-${e.start}`} bg="var(--sorot-label-2)">{`− ${e.text}: ${e.label} (${t(`verify:${e.action}`)})`}</Badge>
-      ))}
-      {added.map((e) => (
-        <Badge key={`+${e.start}`} bg="var(--sorot-label-1)">{`+ ${e.text}: ${e.label} (${t(`verify:${e.action}`)})`}</Badge>
-      ))}
-    </span>
-  );
-}

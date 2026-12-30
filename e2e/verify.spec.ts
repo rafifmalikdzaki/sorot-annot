@@ -70,6 +70,17 @@ async function run() {
     await first.getByText("No rows need your decision.").waitFor();
 
     await nav(admin, "Review");
+    // Results show as they come in; opening one shows both people's answers.
+    await admin.getByText(ODD_TEXT.slice(0, 8)).first().waitFor();
+    await admin.getByRole("button", { name: "Changed or questioned" }).click();
+    await admin.locator(".sorot-feed button").first().click();
+    await admin.getByRole("heading", { name: "Row details" }).waitFor();
+    await admin.getByText(`+ ${CODE}: CUSTOMER_ID (Mask)`).waitFor();
+    await shot(admin, "feed");
+    await admin.getByRole("button", { name: "Disagreement map" }).click();
+    await admin.getByRole("heading", { name: "1 of 21 shared rows differ" }).waitFor();
+    await shot(admin, "map");
+    await admin.getByRole("button", { name: /Needs a decision/ }).click();
     await admin.getByRole("button", { name: /R1/ }).waitFor();
     await shot(admin, "decision");
     const fixed = admin.getByRole("button", { name: new RegExp(`\\+ ${CODE}: CUSTOMER_ID`) });
@@ -79,7 +90,8 @@ async function run() {
     await admin.getByText("No rows need your decision.").waitFor();
 
     await nav(admin, "Home");
-    await admin.getByText("0 rows left").waitFor();
+    await admin.getByRole("button", { name: "21 Done" }).waitFor();
+    await admin.getByRole("heading", { name: "Rows checked per day" }).waitFor();
     await shot(admin, "home");
     await nav(admin, "Results");
     // 20 of 21 pairs marked identical spans.
@@ -96,7 +108,9 @@ async function run() {
     expect(!/bima|labadmin/.test(JSON.stringify(lines)), "Export contains a reviewer's name");
 
     await nav(admin, "Data");
-    await admin.getByRole("cell", { name: /uji-/ }).first().waitFor();
+    await admin.getByRole("button", { name: "Open row 1", exact: true }).click();
+    await admin.getByRole("heading", { name: "Row details" }).waitFor();
+    await admin.getByText("bima", { exact: true }).waitFor();
     await shot(admin, "data");
     console.log("PII verification E2E passed.");
     failed = false;

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { PiiDifference, PiiDisagreement } from "@sorot/core";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
+import { useLoaded } from "./useLoaded";
 import { verifyCall, type DisagreementMap, type MapPair } from "./api";
 
 const PER_LINE = 25;
@@ -21,16 +22,10 @@ interface Cell {
 export function VerifyMap() {
   const { t } = useTranslation();
   const labelSets = useAppStore((s) => s.labelSets);
-  const [data, setData] = useState<DisagreementMap | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { data, failed, reload } = useLoaded<DisagreementMap>("/map", 30_000);
   const [pair, setPair] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
 
-  const load = () => {
-    setFailed(false);
-    verifyCall<DisagreementMap>("/map").then(setData, () => setFailed(true));
-  };
-  useEffect(load, []);
 
   const colors = useMemo(
     () => new Map((labelSets[labelSets.length - 1]?.labels ?? []).map((l) => [l.name, l.color])),
@@ -47,11 +42,11 @@ export function VerifyMap() {
     });
   }, [data, pair]);
 
-  if (failed) {
+  if (failed && !data) {
     return (
       <Card role="alert">
         <p style={{ marginBottom: "8px" }}>{t("verify:loadFailed")}</p>
-        <Button onClick={load}>{t("verify:retry")}</Button>
+        <Button onClick={() => void reload()}>{t("verify:retry")}</Button>
       </Card>
     );
   }
@@ -189,7 +184,7 @@ function RowDetail({ cell, people }: { cell: Cell; people: string[] }) {
   const [row, setRow] = useState<{ externalId: string | null; text: string } | null>(null);
   useEffect(() => {
     let live = true;
-    verifyCall<{ externalId: string | null; text: string }>(`/map/${cell.id}`).then(
+    verifyCall<{ externalId: string | null; text: string }>(`/items/${cell.id}`).then(
       (r) => live && setRow(r),
       () => {}
     );

@@ -23,7 +23,11 @@ export interface Summary {
   verified: number;
   test: { total: number; verified: number };
   mine: number;
-  people: Array<{ id: string; name: string; n: number }>;
+  /** For organizers and admins only. */
+  team: {
+    people: Array<{ id: string; name: string; done: number; clean: number; waiting: number; last: string | null }>;
+    hours: Array<{ hour: string; n: number }>;
+  } | null;
 }
 
 export interface Votes {
@@ -54,13 +58,56 @@ export interface DisagreementMap {
   rows: Array<{ id: string; guideline: number; pairs: MapPair[] }>;
 }
 
-export interface RowSummary {
+interface Excerpt {
+  text: string;
+  cut: boolean;
+  entities: PiiEntity[];
+}
+
+export interface RowPage {
+  total: number;
+  pages: number;
+  splits: Array<{ name: string; count: number }>;
+  items: Array<Excerpt & { id: string; number: number; externalId: string | null; split: string; state: RowState; checks: number; labels: string[] }>;
+}
+
+export interface LabelCounts {
+  labels: Array<{ label: string; n: number }>;
+}
+
+export interface FeedEvent extends Excerpt {
+  id: string;
+  itemId: string;
+  who: string;
+  at: string;
+  kind: "check" | "decision";
+  what: string;
+  comment: string;
+}
+
+export interface Feed {
+  events: FeedEvent[];
+  next: string | null;
+}
+
+export interface RowDetail {
   id: string;
   externalId: string | null;
   split: string;
   text: string;
+  original: PiiEntity[];
   state: RowState;
+  /** This row is mine to check and I have not answered yet, so others' answers are hidden. */
+  blind: boolean;
+  answers: Array<{ id: string; who: string; at: string; answer: PiiAnswer }>;
+  decision: { who: string; at: string; action: string; reason: string; answer: PiiAnswer | null } | null;
 }
+
+export const STATE_COLOR: Record<RowState, string> = {
+  verified: "var(--sorot-label-1)",
+  decision: "var(--sorot-unsure)",
+  open: "var(--sorot-paper)"
+};
 
 /** The server answered and refused; retrying the same request will not help. */
 export class VerifyError extends Error {

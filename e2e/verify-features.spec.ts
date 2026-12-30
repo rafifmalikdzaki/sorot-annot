@@ -155,6 +155,9 @@ async function run() {
 
     // The admin sends one row back and approves another.
     await nav(admin, "Review");
+    await admin.getByText("Changed the marks").first().waitFor();
+    await fits(admin, "feed");
+    await admin.getByRole("button", { name: /Needs a decision/ }).click();
     const open = async (text: string) => {
       await sentence(admin).waitFor();
       const picks = admin.locator("main button[aria-pressed]").filter({ hasText: /^i-\d+$/ });
@@ -233,9 +236,12 @@ async function run() {
     await admin.getByRole("combobox", { name: "Status" }).selectOption("open");
     await table.getByText("Layanan").waitFor({ state: "detached" });
 
+    await admin.getByRole("button", { name: "Clear filters" }).click();
+    await table.getByText(TYPO).click();
+    await admin.getByRole("heading", { name: "Row details" }).waitFor();
+    await fits(admin, "data-row");
     await nav(admin, "Home");
-    await admin.getByRole("button", { name: "Release queue" }).click();
-    await admin.getByText(/rows returned to the shared queue/).waitFor();
+    await admin.getByRole("heading", { name: "Reviewers", exact: true }).or(admin.getByRole("columnheader", { name: "Last check" })).first().waitFor();
     await fits(admin, "admin-home");
     await nav(admin, "Results");
     await admin.getByText(/Only 0 of at least 20/).waitFor();
@@ -257,7 +263,7 @@ async function run() {
     }
     await nav(admin, "Home");
     await admin.getByRole("button", { name: "ID", exact: true }).click();
-    await admin.getByText("0 baris").or(admin.getByText("Sisa 0 baris")).first().waitFor();
+    await admin.getByRole("heading", { name: "Baris dicek per hari" }).waitFor();
     expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);
     console.log(`Verification features E2E passed at ${WIDTHS.join(", ")}px.`);
     failed = false;

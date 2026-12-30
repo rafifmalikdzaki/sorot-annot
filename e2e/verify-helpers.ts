@@ -132,7 +132,8 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
     page.on("pageerror", (err) => console.error("page error:", err.message));
     return page;
   };
-  const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name, exact: true }).click();
+  // Home carries a badge while someone waits for a new password, so its name can be longer.
+  const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) }).click();
 
   const admin = await newPage();
   await admin.goto(setupUrl, { waitUntil: "networkidle" });

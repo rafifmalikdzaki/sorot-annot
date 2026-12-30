@@ -13,6 +13,8 @@ type Flush = ReturnType<typeof useSavedAnswer>["flush"];
 interface RowRef {
   id: string;
   done: boolean;
+  /** My last answer said everything was right. */
+  clean: boolean;
   /** Part of the newest batch. */
   latest: boolean;
 }
@@ -147,10 +149,27 @@ export function VerifyWorkbench() {
           ) : (
             <>
               <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(started ? "verify:batchDone" : "verify:batchFirst")}</h2>
+              {started && (
+                <div className="sorot-tiles" style={{ margin: "12px 0" }}>
+                  <div className="sorot-tile">
+                    <strong>{batch.filter((r) => r.clean).length}</strong>
+                    <span>{t("verify:batchClean")}</span>
+                  </div>
+                  <div className="sorot-tile">
+                    <strong>{batch.filter((r) => !r.clean).length}</strong>
+                    <span>{t("verify:batchFlagged")}</span>
+                  </div>
+                  <div className="sorot-tile">
+                    <strong>{ids.length}</strong>
+                    <span>{t("verify:batchTotal")}</span>
+                  </div>
+                </div>
+              )}
               <p style={{ marginBottom: "14px" }}>{t(started ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
               <Button variant="primary" onClick={() => void load(true)}>
                 {t(started ? "verify:batchNext" : "verify:batchStart")}
-              </Button>
+              </Button>{" "}
+              {started && <Button onClick={() => useAppStore.getState().setRoute("home")}>{t("verify:seeProgress")}</Button>}
             </>
           )}
         </Card>
