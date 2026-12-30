@@ -19,6 +19,7 @@
     "papaparse": "5.7.2"
   },
   "devDependencies": {
-    "@types/papaparse": "5.3.16"
+    "@types/papaparse": "5.3.16",
+    "hyparquet-writer": "0.18.12"
   }
 }

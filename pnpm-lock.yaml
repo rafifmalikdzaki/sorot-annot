@@ -431,6 +431,9 @@ importers:
       '@types/papaparse':
         specifier: 5.3.16
         version: 5.3.16
+      hyparquet-writer:
+        specifier: 0.18.12
+        version: 0.18.12
 
   packages/store-browser:
     dependencies:

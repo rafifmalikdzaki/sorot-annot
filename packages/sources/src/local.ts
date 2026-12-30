@@ -137,8 +137,10 @@ export function createParquetBufferSource(fileName: string, buffer: ArrayBuffer)
       };
     },
     async rows(offset, count, columns) {
+      const metadata = await parquetMetadataAsync(file);
       const objects = await parquetReadObjects({
         file,
+        metadata,
         compressors,
         rowStart: offset,
         rowEnd: offset + count,

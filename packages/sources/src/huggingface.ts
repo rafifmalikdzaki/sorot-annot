@@ -125,6 +125,7 @@ export function createHuggingFaceSource(options: HuggingFaceSourceOptions): Data
     const meta = await parquetMetadataAsync(rangeFile);
     const objects = await parquetReadObjects({
       file: rangeFile,
+      metadata: meta,
       compressors,
       rowStart: offset,
       rowEnd: offset + count,
