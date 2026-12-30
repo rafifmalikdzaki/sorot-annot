@@ -3,9 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sorot — Label data with teammates, without messy spreadsheets</title>
+    <title>Sorot — Label data with your team, without messy spreadsheets</title>
+    <meta name="description" content="Open-source text, image, document, audio, video, and 3D annotation & verification — right in your browser or on your lab server." />
     <meta property="og:title" content="Sorot — Research data annotation and verification" />
-    <meta property="og:description" content="Label text, images, and multimodal datasets in your browser or on your own lab server." />
+    <meta property="og:description" content="Annotate text, images, and research datasets directly in your browser or on your own lab server." />
     <link rel="alternate" hreflang="id" href="https://sorot.app/" />
     <link rel="alternate" hreflang="en" href="https://sorot.app/en/" />
     <link rel="alternate" hreflang="x-default" href="https://sorot.app/" />
@@ -18,16 +19,30 @@
           <span class="brand">Sorot</span>
           <a href="#how">How it works</a>
           <a href="#features">Features</a>
-          <a href="/">ID</a>
+          <a href="#formats">Formats</a>
+          <a href="#install">Install</a>
+          <a href="../">ID</a>
         </div>
-        <h1 class="hero-title">Label data with teammates, without messy spreadsheets</h1>
-        <a class="cta" href="https://app.sorot.local">Try without an account</a>
+        <h1 class="hero-title">Label data with your team, without messy spreadsheets</h1>
+        <div class="hero-actions">
+          <a class="cta" href="../app/">Try without an account</a>
+          <a class="btn" href="#install">Install locally / lab server</a>
+        </div>
 
         <div class="demo-sheet">
-          <div class="pens" role="group" aria-label="Pick a highlighter">
-            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">Positive</button>
-            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">Negative</button>
-            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">Neutral</button>
+          <div class="pens" role="group" aria-label="Pick highlighter">
+            <button type="button" class="pen-btn" data-pen="Positif" aria-pressed="false" style="background: var(--green)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 15q4 3 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
+              Positive
+            </button>
+            <button type="button" class="pen-btn" data-pen="Negatif" aria-pressed="true" style="background: var(--pink)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><path d="M8 16q4-2 8 0" fill="none" stroke="#17201d" stroke-width="2"/></svg>
+              Negative
+            </button>
+            <button type="button" class="pen-btn" data-pen="Netral" aria-pressed="false" style="background: var(--blue)">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#17201d" stroke-width="2.5"/><circle cx="9" cy="10" r="1.5" fill="#17201d"/><circle cx="15" cy="10" r="1.5" fill="#17201d"/><line x1="8" y1="15" x2="16" y2="15" stroke="#17201d" stroke-width="2"/></svg>
+              Neutral
+            </button>
           </div>
           <div id="demo-sentence" class="sentence"></div>
           <button type="button" id="toggle-bima" class="btn" aria-pressed="false">See Bima's answer</button>
@@ -37,37 +52,68 @@
 
     <main class="wrap">
       <section id="how" class="section">
-        <h2>Three simple steps</h2>
+        <h2>Done in three steps</h2>
         <div class="steps">
-          <div class="card"><h3>1. Import data</h3><p>Load CSV, JSONL, Parquet, or preview public Hugging Face datasets.</p></div>
-          <div class="card"><h3>2. Annotate blindly</h3><p>Everyone labels independently so answers stay unbiased.</p></div>
-          <div class="card"><h3>3. Review &amp; export</h3><p>Resolve conflicts, copy Kappa text, and download training-ready files.</p></div>
+          <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="6" fill="#FFE94D" stroke="#17201D" stroke-width="3"/><path d="M14 22h20M14 30h12" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
+            <h3>1. Import data</h3>
+            <p>Load CSV, JSONL, Parquet, image folders, or public samples from Hugging Face.</p>
+          </div>
+          <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="14" width="36" height="20" rx="6" fill="#B8F28A" stroke="#17201D" stroke-width="3"/><path d="M12 24h24" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
+            <h3>2. Label together</h3>
+            <p>Annotate in blind mode so teammates stay independent, with hidden quality checks.</p>
+          </div>
+          <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16" fill="#7FD0FF" stroke="#17201D" stroke-width="3"/><path d="M17 24l5 5 10-10" fill="none" stroke="#17201D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <h3>3. Resolve &amp; export</h3>
+            <p>Adjudicate disagreements, copy your Kappa sentence, and download training-ready files.</p>
+          </div>
         </div>
       </section>
 
       <section id="features" class="section">
-        <h2>Every task on one desk</h2>
+        <h2>Every task on one workbench</h2>
         <div class="bento">
-          <div class="card span-12"><h3>Grounded image captions</h3><div class="mini">Link image regions directly to descriptive words.</div></div>
-          <div class="card span-5"><h3>Text spans</h3><div class="mini">Overlapping and nested highlights with 1–9 keys.</div></div>
-          <div class="card ink span-7"><h3>Auto schema</h3><div class="mini">Infers types and hides PII offline without AI.</div></div>
-          <div class="card span-4"><h3>Boxes &amp; polygons</h3><div class="mini">Rotated OBBs and polygons with holes in original pixels.</div></div>
-          <div class="card span-4"><h3>Model comparison</h3><div class="mini">Blind randomized order with required tie rationale.</div></div>
-          <div class="card span-4"><h3>Visual QA</h3><div class="mini">Mark evidence regions or unanswerable items.</div></div>
-          <div class="card span-7"><h3>Sample tags</h3><div class="mini">Keep metadata separate from evaluated labels.</div></div>
-          <div class="card span-5"><h3>OCR reading</h3><div class="mini">Enlarged crop preview; unreadable exports as ###.</div></div>
-          <div class="card ink span-6"><h3>Translate &amp; summarize</h3><div class="mini">Number drift warnings and live word diff against drafts.</div></div>
-          <div class="card span-6"><h3>Corner loupe zoom</h3><div class="mini">100%–800% zoom with original-pixel magnifier.</div></div>
-          <div class="card span-5"><h3>Pose &amp; masks</h3><div class="mini">Skeleton keypoints and COCO RLE brushes.</div></div>
-          <div class="card span-7"><h3>Audio, video &amp; 3D</h3><div class="mini">Overlapping tracks, exact frame stepping, medical slices, cuboids.</div></div>
-          <div class="card span-5"><h3>Safe AI suggestions</h3><div class="mini">Agents suggest only and never read human labels.</div></div>
-          <div class="card span-7"><h3>Offline-first</h3><div class="mini">Stores in browser IndexedDB and merges .sorot.json cleanly.</div></div>
+          <div class="card span-12"><h3>Grounded image captions</h3><div class="mini">Link exact image regions to the words describing them.</div></div>
+          <div class="card span-5"><h3>Text highlighting</h3><div class="mini">Overlapping and nested spans with 1–9 keyboard shortcuts.</div></div>
+          <div class="card ink span-7"><h3>Automatic schema inference</h3><div class="mini">Deterministic column typing and PII guards — no AI or network calls.</div></div>
+          <div class="card span-4"><h3>Boxes &amp; polygons</h3><div class="mini">Rotated boxes, polygons with holes, stored in original pixels.</div></div>
+          <div class="card span-4"><h3>Model preference ranking</h3><div class="mini">Randomized A/B order, hidden model names, required rationale on ties.</div></div>
+          <div class="card span-4"><h3>Visual QA</h3><div class="mini">Region evidence and explicit unanswerable option.</div></div>
+          <div class="card span-7"><h3>Sample tags</h3><div class="mini">Keep sample metadata cleanly separated from graded labels.</div></div>
+          <div class="card span-5"><h3>OCR transcription</h3><div class="mini">Magnified crop above the text box; unreadable stays ###.</div></div>
+          <div class="card ink span-6"><h3>Translate &amp; summarize</h3><div class="mini">Number drift warnings and word-level diffs against model drafts.</div></div>
+          <div class="card span-6"><h3>Corner-accurate zoom</h3><div class="mini">100%–800% zoom with a native-pixel corner loupe.</div></div>
+          <div class="card span-5"><h3>Pose keypoints &amp; masks</h3><div class="mini">Skeleton guides and COCO RLE on full-resolution canvases.</div></div>
+          <div class="card span-7"><h3>Audio, video &amp; 3D</h3><div class="mini">Overlapping speech tracks, WebCodecs frame stepping, medical slices, and 3D cuboids.</div></div>
+          <div class="card span-5"><h3>Safe AI suggestions</h3><div class="mini">Agents can only suggest and flag — never read human labels.</div></div>
+          <div class="card span-7"><h3>Works offline</h3><div class="mini">Save locally in IndexedDB and merge .sorot.json files anytime.</div></div>
+        </div>
+      </section>
+
+      <section id="formats" class="section">
+        <div class="card">
+          <h2>Data sources &amp; 63 training-ready formats</h2>
+          <p>Stream directly from local files or Hugging Face without duplicating full datasets. Export in-browser or convert across 63 two-way formats via <code>sorot-convert</code>.</p>
+          <div class="pill-list">
+            <span class="pill">CSV / Excel / TSV</span>
+            <span class="pill">JSON / JSONL / Parquet</span>
+            <span class="pill">CoNLL BIO &amp; spaCy</span>
+            <span class="pill">COCO &amp; YOLO &amp; Pascal VOC</span>
+            <span class="pill">TRL Chat &amp; DPO</span>
+            <span class="pill">FUNSD &amp; PaddleOCR &amp; PAGE XML</span>
+            <span class="pill">SQuAD 2</span>
+            <span class="pill">WebVTT &amp; Praat &amp; RTTM</span>
+            <span class="pill">MOTChallenge &amp; OpenPCDet</span>
+            <span class="pill">NIfTI &amp; DICOM SEG</span>
+          </div>
         </div>
       </section>
 
       <section class="section">
         <div class="card" style="background: var(--active)">
-          <h2>Ready-to-copy Kappa sentence</h2>
+          <h2>Copy-ready Methods sentence</h2>
           <p id="kappa-text" style="margin: 10px 0; font-weight: 600">
             Inter-annotator agreement on a pre-randomized set of 200 items (20%) yielded Cohen's kappa 0.74 (95% CI 0.68–0.80).
           </p>
@@ -75,19 +121,57 @@
         </div>
       </section>
 
+      <section id="install" class="section">
+        <div class="card">
+          <h2>Install in minutes</h2>
+          <p>Pick what fits your workflow: zero-install browser mode, one-command lab server, container, or Python SDK.</p>
+          <div class="install-tabs" role="tablist" aria-label="Install methods">
+            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">CLI (sorot start)</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Browser only</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
+          </div>
+          <div class="code-box">
+            <pre id="install-code">git clone https://github.com/dzakirm/sorot-annot.git
+cd sorot-annot
+./scripts/install.sh
+sorot start</pre>
+            <button type="button" id="copy-install" class="copy-mini">Copy command</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="host-table">
+              <thead>
+                <tr>
+                  <th>Deployment</th>
+                  <th>Database</th>
+                  <th>Best for</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Browser only</strong></td><td>IndexedDB (no server)</td><td>Solo thesis or small team merging <code>.sorot.json</code></td></tr>
+                <tr><td><strong>Laptop / lab server</strong></td><td>Built-in SQLite (0 config)</td><td>One lab with real login, blind mode, and audit trail</td></tr>
+                <tr><td><strong>VPS / Railway / Fly.io</strong></td><td>SQLite (persistent disk) or Postgres</td><td>Shared campus HTTPS deployment</td></tr>
+                <tr><td><strong>Vercel / Netlify</strong></td><td>Postgres 14+ required</td><td>Serverless function mode</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="section faq">
-        <h2>FAQ</h2>
-        <details><summary>Do I need a server to start?</summary><p>No. Browser mode runs completely offline with no account.</p></details>
-        <details><summary>Does data leave my device?</summary><p>Never unless you explicitly click send.</p></details>
-        <details><summary>Can teams collaborate?</summary><p>Yes. Merge .sorot.json files or self-host the SQLite/Postgres server.</p></details>
-        <details><summary>How is Kappa kept unbiased?</summary><p>Agreement uses only a pre-randomized item set drawn before labeling starts.</p></details>
+        <h2>Common questions</h2>
+        <details><summary>Do I need a server to start?</summary><p>No. Browser mode runs completely statically with no account required.</p></details>
+        <details><summary>Does Sorot send my data anywhere?</summary><p>Never, unless you explicitly press a send button yourself.</p></details>
+        <details><summary>Can a research team collaborate?</summary><p>Yes. Merge .sorot.json files offline or run the single-command SQLite lab server.</p></details>
+        <details><summary>How is Kappa kept unbiased?</summary><p>Agreement is computed exclusively on a pre-randomized set drawn before annotation starts.</p></details>
       </section>
     </main>
 
     <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
       <div class="wrap">
-        <h2>Ready to clean up your research labeling?</h2>
-        <a class="cta" style="margin-top: 12px" href="https://app.sorot.local">Try without an account</a>
+        <h2>Ready to clean up your research annotations?</h2>
+        <a class="cta" style="margin-top: 12px" href="../app/">Try without an account</a>
       </div>
     </footer>
 

@@ -3,7 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { chromium } from "playwright";
 
-const DIST = join(process.cwd(), "apps/site/dist");
+const DIST = existsSync(join(process.cwd(), "dist-pages"))
+  ? join(process.cwd(), "dist-pages")
+  : join(process.cwd(), "apps/site/dist");
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -53,6 +55,11 @@ async function run() {
       await page.getByRole("button", { name: "Lihat jawaban Bima" }).click();
       await page.getByText("Sembunyikan jawaban Bima").waitFor();
 
+      // Switch install tab to Docker
+      await page.getByRole("tab", { name: "Docker" }).click();
+      const snippet = await page.locator("#install-code").textContent();
+      if (!snippet?.includes("docker run")) throw new Error("Expected Docker install command");
+
       // Verify /en page loads with lang="en" and zero overflow
       await page.goto(`${srv.url}/en/`, { waitUntil: "networkidle" });
       if ((await page.locator("html").getAttribute("lang")) !== "en") {
@@ -62,6 +69,12 @@ async function run() {
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );
       if (overflowEn) throw new Error(`Overflow at ${vp.width}px on /en/`);
+
+      // Verify ./app/ live static web app link works when dist-pages is built
+      if (existsSync(join(DIST, "app/index.html"))) {
+        await page.goto(`${srv.url}/app/`, { waitUntil: "networkidle" });
+        await page.locator("main").waitFor();
+      }
       await page.close();
     }
     console.log("Stage 5 Playwright E2E passed at 390px and 1280px (ID + EN).");

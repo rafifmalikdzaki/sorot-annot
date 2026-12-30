@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sorot — Labeli data bareng teman, tanpa spreadsheet berantakan</title>
+    <meta name="description" content="Aplikasi open source untuk anotasi dan verifikasi teks, gambar, dokumen, suara, video, dan 3D — langsung di browser atau server lab sendiri." />
     <meta property="og:title" content="Sorot — Anotasi dan verifikasi data riset" />
     <meta property="og:description" content="Labeli teks, gambar, dan dataset riset langsung di browser atau server lab sendiri." />
     <link rel="alternate" hreflang="id" href="https://sorot.app/" />
@@ -18,10 +19,15 @@
           <span class="brand">Sorot</span>
           <a href="#cara">Cara kerja</a>
           <a href="#fitur">Fitur</a>
-          <a href="/en/">EN</a>
+          <a href="#format">Format</a>
+          <a href="#pasang">Pasang</a>
+          <a href="./en/">EN</a>
         </div>
         <h1 class="hero-title">Labeli data bareng teman, tanpa spreadsheet berantakan</h1>
-        <a class="cta" href="https://app.sorot.local">Coba tanpa akun</a>
+        <div class="hero-actions">
+          <a class="cta" href="./app/">Coba tanpa akun</a>
+          <a class="btn" href="#pasang">Pasang di laptop / lab</a>
+        </div>
 
         <div class="demo-sheet">
           <div class="pens" role="group" aria-label="Pilih stabilo">
@@ -49,16 +55,19 @@
         <h2>Tiga langkah beres</h2>
         <div class="steps">
           <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="6" fill="#FFE94D" stroke="#17201D" stroke-width="3"/><path d="M14 22h20M14 30h12" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
             <h3>1. Impor data</h3>
-            <p>Unggah CSV, JSONL, Parquet, atau ambil sampel publik dari Hugging Face.</p>
+            <p>Unggah CSV, JSONL, Parquet, folder gambar, atau ambil sampel publik dari Hugging Face.</p>
           </div>
           <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="14" width="36" height="20" rx="6" fill="#B8F28A" stroke="#17201D" stroke-width="3"/><path d="M12 24h24" stroke="#17201D" stroke-width="3" stroke-linecap="round"/></svg>
             <h3>2. Sorot bareng</h3>
-            <p>Tiap orang melabeli di mode buta supaya tidak saling ikut.</p>
+            <p>Tiap orang melabeli di mode buta supaya tidak saling ikut, lengkap dengan soal uji tersembunyi.</p>
           </div>
           <div class="card">
+            <svg class="step-svg" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="16" fill="#7FD0FF" stroke="#17201D" stroke-width="3"/><path d="M17 24l5 5 10-10" fill="none" stroke="#17201D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <h3>3. Putuskan &amp; unduh</h3>
-            <p>Tinjau beda pendapat, salin angka Kappa, lalu unduh format siap latih.</p>
+            <p>Tinjau beda pendapat, salin angka Kappa untuk Bab 3, lalu unduh format siap latih.</p>
           </div>
         </div>
       </section>
@@ -83,6 +92,25 @@
         </div>
       </section>
 
+      <section id="format" class="section">
+        <div class="card">
+          <h2>Sumber data &amp; 63 format siap latih</h2>
+          <p>Ambil langsung dari file lokal atau Hugging Face tanpa menyalin seluruh dataset. Unduh langsung dari browser atau ubah ke 63 format dua arah lewat <code>sorot-convert</code>.</p>
+          <div class="pill-list">
+            <span class="pill">CSV / Excel / TSV</span>
+            <span class="pill">JSON / JSONL / Parquet</span>
+            <span class="pill">CoNLL BIO &amp; spaCy</span>
+            <span class="pill">COCO &amp; YOLO &amp; Pascal VOC</span>
+            <span class="pill">TRL Chat &amp; DPO</span>
+            <span class="pill">FUNSD &amp; PaddleOCR &amp; PAGE XML</span>
+            <span class="pill">SQuAD 2</span>
+            <span class="pill">WebVTT &amp; Praat &amp; RTTM</span>
+            <span class="pill">MOTChallenge &amp; OpenPCDet</span>
+            <span class="pill">NIfTI &amp; DICOM SEG</span>
+          </div>
+        </div>
+      </section>
+
       <section class="section">
         <div class="card" style="background: var(--active)">
           <h2>Kalimat Kappa siap salin</h2>
@@ -93,19 +121,57 @@
         </div>
       </section>
 
+      <section id="pasang" class="section">
+        <div class="card">
+          <h2>Pasang dalam hitungan menit</h2>
+          <p>Pilih cara yang paling pas: langsung di browser tanpa akun, satu perintah di laptop lab, atau container.</p>
+          <div class="install-tabs" role="tablist" aria-label="Cara pasang">
+            <button type="button" class="install-tab" role="tab" data-install-tab="cli" aria-selected="true">CLI (sorot start)</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="browser" aria-selected="false">Browser saja</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="docker" aria-selected="false">Docker</button>
+            <button type="button" class="install-tab" role="tab" data-install-tab="python" aria-selected="false">Python SDK</button>
+          </div>
+          <div class="code-box">
+            <pre id="install-code">git clone https://github.com/dzakirm/sorot-annot.git
+cd sorot-annot
+./scripts/install.sh
+sorot start</pre>
+            <button type="button" id="copy-install" class="copy-mini">Salin perintah</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="host-table">
+              <thead>
+                <tr>
+                  <th>Pilihan</th>
+                  <th>Database</th>
+                  <th>Cocok untuk</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Sendiri (browser saja)</strong></td><td>IndexedDB (tanpa server)</td><td>Skripsi sendiri atau tim kecil tukar file <code>.sorot.json</code></td></tr>
+                <tr><td><strong>Laptop / server lab</strong></td><td>SQLite bawaan (0 pengaturan)</td><td>Satu lab dengan login, mode buta, dan log aktivitas</td></tr>
+                <tr><td><strong>VPS / Railway / Fly.io</strong></td><td>SQLite (disk tetap) atau Postgres</td><td>Tim kampus yang butuh alamat HTTPS bersama</td></tr>
+                <tr><td><strong>Vercel / Netlify</strong></td><td>Postgres 14+ wajib</td><td>Mode fungsi tanpa kelola server</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="section faq">
         <h2>Pertanyaan umum</h2>
         <details><summary>Apakah butuh server untuk mulai?</summary><p>Tidak. Mode browser jalan penuh secara statis tanpa akun.</p></details>
         <details><summary>Apakah data dikirim ke luar?</summary><p>Tidak pernah tanpa tombol kirim yang kamu tekan sendiri.</p></details>
-        <details><summary>Bisa dipakai untuk skripsi kelompok?</summary><p>Ya. Ekspor dan gabungkan file .sorot.json atau pasang server lab SQLite.</p></details>
-        <details><summary>Bagaimana cara menghitung Kappa yang jujur?</summary><p>Kappa hanya dihitung dari kelompok sampel acak sebelum project dimulai.</p></details>
+        <details><summary>Bisa dipakai untuk skripsi kelompok?</summary><p>Ya. Ekspor dan gabungkan file .sorot.json atau pasang server lab SQLite dengan satu perintah.</p></details>
+        <details><summary>Bagaimana cara menghitung Kappa yang jujur?</summary><p>Kappa hanya dihitung dari kelompok sampel acak yang diundi sebelum project dimulai.</p></details>
       </section>
     </main>
 
     <footer class="hero" style="padding: 36px 0; border-bottom: 0; border-top: 3px solid var(--ink)">
       <div class="wrap">
         <h2>Siap merapikan anotasi risetmu?</h2>
-        <a class="cta" style="margin-top: 12px" href="https://app.sorot.local">Coba tanpa akun</a>
+        <a class="cta" style="margin-top: 12px" href="./app/">Coba tanpa akun</a>
       </div>
     </footer>
 
