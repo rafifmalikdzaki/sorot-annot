@@ -54,6 +54,64 @@ function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, val
   );
 }
 
+function AssignRows({ items }: { items: Item[] }) {
+  const { t } = useTranslation();
+  const { apiBaseUrl, activeProjectId, members, role } = useAppStore();
+  const [userId, setUserId] = useState("");
+  if (role !== "admin" && role !== "organizer") return null;
+  const people = members.filter((m) => m.role === "annotator" && m.userId);
+  return (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+      <select className="sorot-input" style={{ width: "auto" }} value={userId} onChange={(e) => setUserId(e.target.value)} aria-label={t("data:assignTo")}>
+        <option value="">{t("data:assignTo")}</option>
+        {people.map((m) => (
+          <option key={m.userId} value={m.userId}>{m.displayName}</option>
+        ))}
+      </select>
+      <Button
+        disabled={!userId || items.length === 0}
+        onClick={() => {
+          if (!activeProjectId) return;
+          void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/assign`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ userId, itemIds: items.map((item) => item.id) })
+          });
+        }}
+      >
+        {t("data:assignRows")}
+      </Button>
+      <Button
+        disabled={items.length === 0}
+        onClick={() => {
+          if (!activeProjectId) return;
+          void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind: "export", format: "jsonl", scope: "annotations", anonymize: true, itemIds: items.map((item) => item.id) })
+          }).then(async (started) => {
+            if (!started.ok) return;
+            const job = (await started.json()) as { id: string };
+            for (let i = 0; i < 50; i += 1) {
+              await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
+              const status = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+              const body = (await status.json()) as { status: string; download?: string };
+              if (body.status === "done" && body.download) {
+                window.location.href = body.download;
+                return;
+              }
+            }
+          });
+        }}
+      >
+        {t("data:exportFiltered")}
+      </Button>
+    </div>
+  );
+}
+
 export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: TagValue) => Promise<void> }) {
   const { t } = useTranslation();
   const { locale, setRoute, store, apiBaseUrl, activeProjectId, projects } = useAppStore();
@@ -234,6 +292,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
         )}
       </div>
       <TagRows count={matching.length} onTag={(fieldId, value) => onTag(matching.map((r) => r.item), fieldId, value)} />
+      <AssignRows items={shown.map((r) => r.item)} />
 
       <div className={open ? "sorot-split" : undefined}>
         <Card className="sorot-flush">
@@ -319,7 +378,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
               </tbody>
             </table>
           </div>
-          {shown.length === 0 && <p style={{ padding: "16px" }}>{t("overview:noMatch")}</p>}
+          {shown.length === 0 && <p style={{ padding: "16px" }}>{t(query.trim() ? "data:searchMiss" : "data:filterEmpty")}</p>}
           <nav aria-label={t("overview:pages")} className="sorot-pager">
             <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>
               {t("work:prev")}

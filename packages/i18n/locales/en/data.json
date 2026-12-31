@@ -68,5 +68,8 @@
   "role.keep": "Keep",
   "role.do_not_import": "Do not import",
   "searchMiss": "No rows match this search.",
-  "filterEmpty": "No rows match these filters."
+  "filterEmpty": "No rows match these filters.",
+  "assignTo": "Assign to",
+  "assignRows": "Assign these rows",
+  "exportFiltered": "Export this page"
 }

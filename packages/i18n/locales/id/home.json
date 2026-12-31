@@ -36,7 +36,20 @@
     "overlap": "Bagian yang dicek dua orang",
     "trainFile": "Parquet latih",
     "testFile": "Parquet uji",
-    "guideline": "Aturan pelabelan project ini"
+    "guideline": "Aturan pelabelan project ini",
+    "importProgress": "Sudah masuk {done} dari {total} baris",
+    "sourceHint": "Tambahkan file sekarang, atau lewati dan isi data nanti.",
+    "skipSource": "Lewati dulu",
+    "next": "Lanjut",
+    "startProject": "Buka project",
+    "inviteNow": "Buat undangan annotator",
+    "step": {
+      "project": "1. Project",
+      "source": "2. Sumber",
+      "map": "3. Petakan kolom",
+      "invite": "4. Undang",
+      "start": "5. Mulai"
+    }
   },
   "items": {
     "practice": "Latihan project ini",

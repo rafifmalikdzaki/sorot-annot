@@ -10,6 +10,9 @@
   "decideRevision": "Request revision",
   "decisionReason": "Decision reason",
   "commentRequired": "Write a comment before requesting a revision.",
+  "waitingBadge": "Waiting",
+  "goldSample": "Gold check",
+  "sideBySide": "Side by side",
   "commentKind": {
     "tanya": "Question",
     "alasan": "Reason",

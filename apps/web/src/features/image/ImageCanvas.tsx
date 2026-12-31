@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { clampBoxToImage, zoomAroundCursor, type Point, type Rect } from "./geometry";
+import { clampBoxToImage, decodeCocoRle, encodeCocoRle, zoomAroundCursor, type Point, type Rect } from "./geometry";
 
 export interface CanvasBox extends Rect {
   id: string;
   label: string;
   color: string;
+  angle?: number | undefined;
 }
 
 export interface CanvasPolygon {
@@ -12,6 +13,16 @@ export interface CanvasPolygon {
   label: string;
   color: string;
   points: Array<[number, number]>;
+  holes?: Array<Array<[number, number]>>;
+}
+
+export interface CanvasMask {
+  id: string;
+  label: string;
+  color: string;
+  width: number;
+  height: number;
+  counts: number[];
 }
 
 export interface CanvasMark {
@@ -32,6 +43,7 @@ export function ImageCanvas({
   src,
   boxes,
   polygons = [],
+  masks = [],
   marks = [],
   tool = "box",
   label,
@@ -40,19 +52,22 @@ export function ImageCanvas({
   labels,
   onBoxes,
   onPolygons,
+  onMasks,
   onMark
 }: {
   src: string;
   boxes: CanvasBox[];
   polygons?: CanvasPolygon[];
+  masks?: CanvasMask[];
   marks?: CanvasMark[];
-  tool?: "box" | "polygon" | "point" | "select";
+  tool?: "box" | "polygon" | "point" | "select" | "mask" | "hole";
   label: string;
   color: string;
   readOnly?: boolean;
   labels: { fit: string; zoomIn: string; zoomOut: string; missing: string };
   onBoxes?: (next: CanvasBox[]) => void;
   onPolygons?: (next: CanvasPolygon[]) => void;
+  onMasks?: (next: CanvasMask[]) => void;
   onMark?: (point: Point) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -66,7 +81,7 @@ export function ImageCanvas({
   const [poly, setPoly] = useState<Array<[number, number]>>([]);
   const [live, setLive] = useState<CanvasBox[] | null>(null);
   const shown = live ?? boxes;
-  const drag = useRef<{ kind: Handle | "draw" | "pan"; id?: string; from: Point; box?: Rect; pan: Point } | null>(null);
+  const drag = useRef<{ kind: Handle | "draw" | "pan"; id?: string; from: Point; box?: CanvasBox; pan: Point } | null>(null);
   const space = useRef(false);
 
   const scale = fit * zoom;
@@ -113,13 +128,16 @@ export function ImageCanvas({
     return corners.find(([, x, y]) => Math.abs(p.x - x) <= near && Math.abs(p.y - y) <= near)?.[0] ?? "move";
   };
 
-  const commitBox = (box: Rect, id: string, name: string, paint: string) => {
+  const paint = useRef<Uint8Array | null>(null);
+  const painting = useRef(false);
+
+  const commitBox = (box: Rect & { angle?: number | undefined }, id: string, name: string, paintColor: string) => {
     if (!onBoxes || natural.w === 0) return;
     const fitted = clampBoxToImage(box, natural.w, natural.h);
     const base = live ?? boxes;
     const next = base.some((b) => b.id === id)
-      ? base.map((b) => (b.id === id ? { ...b, ...fitted } : b))
-      : [...base, { id, label: name, color: paint, ...fitted }];
+      ? base.map((b) => (b.id === id ? { ...b, ...fitted, ...(box.angle ?? b.angle ? { angle: box.angle ?? b.angle } : {}) } : b))
+      : [...base, { id, label: name, color: paintColor, ...fitted, ...(box.angle ? { angle: box.angle } : {}) }];
     setLive(next);
     setSelected(id);
   };
@@ -133,7 +151,11 @@ export function ImageCanvas({
       }
       if (e.type !== "keydown" || readOnly) return;
       if (e.key === "Enter" && poly.length >= 3 && onPolygons) {
-        onPolygons([...polygons, { id: crypto.randomUUID(), label, color, points: poly }]);
+        if (tool === "hole" && selected) {
+          onPolygons(polygons.map((shape) => (shape.id === selected ? { ...shape, holes: [...(shape.holes ?? []), poly] } : shape)));
+        } else {
+          onPolygons([...polygons, { id: crypto.randomUUID(), label, color, points: poly }]);
+        }
         setPoly([]);
       }
       if (e.key === "Escape") setPoly([]);
@@ -156,7 +178,7 @@ export function ImageCanvas({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
     };
-  }, [boxes, color, label, natural, onBoxes, onPolygons, polygons, poly, readOnly, selected]);
+  }, [boxes, color, label, natural, onBoxes, onPolygons, polygons, poly, readOnly, selected, tool]);
 
   const zoomBy = (factor: number) => {
     const el = stage.current;
@@ -198,8 +220,22 @@ export function ImageCanvas({
             onMark?.(p);
             return;
           }
-          if (tool === "polygon") {
+          if (tool === "polygon" || tool === "hole") {
             setPoly((prev) => [...prev, [Math.round(p.x), Math.round(p.y)]]);
+            return;
+          }
+          if (tool === "mask" && natural.w > 0) {
+            if (!paint.current || paint.current.length !== natural.w * natural.h) paint.current = new Uint8Array(natural.w * natural.h);
+            painting.current = true;
+            const x = Math.max(0, Math.min(natural.w - 1, Math.round(p.x)));
+            const y = Math.max(0, Math.min(natural.h - 1, Math.round(p.y)));
+            for (let dy = -4; dy <= 4; dy += 1) {
+              for (let dx = -4; dx <= 4; dx += 1) {
+                const xx = x + dx;
+                const yy = y + dy;
+                if (xx >= 0 && yy >= 0 && xx < natural.w && yy < natural.h) paint.current[yy * natural.w + xx] = 1;
+              }
+            }
             return;
           }
           const hit = hitBox(p);
@@ -215,6 +251,19 @@ export function ImageCanvas({
           }
         }}
         onPointerMove={(e) => {
+          if (painting.current && paint.current && tool === "mask") {
+            const p = toImage(e);
+            const x = Math.max(0, Math.min(natural.w - 1, Math.round(p.x)));
+            const y = Math.max(0, Math.min(natural.h - 1, Math.round(p.y)));
+            for (let dy = -4; dy <= 4; dy += 1) {
+              for (let dx = -4; dx <= 4; dx += 1) {
+                const xx = x + dx;
+                const yy = y + dy;
+                if (xx >= 0 && yy >= 0 && xx < natural.w && yy < natural.h) paint.current[yy * natural.w + xx] = 1;
+              }
+            }
+            return;
+          }
           const current = drag.current;
           if (!current) return;
           if (current.kind === "pan") {
@@ -235,18 +284,30 @@ export function ImageCanvas({
           if (!box || !current.id) return;
           const dx = p.x - current.from.x;
           const dy = p.y - current.from.y;
-          let next = { ...box };
+          let next: CanvasBox = { ...box };
           if (current.kind === "move") next = { ...box, x: box.x + dx, y: box.y + dy };
           if (current.kind === "se") next = { ...box, w: box.w + dx, h: box.h + dy };
-          if (current.kind === "nw") next = { x: box.x + dx, y: box.y + dy, w: box.w - dx, h: box.h - dy };
-          if (current.kind === "ne") next = { x: box.x, y: box.y + dy, w: box.w + dx, h: box.h - dy };
-          if (current.kind === "sw") next = { x: box.x + dx, y: box.y, w: box.w - dx, h: box.h + dy };
-          if (current.kind === "rotate") next = { ...box };
+          if (current.kind === "nw") next = { ...box, x: box.x + dx, y: box.y + dy, w: box.w - dx, h: box.h - dy };
+          if (current.kind === "ne") next = { ...box, x: box.x, y: box.y + dy, w: box.w + dx, h: box.h - dy };
+          if (current.kind === "sw") next = { ...box, x: box.x + dx, y: box.y, w: box.w - dx, h: box.h + dy };
+          if (current.kind === "rotate") {
+            const cx = box.x + box.w / 2;
+            const cy = box.y + box.h / 2;
+            next = { ...box, angle: (Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90 };
+          }
           if (next.w < 0) next = { ...next, x: next.x + next.w, w: -next.w };
           if (next.h < 0) next = { ...next, y: next.y + next.h, h: -next.h };
           commitBox(next, current.id, shown.find((b) => b.id === current.id)?.label ?? label, shown.find((b) => b.id === current.id)?.color ?? color);
         }}
         onPointerUp={() => {
+          if (painting.current && paint.current && onMasks) {
+            painting.current = false;
+            onMasks([
+              ...masks,
+              { id: crypto.randomUUID(), label, color, width: natural.w, height: natural.h, counts: encodeCocoRle(paint.current, natural.w, natural.h) }
+            ]);
+            paint.current = null;
+          }
           const current = drag.current;
           drag.current = null;
           if (current?.kind === "draw" && draft && draft.w >= 2 && draft.h >= 2) {
@@ -278,19 +339,30 @@ export function ImageCanvas({
                 key={b.id}
                 className="sorot-image-box"
                 data-selected={selected === b.id}
-                style={{ left: b.x, top: b.y, width: b.w, height: b.h, borderColor: b.color }}
+                style={{ left: b.x, top: b.y, width: b.w, height: b.h, borderColor: b.color, transform: b.angle ? `rotate(${b.angle}deg)` : undefined, transformOrigin: "center center" }}
               >
                 <span style={{ background: b.color }}>{b.label}</span>
               </div>
             ))}
             {draft && <div className="sorot-image-box" style={{ left: draft.x, top: draft.y, width: draft.w, height: draft.h, borderColor: color }} />}
             <svg className="sorot-image-shapes" width={natural.w || 1} height={natural.h || 1}>
+              {masks.map((mask) => {
+                const bits = decodeCocoRle(mask.counts, mask.width, mask.height);
+                const cells: Array<[number, number]> = [];
+                for (let y = 0; y < mask.height; y += 2) {
+                  for (let x = 0; x < mask.width; x += 2) {
+                    if (bits[y * mask.width + x]) cells.push([x, y]);
+                  }
+                }
+                return cells.map(([x, y], i) => <rect key={`${mask.id}-${i}`} x={x} y={y} width={2} height={2} fill={mask.color} fillOpacity={0.45} />);
+              })}
               {polygons.map((shape) => (
-                <polygon
+                <path
                   key={shape.id}
-                  points={shape.points.map((pt) => pt.join(",")).join(" ")}
+                  d={[shape.points, ...(shape.holes ?? [])].map((ring) => `M ${ring.map((pt) => pt.join(" ")).join(" L ")} Z`).join(" ")}
                   fill={shape.color}
                   fillOpacity={0.25}
+                  fillRule="evenodd"
                   stroke={shape.color}
                   strokeWidth={2 / scale}
                   onPointerDown={(e) => {

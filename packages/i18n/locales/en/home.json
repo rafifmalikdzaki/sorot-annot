@@ -36,7 +36,20 @@
     "overlap": "Share checked by two people",
     "trainFile": "Train Parquet",
     "testFile": "Test Parquet",
-    "guideline": "Labeling rules for this project"
+    "guideline": "Labeling rules for this project",
+    "importProgress": "Imported {done} of {total} rows",
+    "sourceHint": "Add a file now, or skip and add data later.",
+    "skipSource": "Skip for now",
+    "next": "Next",
+    "startProject": "Open the project",
+    "inviteNow": "Create an annotator invite",
+    "step": {
+      "project": "1. Project",
+      "source": "2. Source",
+      "map": "3. Map columns",
+      "invite": "4. Invite",
+      "start": "5. Start"
+    }
   },
   "items": {
     "practice": "Project practice",

@@ -17,7 +17,7 @@ export function HomeScreen() {
     ...revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId)
   ]);
   const doneCount = mySubmittedItemIds.size;
-  const remaining = Math.max(0, items.length - items.filter((i) => mySubmittedItemIds.has(i.id)).length);
+  const remaining = Math.max(0, items.filter((i) => !mySubmittedItemIds.has(i.id)).length);
   const rows = useRows();
   const needsReviewCount = overview?.decision ?? rows.filter((r) => r.state === "decision").length;
   const manages = role === "admin" || role === "organizer";

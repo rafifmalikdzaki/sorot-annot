@@ -31,7 +31,7 @@ export function ReviewScreen() {
         value={tab}
         onChange={(next) => open(next)}
         tabs={[
-          { key: "queue" as const, name: t("overview:decisionRows"), count: waiting },
+          { key: "queue" as const, name: waiting > 0 ? `${t("overview:decisionRows")} · ${t("review:waitingBadge")}` : t("overview:decisionRows"), count: waiting },
           { key: "feed" as const, name: t("overview:latest") },
           { key: "discuss" as const, name: t("discuss:tab") }
         ]}

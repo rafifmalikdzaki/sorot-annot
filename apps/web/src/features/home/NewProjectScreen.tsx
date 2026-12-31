@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { instantiateTemplate, type BuiltinTemplateId } from "@sorot/template";
+import { createAuthClient } from "@sorot/store-server";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 
 /**
  * Templates whose whole path works: import, label, review and export.
- * The other built-in ones have no labeling screen yet, so offering them would lead nowhere.
  */
 export const READY_TEMPLATES = [
   "highlight",
@@ -27,13 +27,19 @@ export const READY_TEMPLATES = [
   "pdf_doc",
   "audio_transcript",
   "video_tracks",
-  "signal"
+  "signal",
+  "label_tree",
+  "mask",
+  "medical_slices"
 ] as const satisfies readonly BuiltinTemplateId[];
+
+const STEPS = ["project", "source", "map", "invite", "start"] as const;
 
 export function NewProjectScreen() {
   const { t } = useTranslation();
-  const { locale, store, createProject, openProject, setRoute, projects } = useAppStore();
+  const { locale, store, createProject, openProject, setRoute, projects, apiBaseUrl } = useAppStore();
   const online = store.capabilities.auth;
+  const [step, setStep] = useState<(typeof STEPS)[number]>("project");
   const [templateId, setTemplateId] = useState<BuiltinTemplateId>("highlight");
   const [templateLocale, setTemplateLocale] = useState<"id" | "en">(locale);
   const [name, setName] = useState("");
@@ -50,6 +56,10 @@ export function NewProjectScreen() {
   const [trainFile, setTrainFile] = useState<File | null>(null);
   const [testFile, setTestFile] = useState<File | null>(null);
   const [guideline, setGuideline] = useState("");
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [sourceNote, setSourceNote] = useState<string | null>(null);
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [textColumn, setTextColumn] = useState("text");
   const chosen = instantiateTemplate(templateId, templateLocale);
 
   const create = async () => {
@@ -73,7 +83,8 @@ export function NewProjectScreen() {
         for (let i = 0; i < 500; i += 1) {
           const status = await fetch(`/api/jobs/${body.jobId}`, { credentials: "include" });
           if (!status.ok) throw new Error("import");
-          const progress = (await status.json()) as { status: string };
+          const progress = (await status.json()) as { status: string; cursor?: number; total?: number };
+          setSourceNote(t("home:wizard.importProgress", { done: progress.cursor ?? 0, total: progress.total ?? 0 }));
           if (progress.status === "done") {
             finished = true;
             break;
@@ -85,12 +96,23 @@ export function NewProjectScreen() {
         return;
       }
       const project = await createProject({ name, description, templateId, templateLocale, perItem, blindMode, loadSamples });
-      await openProject(project.id, "data");
       if (guideline.trim()) await useAppStore.getState().saveNewGuideline(guideline.trim());
+      setProjectId(project.id);
+      if (!online) {
+        await openProject(project.id, "data");
+        return;
+      }
+      setStep("source");
     } catch {
       setFailed(true);
-      setBusy(false);
     }
+    setBusy(false);
+  };
+
+  const invite = async () => {
+    if (!projectId) return;
+    const res = await createAuthClient(apiBaseUrl).createInvitation({ projectId, role: "annotator" });
+    if (res.ok && res.data.inviteUrl) setInviteUrl(res.data.inviteUrl);
   };
 
   return (
@@ -98,9 +120,10 @@ export function NewProjectScreen() {
       <div>
         <h1 style={{ fontSize: "32px" }}>{t("home:projects.new")}</h1>
         <p>{t("home:wizard.lead")}</p>
+        {online && !pii && <p>{t(`home:wizard.step.${step}`)}</p>}
       </div>
 
-      {online && (
+      {online && step === "project" && (
         <label className="sorot-check">
           <input type="checkbox" checked={pii} onChange={(e) => setPii(e.target.checked)} />
           {t("home:wizard.piiProject")}
@@ -132,9 +155,10 @@ export function NewProjectScreen() {
             {t("home:wizard.testFile")}
             <input type="file" accept=".parquet" onChange={(e) => setTestFile(e.target.files?.[0] ?? null)} />
           </label>
+          {sourceNote && <p>{sourceNote}</p>}
         </Card>
       )}
-      {!pii && <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {!pii && step === "project" && <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <legend style={{ fontSize: "18px", fontWeight: 700, marginBottom: "10px" }}>{t("home:wizard.pickTemplate")}</legend>
         <div className="sorot-projects">
           {READY_TEMPLATES.map((id) => {
@@ -155,7 +179,7 @@ export function NewProjectScreen() {
         </div>
       </fieldset>}
 
-      {!pii && <Card>
+      {!pii && step === "project" && <Card>
         <div className="sorot-form">
           <label>
             {t("home:wizard.projectName")}
@@ -212,13 +236,91 @@ export function NewProjectScreen() {
         )}
       </Card>}
 
+      {!pii && step === "source" && projectId && (
+        <Card>
+          <h2 style={{ fontSize: "18px" }}>{t("home:wizard.step.source")}</h2>
+          <p>{t("home:wizard.sourceHint")}</p>
+          <input
+            type="file"
+            accept=".csv,.tsv,.json,.jsonl,.parquet"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file || !projectId) return;
+              void (async () => {
+                if (file.name.endsWith(".parquet")) {
+                  const uploaded = await fetch(`/api/projects/${projectId}/sources/upload`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "content-type": "application/vnd.apache.parquet" },
+                    body: file
+                  });
+                  if (!uploaded.ok) throw new Error("upload");
+                  const probe = (await uploaded.json()) as { sourceId: string; columns: string[] };
+                  setTextColumn(probe.columns.includes("text") ? "text" : (probe.columns[0] ?? "text"));
+                  setSourceNote(probe.sourceId);
+                  setStep("map");
+                  return;
+                }
+                setStep("map");
+              })().catch(() => setFailed(true));
+            }}
+          />
+          <Button onClick={() => setStep("invite")}>{t("home:wizard.skipSource")}</Button>
+        </Card>
+      )}
+
+      {!pii && step === "map" && projectId && (
+        <Card>
+          <h2 style={{ fontSize: "18px" }}>{t("home:wizard.step.map")}</h2>
+          <label>
+            {t("data:textColumn")}
+            <input className="sorot-input" value={textColumn} onChange={(e) => setTextColumn(e.target.value)} />
+          </label>
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (!sourceNote) {
+                setStep("invite");
+                return;
+              }
+              void fetch(`/api/projects/${projectId}/sources`, {
+                method: "POST",
+                credentials: "include",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ sourceId: sourceNote, kind: "local_file", ref: "upload.parquet", revision: "1", columnsMap: { text: textColumn } })
+              }).then(() => setStep("invite")).catch(() => setFailed(true));
+            }}
+          >
+            {t("home:wizard.next")}
+          </Button>
+        </Card>
+      )}
+
+      {!pii && step === "invite" && (
+        <Card>
+          <h2 style={{ fontSize: "18px" }}>{t("home:wizard.step.invite")}</h2>
+          <Button onClick={() => void invite()}>{t("home:wizard.inviteNow")}</Button>
+          {inviteUrl && <code style={{ display: "block", marginTop: "8px", wordBreak: "break-all" }}>{inviteUrl}</code>}
+          <Button onClick={() => setStep("start")}>{t("home:wizard.next")}</Button>
+        </Card>
+      )}
+
+      {!pii && step === "start" && projectId && (
+        <Card>
+          <h2 style={{ fontSize: "18px" }}>{t("home:wizard.step.start")}</h2>
+          <Button variant="ink" onClick={() => void openProject(projectId, "data")}>{t("home:wizard.startProject")}</Button>
+        </Card>
+      )}
+
       {failed && <Card role="alert">{t("home:wizard.failed")}</Card>}
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <Button variant="ink" disabled={busy} onClick={() => void create()}>
-          {t(busy ? "home:wizard.creating" : "home:wizard.finish")}
-        </Button>
-        {projects.length > 0 && <Button onClick={() => setRoute("projects")}>{t("common:cancel")}</Button>}
-      </div>
+      {(pii || step === "project") && (
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <Button variant="ink" disabled={busy} onClick={() => void create()}>
+            {t(busy ? "home:wizard.creating" : "home:wizard.finish")}
+          </Button>
+          {projects.length > 0 && <Button onClick={() => setRoute("projects")}>{t("common:cancel")}</Button>}
+        </div>
+      )}
     </div>
   );
 }

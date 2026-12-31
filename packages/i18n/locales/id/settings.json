@@ -1,5 +1,7 @@
 {
   "title": "Pengaturan",
+  "workspaceUsers": "Pengguna ruang kerja",
+  "datasetCatalog": "Katalog dataset",
   "overlapWarning": "Mengubah tumpang tindih atau mode buta tidak menulis ulang baris yang sudah ditugaskan.",
   "tabLabels": "Label",
   "tabGuideline": "Guideline",

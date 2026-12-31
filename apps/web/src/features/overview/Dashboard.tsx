@@ -157,10 +157,11 @@ export function Dashboard() {
   const answers = activity.filter((e) => e.kind === "submitted" || e.kind === "flagged" || e.kind === "changed");
   const firstAnswers = answers.filter((e) => e.kind !== "changed");
   const left = rows.reduce((sum, r) => sum + (r.state === "open" || r.state === "partial" ? Math.max(0, perItem - r.submitted.length) : 0), 0);
-  const labelCounts = countLabels(rows);
+  const labelCounts = overview?.labels?.length ? overview.labels : countLabels(rows);
   const marked = labelCounts.reduce((sum, l) => sum + l.n, 0);
-  const active = new Set(answers.map((e) => e.actorId));
+  const active = new Set((overview?.people ?? []).map((p) => p.actorId).concat(answers.map((e) => e.actorId)));
   const idle = people.filter((p) => p.role === "annotator" && !active.has(p.id)).length;
+  const leftFromServer = overview ? Math.max(0, overview.open + overview.partial) : left;
   const review = (tab: ReviewTab, itemId: string | null = null) => {
     openReviewAt(tab, itemId);
     setRoute("review");
@@ -213,7 +214,7 @@ export function Dashboard() {
       </div>
 
       <div className="sorot-two">
-        <DailyAnswers answers={firstAnswers} left={left} />
+        <DailyAnswers answers={firstAnswers} left={leftFromServer} />
         <Card>
           <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("overview:attention")}</h2>
           <ul className="sorot-attention">

@@ -1,5 +1,7 @@
 {
   "title": "Settings",
+  "workspaceUsers": "Workspace users",
+  "datasetCatalog": "Dataset catalog",
   "overlapWarning": "Changing overlap or blind mode does not rewrite rows that are already assigned.",
   "tabLabels": "Labels",
   "tabGuideline": "Guideline",

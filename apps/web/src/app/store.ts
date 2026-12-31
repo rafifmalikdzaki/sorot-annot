@@ -52,7 +52,17 @@ export interface AppState {
   items: Item[];
   /** How many rows the open project has. The browser may hold only the current page or queue. */
   itemTotal: number;
-  overview: { total: number; answered: number; open: number; partial: number; decision: number; done: number } | null;
+  overview: {
+    total: number;
+    answered: number;
+    open: number;
+    partial: number;
+    decision: number;
+    done: number;
+    labels?: Array<{ label: string; n: number }>;
+    people?: Array<{ actorId: string; n: number }>;
+    days?: Array<{ day: string; n: number }>;
+  } | null;
   reviewAfter: number;
   reviewNext: number | null;
   /** Rows this annotator has already submitted. Used so discussions open after the batch moves on. */
@@ -394,9 +404,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             await store.putWorkspace(ws);
           }
           const projects = await store.listProjects(ws?.id);
-          if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+          // Keep /undang until the invite is accepted. An existing session still needs the join form.
+          if (/^\/(masuk|setup-admin|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
           set({ workspace: ws, projects });
-          await get().followAddress();
+          // An invite link lives in the hash. Following the app address would replace that token before the join form reads it.
+          if (!window.location.pathname.startsWith("/undang")) await get().followAddress();
           set({ ready: true });
         } catch {
           // Never leave someone on the loading screen: say the server failed and offer another try.
@@ -412,10 +424,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async hydrate() {
     // Back, Forward, and an address typed by hand.
-    window.addEventListener("popstate", () => {
+    const onAddress = () => {
       const { ready, authState, store } = get();
+      if (window.location.pathname.startsWith("/undang")) return;
       if (ready && (!store.capabilities.auth || authState?.authenticated)) void get().followAddress();
-    });
+    };
+    window.addEventListener("popstate", onAddress);
+    window.addEventListener("hashchange", onAddress);
     // Auto-detect Sorot server when hosted behind apps/server or configured via VITE_SOROT_API_URL
     if (typeof window !== "undefined") {
       const configured = (import.meta.env.VITE_SOROT_API_URL as string | undefined) ?? "";
@@ -434,8 +449,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             welcome: h.data.welcome ?? null,
             emailSignIn: h.data.authProviders?.some((p) => p.id === "email" && p.available) ?? false
           });
-          // An invite or sign-in link is handled first, even when someone is already signed in here.
-          if (window.location.hash.startsWith("#token=")) {
+          if (window.location.pathname.startsWith("/undang")) {
+            const invite = /#token=([^&]+)/.exec(window.location.hash);
+            if (invite?.[1]) sessionStorage.setItem("sorot-invite-token", decodeURIComponent(invite[1]));
+          }
+          // Sign-in links are handled first. An invite keeps the current session so an existing account can join.
+          if (window.location.hash.startsWith("#token=") && !window.location.pathname.startsWith("/undang")) {
             set({ ...SIGNED_OUT, authState: { authenticated: false } });
             return;
           }
@@ -493,13 +512,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     }
     const online = store.capabilities.auth;
+    // Quarantine is an upload tool. Annotators and reviewers cannot read it, and a 403 would stop the project from opening.
+    const manager = ["admin", "organizer"].includes(get().role);
     const [threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] = await Promise.all([
       store.listThreads(projectId),
       store.listLabelSetVersions(projectId),
       store.listGuidelineVersions(projectId),
       store.listSampleFieldRevisions(projectId),
       store.listImportRecipes(projectId),
-      store.listQuarantineRows(projectId),
+      manager ? store.listQuarantineRows(projectId) : Promise.resolve([]),
       store.listMembers(projectId)
     ]);
     let items: Item[] = [];
@@ -810,7 +831,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         const overview = (await res.json()) as AppState["overview"] & { revisions?: AnnotationRevision[]; decisions?: Decision[] };
         if (overview) {
           set({
-            overview: { total: overview.total, answered: overview.answered, open: overview.open, partial: overview.partial, decision: overview.decision, done: overview.done }
+            overview: {
+              total: overview.total,
+              answered: overview.answered,
+              open: overview.open,
+              partial: overview.partial,
+              decision: overview.decision,
+              done: overview.done,
+              ...(overview.labels ? { labels: overview.labels } : {}),
+              ...(overview.people ? { people: overview.people } : {}),
+              ...(overview.days ? { days: overview.days } : {})
+            }
           });
         }
       }

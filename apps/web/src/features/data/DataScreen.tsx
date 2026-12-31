@@ -387,16 +387,20 @@ export function DataScreen() {
                   }).then(async (res) => {
                     if (!res.ok) throw new Error("hf");
                     const body = (await res.json()) as { rowCount: number; jobId?: string };
+                    let done = false;
                     if (body.jobId) {
                       for (let i = 0; i < 500; i += 1) {
                         const status = await fetch(`/api/jobs/${body.jobId}`, { credentials: "include" });
                         if (!status.ok) break;
                         const progress = (await status.json()) as { status: string };
-                        if (progress.status === "done") break;
+                        if (progress.status === "done") {
+                          done = true;
+                          break;
+                        }
                         await new Promise((resolve) => setTimeout(resolve, 400));
                       }
                     }
-                    setSourceNote(t("data:largeReady", { count: body.rowCount }));
+                    setSourceNote(t(done || !body.jobId ? "data:largeReady" : "data:searchBuilding", { count: body.rowCount }));
                     await useAppStore.getState().selectProject(activeProjectId);
                   }).catch(() => setErrorMsg(t("errors:unsupportedFile")));
                 }}

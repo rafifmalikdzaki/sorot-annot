@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   can,
@@ -16,6 +16,20 @@ import { useLabels, useNames, useRows } from "../overview/hooks";
 import { ImageCanvas } from "../image/ImageCanvas";
 import { AudioStage, VideoStage } from "../media/MediaStages";
 
+function GoldBadge({ itemId }: { itemId: string }) {
+  const { t } = useTranslation();
+  const { apiBaseUrl, activeProjectId, role } = useAppStore();
+  const [gold, setGold] = useState(false);
+  useEffect(() => {
+    if (!activeProjectId || (role !== "admin" && role !== "organizer" && role !== "reviewer")) return;
+    void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/gold-ids`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : { itemIds: [] }))
+      .then((body: { itemIds?: string[] }) => setGold((body.itemIds ?? []).includes(itemId)))
+      .catch(() => setGold(false));
+  }, [activeProjectId, apiBaseUrl, itemId, role]);
+  return gold && role !== "annotator" ? <Badge>{t("review:goldSample")}</Badge> : null;
+}
+
 export function ReviewQueue({ startId }: { startId: string | null }) {
   const { t } = useTranslation();
   const {
@@ -32,6 +46,7 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [checks, setChecks] = useState({ visible: true, important: true, clear: true });
+  const [selectedSpan, setSelectedSpan] = useState<{ start: number; end: number } | null>(null);
 
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
   const isFreeText = ["write", "caption", "correction", "qa", "transcribe"].includes(
@@ -112,6 +127,7 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <h1 style={{ fontSize: "26px" }}>{t("review:title")}</h1>
+      <GoldBadge itemId={currentItem.id} />
 
       {!decisionPerm.allowed && (
         <Card style={{ background: "var(--sorot-unsure)" }}>{t("review:selfReviewBlocked")}</Card>
@@ -157,16 +173,22 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
         </div>
 
         {typeof currentItem.content.image === "string" && (
-          <ImageCanvas
-            src={currentItem.content.image}
-            readOnly
-            label=""
-            color="#FFE94D"
-            labels={{ fit: t("work:media.fit"), zoomIn: t("work:media.zoomIn"), zoomOut: t("work:media.zoomOut"), missing: t("work:media.missing") }}
-            boxes={submittedRevs.flatMap((r, n) =>
-              r.payload.flatMap((p) => (p.type === "bbox" ? [{ id: `${r.id}-${p.id}`, x: p.x, y: p.y, w: p.w, h: p.h, label: `A${n + 1}`, color: "#FFE94D" }] : []))
-            )}
-          />
+          <div>
+            <h2 style={{ fontSize: "16px" }}>{t("review:sideBySide")}</h2>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
+              {submittedRevs.map((r, n) => (
+                <ImageCanvas
+                  key={r.id}
+                  src={currentItem.content.image as string}
+                  readOnly
+                  label=""
+                  color="#FFE94D"
+                  labels={{ fit: t("work:media.fit"), zoomIn: t("work:media.zoomIn"), zoomOut: t("work:media.zoomOut"), missing: t("work:media.missing") }}
+                  boxes={r.payload.flatMap((p) => (p.type === "bbox" ? [{ id: `${r.id}-${p.id}`, x: p.x, y: p.y, w: p.w, h: p.h, label: `A${n + 1}`, color: "#FFE94D" }] : []))}
+                />
+              ))}
+            </div>
+          </div>
         )}
         {typeof currentItem.content.audio === "string" && (
           <AudioStage
@@ -205,7 +227,8 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
                 key={`${seg.start}-${i}`}
                 className={cls}
                 title={seg.votes.map((v) => `${nameOf(v.annotatorId)}: ${labels.name(v.label)}`).join(" | ")}
-                style={{ padding: "2px 1px", borderRadius: "3px" }}
+                style={{ padding: "2px 1px", borderRadius: "3px", cursor: "pointer" }}
+                onClick={() => setSelectedSpan({ start: seg.start, end: seg.end })}
               >
                 {seg.text}
               </span>
@@ -224,6 +247,17 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
               </li>
             ))}
           </ul>
+        )}
+
+        {textVersions.length > 1 && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px", marginTop: "12px" }}>
+            {textVersions.map((v, idx) => (
+              <Card key={v.actorId}>
+                <strong>{`A${idx + 1}`}</strong>
+                <p>{v.text}</p>
+              </Card>
+            ))}
+          </div>
         )}
 
         {isFreeText && textVersions.length > 0 && (
@@ -312,7 +346,7 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
         </div>
       </Card>
 
-      <RowThreads key={currentItem.id} itemId={currentItem.id} text={itemText} />
+        <RowThreads key={currentItem.id} itemId={currentItem.id} text={itemText} range={selectedSpan} />
     </div>
   );
 }

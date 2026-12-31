@@ -68,5 +68,8 @@
   "role.keep": "Simpan",
   "role.do_not_import": "Jangan diimpor",
   "searchMiss": "Tidak ada baris yang cocok dengan pencarian ini.",
-  "filterEmpty": "Tidak ada baris yang cocok dengan filter ini."
+  "filterEmpty": "Tidak ada baris yang cocok dengan filter ini.",
+  "assignTo": "Tugaskan ke",
+  "assignRows": "Tugaskan baris ini",
+  "exportFiltered": "Ekspor halaman ini"
 }
