@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAppStore } from "../../app/store";
 import { useTranslation } from "react-i18next";
 import { Tabs } from "../../ui/Tabs";
 import { ActivityFeed } from "../overview/ActivityFeed";
@@ -9,6 +10,10 @@ import { ReviewQueue } from "./ReviewQueue";
 
 export function ReviewScreen() {
   const { t } = useTranslation();
+  const loadFullProject = useAppStore((s) => s.loadFullProject);
+  useEffect(() => {
+    void loadFullProject();
+  }, [loadFullProject]);
   useLiveRefresh();
   const waiting = useRows().filter((r) => r.state === "decision").length;
   const [tab, setTab] = useState<ReviewTab>(reviewStart.tab);

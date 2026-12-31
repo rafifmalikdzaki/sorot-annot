@@ -3,7 +3,28 @@ import { toCodePoints, type AnswerPayload } from "@sorot/core";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { formatTime } from "../auth/LoginAndActivity";
 import { RowThreads } from "../discuss/Discussion";
+import { useAppStore } from "../../app/store";
 import { useLabels, useNames, useTags } from "./hooks";
+
+function GoldButton({ itemId, answer }: { itemId: string; answer: readonly AnswerPayload[] }) {
+  const { t } = useTranslation();
+  const { role, store, apiBaseUrl, activeProjectId } = useAppStore();
+  if (!store.capabilities.auth || (role !== "admin" && role !== "organizer") || !activeProjectId || answer.length === 0) return null;
+  return (
+    <Button
+      onClick={() =>
+        void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/gold`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ itemId, answer })
+        })
+      }
+    >
+      {t("overview:useAsGold")}
+    </Button>
+  );
+}
 import type { Row, RowState } from "./rows";
 
 export const STATE_COLOR: Record<RowState, string> = {
@@ -78,6 +99,7 @@ export function RowPanel({ row, onClose, onReview }: { row: Row; onClose: () => 
       <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
         <h2 style={{ fontSize: "18px" }}>{t("overview:rowDetail")}</h2>
         <Button onClick={onClose}>{t("common:close")}</Button>
+        <GoldButton itemId={row.item.id} answer={row.answer} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         <p style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", fontSize: "13px", overflowWrap: "anywhere" }}>

@@ -363,7 +363,7 @@ export function createAuthClient(
     revokeOtherSessions: () =>
       call<{ ok: boolean }>("/api/auth/sessions/revoke-others", { method: "POST" }),
     createInvitation: (body: { projectId: string; role: string; email?: string | null }) =>
-      call<{ ok?: boolean; inviteUrl?: string; expiresAt?: string; error?: string }>("/api/invitations", {
+      call<{ ok?: boolean; id?: string; inviteUrl?: string; expiresAt?: string; error?: string }>("/api/invitations", {
         method: "POST",
         body: JSON.stringify(body)
       }),
@@ -373,6 +373,11 @@ export function createAuthClient(
       call<{ ok?: boolean; error?: string }>(
         `/api/invitations/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId)}`,
         { method: "DELETE" }
+      ),
+    refreshInvitation: (projectId: string, id: string) =>
+      call<{ ok?: boolean; id?: string; inviteUrl?: string; expiresAt?: string; error?: string }>(
+        `/api/invitations/${encodeURIComponent(id)}/refresh?projectId=${encodeURIComponent(projectId)}`,
+        { method: "POST" }
       ),
     acceptInvitation: (body: {
       token: string;

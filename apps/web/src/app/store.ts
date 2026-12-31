@@ -50,6 +50,9 @@ export interface AppState {
   activeProjectId: string | null;
   templates: Record<string, ProjectTemplate>;
   items: Item[];
+  /** How many rows the open project has. The browser may hold only the current page or queue. */
+  itemTotal: number;
+  overview: { total: number; answered: number; open: number; partial: number; decision: number; done: number } | null;
   revisions: AnnotationRevision[];
   decisions: Decision[];
   threads: Thread[];
@@ -99,6 +102,10 @@ export interface AppState {
   appendDecision: (dec: Decision) => Promise<void>;
   /** Adds answers, decisions and comments that arrived since the project was loaded. */
   refreshActivity: () => Promise<void>;
+  /** Loads every row through the chunked job API, for review and export. */
+  loadFullProject: () => Promise<void>;
+  /** Asks the server for the next reserved labeling batch. */
+  claimNextBatch: () => Promise<void>;
   saveThread: (thread: Thread) => Promise<void>;
   /** Adds a message: to a thread, or as the start of a new one about a row or part of its text. */
   addComment: (input: { itemId: string; threadId?: string; segment?: Thread["segment"]; kind: CommentKind; body: string }) => Promise<void>;
@@ -177,7 +184,7 @@ function makeHash(text: string): string {
 }
 
 const NO_PROJECT = {
-  people: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  people: [], activeProjectId: null, items: [], itemTotal: 0, overview: null, revisions: [], decisions: [], threads: [], labelSets: [],
   guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: []
 } satisfies Partial<AppState>;
 
@@ -227,6 +234,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeProjectId: null,
   templates: loadTemplates(),
   items: [],
+  itemTotal: 0,
+  overview: null,
   revisions: [],
   decisions: [],
   threads: [],
@@ -474,24 +483,56 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       return true;
     }
-    const [items, revisions, decisions, threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] =
-      await Promise.all([
-        store.listItems(projectId),
-        store.listRevisions(projectId),
-        store.listDecisions(projectId),
-        store.listThreads(projectId),
-        store.listLabelSetVersions(projectId),
-        store.listGuidelineVersions(projectId),
-        store.listSampleFieldRevisions(projectId),
-        store.listImportRecipes(projectId),
-        store.listQuarantineRows(projectId),
-        store.listMembers(projectId)
+    const online = store.capabilities.auth;
+    const [threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] = await Promise.all([
+      store.listThreads(projectId),
+      store.listLabelSetVersions(projectId),
+      store.listGuidelineVersions(projectId),
+      store.listSampleFieldRevisions(projectId),
+      store.listImportRecipes(projectId),
+      store.listQuarantineRows(projectId),
+      store.listMembers(projectId)
+    ]);
+    let items: Item[] = [];
+    let revisions: AnnotationRevision[] = [];
+    let decisions: Decision[] = [];
+    let itemTotal = 0;
+    let overview: AppState["overview"] = null;
+    if (!online) {
+      [items, revisions, decisions] = await Promise.all([store.listItems(projectId), store.listRevisions(projectId), store.listDecisions(projectId)]);
+      itemTotal = items.length;
+    } else if (get().role === "annotator") {
+      const queue = await fetch(`${get().apiBaseUrl}/api/projects/${projectId}/label-next`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ claim: true })
+      });
+      if (!queue.ok) throw new Error("queue");
+      const body = (await queue.json()) as { items: Item[]; revisions: AnnotationRevision[] };
+      items = body.items;
+      revisions = await store.listRevisions(projectId);
+      itemTotal = items.length;
+    } else {
+      const [pageRes, overviewRes] = await Promise.all([
+        fetch(`${get().apiBaseUrl}/api/store/projects/${projectId}/item-page?limit=50`, { credentials: "include" }),
+        fetch(`${get().apiBaseUrl}/api/projects/${projectId}/overview`, { credentials: "include" })
       ]);
+      if (!pageRes.ok || !overviewRes.ok) throw new Error("page");
+      const page = (await pageRes.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; total: number };
+      overview = (await overviewRes.json()) as AppState["overview"];
+      items = page.items;
+      revisions = page.revisions;
+      decisions = page.decisions;
+      itemTotal = page.total;
+    }
     if (mine !== turn) return false;
     set({
       ...(get().activeProjectId === projectId ? {} : NO_PROJECT),
       activeProjectId: projectId,
       items,
+      itemTotal,
+      overview,
       revisions,
       decisions,
       threads,
@@ -652,8 +693,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { store } = get();
     await store.appendRevision(rev);
     if (get().activeProjectId !== rev.projectId) return;
-    const revisions = await store.listRevisions(rev.projectId);
-    if (get().activeProjectId === rev.projectId) set({ revisions });
+    const revisions = await store.listRevisions(rev.projectId, rev.itemId);
+    if (get().activeProjectId === rev.projectId) {
+      set((now) => ({ revisions: [...now.revisions.filter((r) => r.itemId !== rev.itemId), ...revisions] }));
+    }
   },
 
   async appendDecision(dec) {
@@ -662,6 +705,44 @@ export const useAppStore = create<AppState>((set, get) => ({
     await store.appendDecision(dec);
     const decisions = await store.listDecisions(activeProjectId);
     if (get().activeProjectId === activeProjectId) set({ decisions });
+  },
+
+  async loadFullProject() {
+    const { store, activeProjectId, apiBaseUrl, items, itemTotal } = get();
+    if (!store.capabilities.auth || !activeProjectId || items.length >= itemTotal) return;
+    const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "bundle" })
+    });
+    if (!started.ok) return;
+    const job = (await started.json()) as { id: string };
+    for (let i = 0; i < 500; i += 1) {
+      const step = await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
+      if (!step.ok) return;
+      const body = (await step.json()) as { status: string };
+      if (body.status === "done") break;
+    }
+    const done = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+    if (!done.ok || get().activeProjectId !== activeProjectId) return;
+    const bundle = (await done.json()) as { items?: Item[]; revisions?: AnnotationRevision[]; decisions?: Decision[] };
+    if (bundle.items) set({ items: bundle.items, revisions: bundle.revisions ?? [], decisions: bundle.decisions ?? [], itemTotal: bundle.items.length });
+  },
+
+  async claimNextBatch() {
+    const { store, activeProjectId, apiBaseUrl } = get();
+    if (!store.capabilities.auth || !activeProjectId || get().role !== "annotator") return;
+    const queue = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/label-next`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: true })
+    });
+    if (!queue.ok || get().activeProjectId !== activeProjectId) return;
+    const body = (await queue.json()) as { items: Item[]; revisions: AnnotationRevision[] };
+    const revisions = await store.listRevisions(activeProjectId);
+    set({ items: body.items, revisions, itemTotal: body.items.length });
   },
 
   async refreshActivity() {
@@ -694,6 +775,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       const members = await store.listMembers(projectId).catch(() => null);
       if (members && get().activeProjectId === projectId) set({ members });
       await get().loadPeople();
+    }
+    if (store.capabilities.auth && get().role !== "annotator") {
+      const res = await fetch(`${get().apiBaseUrl}/api/projects/${projectId}/overview`, { credentials: "include" }).catch(() => null);
+      if (res?.ok && get().activeProjectId === projectId) {
+        const overview = (await res.json()) as AppState["overview"] & { revisions?: AnnotationRevision[]; decisions?: Decision[] };
+        if (overview) {
+          set({
+            overview: { total: overview.total, answered: overview.answered, open: overview.open, partial: overview.partial, decision: overview.decision, done: overview.done },
+            ...(overview.revisions ? { revisions: overview.revisions } : {}),
+            ...(overview.decisions ? { decisions: overview.decisions } : {})
+          });
+        }
+      }
     }
   },
 

@@ -1,4 +1,5 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import type { AnnotationRevision, Decision } from "@sorot/core";
 import { useTranslation } from "react-i18next";
 import { formatNumber } from "@sorot/i18n";
 import { isEmptyTag, type Item, type TagValue } from "@sorot/core";
@@ -8,7 +9,7 @@ import { useLabels, useRows, useTags } from "../overview/hooks";
 import { TagInput } from "../tags/Tags";
 import { openReviewAt } from "../overview/reviewStart";
 import { MarkedText, RowPanel, STATE_COLOR } from "../overview/RowPanel";
-import { ROW_STATES, countLabels, type RowState } from "../overview/rows";
+import { ROW_STATES, buildRows, countLabels, type RowState } from "../overview/rows";
 import { filterItemsFuzzy } from "./fuzzy";
 
 const PAGE = 50;
@@ -55,8 +56,11 @@ function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, val
 
 export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: TagValue) => Promise<void> }) {
   const { t } = useTranslation();
-  const { locale, setRoute } = useAppStore();
-  const rows = useRows();
+  const { locale, setRoute, store, apiBaseUrl, activeProjectId, projects } = useAppStore();
+  const localRows = useRows();
+  const [remoteRows, setRemoteRows] = useState<typeof localRows | null>(null);
+  const [remoteTotal, setRemoteTotal] = useState<number | null>(null);
+  const rows = remoteRows ?? localRows;
   const labels = useLabels();
   const [typed, setTyped] = useState("");
   const query = useDeferredValue(typed);
@@ -64,6 +68,50 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
   const [wanted, setPage] = useState(1);
   const [picked, setPicked] = useState<string | null>(null);
   const num = (n: number) => formatNumber(n, locale);
+  const online = store.capabilities.auth;
+  const perItem = projects.find((p) => p.id === activeProjectId)?.annotatorsPerItem ?? 2;
+
+  useEffect(() => {
+    if (!online || !activeProjectId) {
+      setRemoteRows(null);
+      setRemoteTotal(null);
+      return;
+    }
+    let live = true;
+    const load = async () => {
+      const items: Item[] = [];
+      const revisions: AnnotationRevision[] = [];
+      const decisions: Decision[] = [];
+      const filtered = Boolean(query.trim() || filter.state || filter.label || filter.tag || filter.split);
+      let after = filtered ? 0 : Math.max(0, wanted - 1) * 50;
+      let total = 0;
+      for (let guard = 0; guard < 400; guard += 1) {
+        const q = new URLSearchParams({ limit: "50", after: String(after) });
+        if (query.trim()) q.set("q", query.trim());
+        if (filter.state) q.set("state", filter.state);
+        const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?${q}`, { credentials: "include" });
+        if (!res.ok) return;
+        const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
+        items.push(...page.items);
+        revisions.push(...page.revisions);
+        decisions.push(...page.decisions);
+        total = page.total;
+        if (page.next == null || !filtered) break;
+        after = page.next;
+      }
+      if (!live) return;
+      const built = buildRows(items, revisions, decisions, perItem).map((row, i) => ({
+        ...row,
+        number: (filtered ? 0 : after) + i + 1
+      }));
+      setRemoteRows(built);
+      setRemoteTotal(filtered ? built.length : total);
+    };
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [online, activeProjectId, apiBaseUrl, query, filter.state, filter.label, filter.tag, filter.split, perItem, wanted]);
 
   const splits = useMemo(() => {
     const counts = new Map<string, number>();
@@ -93,9 +141,9 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
       ),
     [rows, filter, query, tagsOf]
   );
-  const pages = Math.max(1, Math.ceil(matching.length / PAGE));
+  const pages = Math.max(1, Math.ceil((remoteTotal ?? matching.length) / PAGE));
   const page = Math.min(wanted, pages);
-  const shown = matching.slice((page - 1) * PAGE, page * PAGE);
+  const shown = remoteRows && remoteTotal != null && !query.trim() && !filter.state && !filter.label && !filter.tag && !filter.split ? remoteRows : matching.slice((page - 1) * PAGE, page * PAGE);
   const open = rows.find((r) => r.item.id === picked);
   const most = counts[0]?.n ?? 1;
   const review = (itemId: string) => {
@@ -196,7 +244,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
                   <th scope="col">#</th>
                   <th scope="col">
                     {t("data:tableText")}
-                    <small>{t("overview:matching", { count: num(matching.length) })}</small>
+                    <small>{t("overview:matching", { count: num(remoteRows && !filter.label && !filter.tag && !filter.split && !query.trim() && !filter.state ? (remoteTotal ?? matching.length) : matching.length) })}</small>
                   </th>
                   <th scope="col">
                     {t("overview:labels")}

@@ -27,7 +27,13 @@
     "localeId": "Bahasa Indonesia",
     "localeEn": "Bahasa Inggris",
     "creating": "Membuat…",
-    "failed": "Project gagal dibuat. Coba lagi."
+    "failed": "Project gagal dibuat. Coba lagi.",
+    "piiProject": "Project verifikasi data pribadi",
+    "dataset": "Nama dataset",
+    "revision": "Revisi dataset",
+    "overlap": "Bagian yang dicek dua orang",
+    "trainFile": "Parquet latih",
+    "testFile": "Parquet uji"
   },
   "items": {
     "practice": "Latihan project ini",

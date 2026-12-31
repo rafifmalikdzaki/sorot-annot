@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   buildCocoJson,
@@ -70,6 +70,10 @@ const CONVERT_SAMPLE_FORMATS = [
 
 export function ResultsScreen() {
   const { t } = useTranslation();
+  const loadFullProject = useAppStore((s) => s.loadFullProject);
+  useEffect(() => {
+    void loadFullProject();
+  }, [loadFullProject]);
   const [tab, setTab] = useState<"agreement" | "calculator" | "picker" | "studio">("agreement");
   const {
     activeProjectId,

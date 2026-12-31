@@ -342,6 +342,10 @@ export function TextWorkbench() {
       setSkipReason("");
       setWarningMsg(null);
       if (itemIndex < items.length - 1) setItemIndex((i) => i + 1);
+      else if (useAppStore.getState().store.capabilities.auth && useAppStore.getState().role === "annotator") {
+        await useAppStore.getState().claimNextBatch();
+        setItemIndex(0);
+      }
     } catch {
       setWarningMsg(t("verify:saveError"));
     } finally {

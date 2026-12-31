@@ -38,6 +38,7 @@ import { need } from "./policy.js";
 import { registerMediaRoutes } from "./media.js";
 import { registerProjectSummary } from "./project-summary.js";
 import { registerVerifyRoutes } from "./verify/routes.js";
+import { registerScaleRoutes } from "./scale.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
 export interface SorotAppOptions {
@@ -873,6 +874,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       }
       return c.json({
         ok: true,
+        id: created.id,
         inviteUrl: `${opts.authConfig.publicUrl.replace(/\/$/, "")}/undang#token=${created.token}`,
         token: created.token,
         expiresAt: created.expiresAt
@@ -895,6 +897,36 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!guard.ok) return guard.response;
     await auth.revokeInvitation(c.req.param("id"), projectId);
     return c.json({ ok: true });
+  });
+
+  app.post("/api/invitations/:id/refresh", async (c) => {
+    const projectId = c.req.query("projectId") ?? "";
+    const guard = await enforceNeed(c, "project.manage", { kind: "project", projectId });
+    if (!guard.ok) return guard.response;
+    const refreshed = await auth.refreshInvitation(c.req.param("id"), projectId);
+    if (!refreshed) return c.json({ error: "not_found" }, 404);
+    if (guard.user) {
+      await recordActivity(
+        db,
+        {
+          actorId: guard.user.id,
+          actorLabel: guard.user.username ?? guard.user.id,
+          actorRole: guard.user.role,
+          category: "account",
+          action: "invitation.refreshed",
+          projectId,
+          result: "ok",
+          sessionId: guard.session?.id ?? null
+        },
+        hmacKey
+      );
+    }
+    return c.json({
+      ok: true,
+      id: refreshed.id,
+      inviteUrl: `${opts.authConfig.publicUrl.replace(/\/$/, "")}/undang#token=${refreshed.token}`,
+      expiresAt: refreshed.expiresAt
+    });
   });
 
   app.post("/api/invitations/accept", async (c) => {
@@ -1537,7 +1569,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    return saveInProject(
+    const saved = await saveInProject(
       c,
       "items",
       rows,
@@ -1548,6 +1580,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         return { search_text: `${item.externalId ?? ""} ${text}`.toLowerCase() };
       }
     );
+    for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
+      const missing = await db.all<{ id: string }>(
+        "SELECT id FROM items WHERE project_id = ? AND position IS NULL ORDER BY id",
+        [projectId]
+      );
+      const start = Number((await db.get<{ n: number }>("SELECT COALESCE(MAX(position), -1) AS n FROM items WHERE project_id = ?", [projectId]))?.n ?? -1);
+      for (const [i, row] of missing.entries()) {
+        await db.run("UPDATE items SET position = ? WHERE id = ?", [start + 1 + i, row.id]);
+      }
+    }
+    return saved;
   });
 
   app.get("/api/store/items/:id", async (c) => {
@@ -1582,8 +1625,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!guard.ok) return guard.response;
     const verifying = await isVerification(projectId);
     const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
+    const annotatorOnly = !!guard.actor && guard.actor.role === "annotator";
     const rows =
-      verifying && !manager
+      (verifying && !manager) || annotatorOnly
         ? await db.all<{ data_json: string }>(
             `SELECT i.data_json FROM items i
              JOIN assignments a ON a.item_id = i.id AND a.annotator_id = ?
@@ -1954,6 +1998,38 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       [projectId]
     );
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
+  });
+
+  registerScaleRoutes(app, {
+    db,
+    guard: (c, action, projectId) => enforceNeed(c, action, { kind: "project", projectId }),
+    signedInManager: async (c) => {
+      const authRes = await requireAuth(c);
+      if (!authRes.ok) return authRes;
+      if (authRes.bypassed) return { ok: true, actor: null };
+      if (authRes.user.role !== "admin" && authRes.user.role !== "organizer") {
+        return { ok: false, response: c.json({ error: "forbidden" }, 403) };
+      }
+      return { ok: true, actor: authRes.actor };
+    },
+    addMember: async (projectId, actor) => {
+      const existing = await db.get("SELECT id FROM members WHERE project_id = ? AND data_json LIKE ?", [projectId, `%"userId":"${actor.id}"%`]);
+      if (existing) return;
+      const project = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [projectId]);
+      const workspaceId = project ? (JSON.parse(project.data_json) as Project).workspaceId : "";
+      const member = {
+        id: createId(),
+        projectId,
+        workspaceId,
+        userId: actor.id,
+        displayName: actor.id,
+        email: null,
+        role: actor.role,
+        active: true,
+        createdAt: new Date().toISOString()
+      };
+      await db.run("INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?)", [member.id, projectId, JSON.stringify(member)]);
+    }
   });
 
   registerVerifyRoutes(app, {

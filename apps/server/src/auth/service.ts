@@ -786,7 +786,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       projectId: string;
       email: string | null;
       role: Role;
-    }): Promise<{ token: string; expiresAt: string }> {
+    }): Promise<{ id: string; token: string; expiresAt: string }> {
       if (input.email && cfg.allowedDomains && cfg.allowedDomains.length > 0) {
         const domain = input.email.split("@")[1]?.toLowerCase() ?? "";
         if (!cfg.allowedDomains.map((d) => d.toLowerCase()).includes(domain)) {
@@ -794,13 +794,14 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         }
       }
       const token = randomBytes(16).toString("base64url");
+      const id = randomBytes(12).toString("hex");
       const now = new Date();
       const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
       await db.run(
         `INSERT INTO invitations (id, project_id, email, role, token_hash, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
-          randomBytes(12).toString("hex"),
+          id,
           input.projectId,
           input.email?.toLowerCase() ?? null,
           input.role,
@@ -809,7 +810,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           now.toISOString()
         ]
       );
-      return { token, expiresAt };
+      return { id, token, expiresAt };
     },
 
     async createAgentToken(input: {
@@ -1067,6 +1068,18 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         "UPDATE invitations SET revoked_at = ? WHERE id = ? AND project_id = ? AND revoked_at IS NULL AND accepted_at IS NULL",
         [new Date().toISOString(), id, projectId]
       );
+    },
+
+    /** The old link stops working. The new one keeps the same role and email, for another 7 days. */
+    async refreshInvitation(id: string, projectId: string): Promise<{ id: string; token: string; expiresAt: string; email: string | null; role: Role } | null> {
+      const row = await db.get<{ email: string | null; role: Role; accepted_at: string | null; revoked_at: string | null; expires_at: string }>(
+        "SELECT email, role, accepted_at, revoked_at, expires_at FROM invitations WHERE id = ? AND project_id = ?",
+        [id, projectId]
+      );
+      if (!row || row.accepted_at || row.revoked_at || row.expires_at <= new Date().toISOString()) return null;
+      await this.revokeInvitation(id, projectId);
+      const created = await this.createInvitation({ projectId, email: row.email, role: row.role });
+      return { ...created, email: row.email, role: row.role };
     },
 
     async acceptInvitation(input: {

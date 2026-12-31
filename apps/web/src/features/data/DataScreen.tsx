@@ -32,6 +32,7 @@ export function DataScreen() {
     revisions,
     quarantineRows,
     actorId,
+    itemTotal,
     appendItems,
     mergeBundleData,
     appendSampleFieldRevision
@@ -392,7 +393,7 @@ export function DataScreen() {
         </Card>
       )}
 
-      {tab === "rows" && (items.length > 0 ? <RowsBrowser key={activeProjectId} onTag={tagRows} /> : <Card>{t("data:tableEmpty")}</Card>)}
+      {tab === "rows" && (items.length > 0 || itemTotal > 0 ? <RowsBrowser key={activeProjectId} onTag={tagRows} /> : <Card>{t("data:tableEmpty")}</Card>)}
     </div>
   );
 }

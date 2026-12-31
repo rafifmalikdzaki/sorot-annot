@@ -142,7 +142,7 @@ function PeopleTable({ rows, activity }: { rows: Row[]; activity: Activity[] }) 
 /** What an organizer needs at a glance: progress, pace, people, and what is waiting for them. */
 export function Dashboard() {
   const { t } = useTranslation();
-  const { setRoute, locale, people, projects, activeProjectId } = useAppStore();
+  const { setRoute, locale, people, projects, activeProjectId, overview } = useAppStore();
   useLiveRefresh();
   const rows = useRows();
   const activity = useActivity();
@@ -150,7 +150,10 @@ export function Dashboard() {
   const perItem = projects.find((p) => p.id === activeProjectId)?.annotatorsPerItem ?? 2;
   const num = (n: number) => formatNumber(n, locale);
   const count = (state: RowState) => rows.filter((r) => r.state === state).length;
-  const [done, decision, partial, open] = [count("done"), count("decision"), count("partial"), count("open")];
+  const [done, decision, partial, open] = overview
+    ? [overview.done, overview.decision, overview.partial, overview.open]
+    : [count("done"), count("decision"), count("partial"), count("open")];
+  const totalRows = overview?.total ?? rows.length;
   const answers = activity.filter((e) => e.kind === "submitted" || e.kind === "flagged" || e.kind === "changed");
   const firstAnswers = answers.filter((e) => e.kind !== "changed");
   const left = rows.reduce((sum, r) => sum + (r.state === "open" || r.state === "partial" ? Math.max(0, perItem - r.submitted.length) : 0), 0);
@@ -163,7 +166,7 @@ export function Dashboard() {
     setRoute("review");
   };
 
-  if (rows.length === 0) {
+  if (totalRows === 0) {
     return (
       <Card>
         <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("overview:noDataTitle")}</h2>
@@ -180,8 +183,8 @@ export function Dashboard() {
       <div className="sorot-tiles">
         {(
           [
-            [rows.length, "totalRows", () => setRoute("data")],
-            [rows.length - open, "answeredRows", () => review("feed")],
+            [totalRows, "totalRows", () => setRoute("data")],
+            [overview?.answered ?? rows.length - open, "answeredRows", () => review("feed")],
             [done, "doneRows", () => review("feed")],
             [decision, "decisionRows", () => review("queue")]
           ] as const
@@ -196,8 +199,8 @@ export function Dashboard() {
       <div className="sorot-two">
         <Card>
           <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("overview:progress")}</h2>
-          <Bar name={t("overview:answeredRows")} value={rows.length - open} total={rows.length} color="var(--sorot-active)" />
-          <Bar name={t("overview:doneRows")} value={done} total={rows.length} color="var(--sorot-label-1)" />
+          <Bar name={t("overview:answeredRows")} value={overview?.answered ?? rows.length - open} total={totalRows} color="var(--sorot-active)" />
+          <Bar name={t("overview:doneRows")} value={done} total={totalRows} color="var(--sorot-label-1)" />
           <p className="sorot-muted" style={{ marginTop: "8px" }}>{t("overview:perItem", { count: perItem })}</p>
         </Card>
         <Card>

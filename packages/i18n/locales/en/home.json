@@ -27,7 +27,13 @@
     "localeId": "Indonesian",
     "localeEn": "English",
     "creating": "Creating…",
-    "failed": "The project couldn't be created. Try again."
+    "failed": "The project couldn't be created. Try again.",
+    "piiProject": "PII verification project",
+    "dataset": "Dataset name",
+    "revision": "Dataset revision",
+    "overlap": "Share checked by two people",
+    "trainFile": "Train Parquet",
+    "testFile": "Test Parquet"
   },
   "items": {
     "practice": "Project practice",

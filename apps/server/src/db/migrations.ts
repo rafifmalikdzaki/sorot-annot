@@ -375,6 +375,36 @@ const MIGRATIONS: Migration[] = [
       }
       return stmts;
     }
+  },
+  {
+    version: 6,
+    name: "queues_gold_and_jobs",
+    sql() {
+      return [
+        `UPDATE items SET position = (
+           SELECT COUNT(*) FROM items AS earlier
+           WHERE earlier.project_id = items.project_id AND earlier.id <= items.id
+         ) - 1 WHERE position IS NULL`,
+        `CREATE TABLE IF NOT EXISTS gold_keys (
+          project_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          PRIMARY KEY (project_id, item_id)
+        )`,
+        `CREATE TABLE IF NOT EXISTS jobs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          cursor INTEGER NOT NULL DEFAULT 0,
+          total INTEGER NOT NULL DEFAULT 0,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at)"
+      ];
+    }
   }
 ];
 

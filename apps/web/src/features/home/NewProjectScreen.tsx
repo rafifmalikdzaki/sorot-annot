@@ -46,6 +46,12 @@ export function NewProjectScreen() {
   const [blindMode, setBlindMode] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [pii, setPii] = useState(false);
+  const [dataset, setDataset] = useState("");
+  const [revision, setRevision] = useState("");
+  const [overlap, setOverlap] = useState(0.1);
+  const [trainFile, setTrainFile] = useState<File | null>(null);
+  const [testFile, setTestFile] = useState<File | null>(null);
   const chosen = instantiateTemplate(templateId, templateLocale);
 
   const create = async () => {
@@ -53,6 +59,31 @@ export function NewProjectScreen() {
     setBusy(true);
     setFailed(false);
     try {
+      if (pii) {
+        if (!trainFile || !testFile || !dataset.trim() || !revision.trim()) throw new Error("missing");
+        const { createLocalBytesSource } = await import("@sorot/sources");
+        const read = async (file: File, split: string) => {
+          const src = createLocalBytesSource(file.name, new Uint8Array(await file.arrayBuffer()));
+          const desc = await src.describe();
+          return { split, rows: await src.rows(0, desc.rowCount ?? 0) };
+        };
+        const res = await fetch("/api/verify/import", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            projectName: name.trim() || "PII",
+            dataset: dataset.trim(),
+            revision: revision.trim(),
+            overlap,
+            splits: [await read(testFile, "test"), await read(trainFile, "train")]
+          })
+        });
+        if (!res.ok) throw new Error("import");
+        const body = (await res.json()) as { projectId: string };
+        await openProject(body.projectId, "data");
+        return;
+      }
       const project = await createProject({ name, description, templateId, templateLocale, perItem, blindMode, loadSamples });
       await openProject(project.id, "data");
     } catch {
@@ -68,7 +99,41 @@ export function NewProjectScreen() {
         <p>{t("home:wizard.lead")}</p>
       </div>
 
-      <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {online && (
+        <label className="sorot-check">
+          <input type="checkbox" checked={pii} onChange={(e) => setPii(e.target.checked)} />
+          {t("home:wizard.piiProject")}
+        </label>
+      )}
+      {pii && (
+        <Card>
+          <label>
+            {t("home:wizard.projectName")}
+            <input className="sorot-input" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label>
+            {t("home:wizard.dataset")}
+            <input className="sorot-input" value={dataset} onChange={(e) => setDataset(e.target.value)} />
+          </label>
+          <label>
+            {t("home:wizard.revision")}
+            <input className="sorot-input" value={revision} onChange={(e) => setRevision(e.target.value)} />
+          </label>
+          <label>
+            {t("home:wizard.overlap")}
+            <input className="sorot-input" type="number" min={0} max={1} step={0.05} value={overlap} onChange={(e) => setOverlap(Number(e.target.value))} />
+          </label>
+          <label>
+            {t("home:wizard.trainFile")}
+            <input type="file" accept=".parquet" onChange={(e) => setTrainFile(e.target.files?.[0] ?? null)} />
+          </label>
+          <label>
+            {t("home:wizard.testFile")}
+            <input type="file" accept=".parquet" onChange={(e) => setTestFile(e.target.files?.[0] ?? null)} />
+          </label>
+        </Card>
+      )}
+      {!pii && <fieldset style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
         <legend style={{ fontSize: "18px", fontWeight: 700, marginBottom: "10px" }}>{t("home:wizard.pickTemplate")}</legend>
         <div className="sorot-projects">
           {READY_TEMPLATES.map((id) => {
@@ -87,9 +152,9 @@ export function NewProjectScreen() {
             );
           })}
         </div>
-      </fieldset>
+      </fieldset>}
 
-      <Card>
+      {!pii && <Card>
         <div className="sorot-form">
           <label>
             {t("home:wizard.projectName")}
@@ -140,7 +205,7 @@ export function NewProjectScreen() {
             })}
           </div>
         )}
-      </Card>
+      </Card>}
 
       {failed && <Card role="alert">{t("home:wizard.failed")}</Card>}
       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
