@@ -20,7 +20,8 @@ export async function openTestDb(dialect: "sqlite" | "postgres"): Promise<DbPort
     await runMigrations(db);
     return db;
   }
-  const name = `sorot_test_${process.pid}_${Date.now()}_${(seq += 1)}`;
+  // Worker threads share a pid, so the name also needs a random suffix.
+  const name = `sorot_test_${process.pid}_${Date.now()}_${(seq += 1)}_${Math.random().toString(36).slice(2, 8)}`;
   const admin = async (sql: string) => {
     const client = new pg.Client({ connectionString: adminUrl });
     await client.connect();

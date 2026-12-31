@@ -707,12 +707,17 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       const lines: string[] = [];
       if (source && files) {
         const rows = await readSourceRows(db, files, source, job.cursor, JOB_PAGE);
+        const params: Array<string | number> = [];
         for (const [i, row] of rows.entries()) {
           const text = String(row[source.columnsMap.text] ?? "").toLowerCase();
           lines.push(JSON.stringify({ row: job.cursor + i, text }));
+          params.push(job.project_id, source.id, job.cursor + i, text);
+        }
+        if (rows.length > 0) {
           await db.run(
-            "INSERT INTO search_rows (project_id, source_id, row_index, text) VALUES (?, ?, ?, ?) ON CONFLICT (project_id, row_index) DO UPDATE SET text = excluded.text",
-            [job.project_id, source.id, job.cursor + i, text]
+            `INSERT INTO search_rows (project_id, source_id, row_index, text) VALUES ${rows.map(() => "(?, ?, ?, ?)").join(", ")}
+             ON CONFLICT (project_id, row_index) DO UPDATE SET text = excluded.text`,
+            params
           );
         }
       } else {

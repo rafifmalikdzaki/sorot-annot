@@ -48,11 +48,7 @@ const ALL_TABLES = [
   "webhooks",
   "webhook_outbox",
   "activity_events",
-  "auth_meta",
-  "search_rows",
-  "gold_results",
-  "passkeys",
-  "passkey_challenges"
+  "auth_meta"
 ];
 
 const MIGRATIONS: Migration[] = [

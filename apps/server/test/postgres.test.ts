@@ -12,7 +12,7 @@ import { importPii } from "../src/verify/import.js";
 const adminUrl = process.env.SOROT_TEST_DATABASE_URL;
 
 describe.skipIf(!adminUrl)("Postgres integration", () => {
-  const dbName = `sorot_test_${process.pid}_${Date.now()}`;
+  const dbName = `sorot_test_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   let db: DbPort;
   let dbUrl: string;
 
