@@ -71,7 +71,7 @@ export function TextWorkbench() {
   const {
     activeProjectId, projects, items, revisions, labelSets, guidelines, templates,
     actorId, actorName, workspace, members, decisions, threads, sampleFieldRevisions,
-    recipes, quarantineRows, appendRevision, labelMode
+    recipes, quarantineRows, appendRevision, labelMode, openProject
   } = store;
   const advanced = labelMode === "advanced";
 
@@ -420,7 +420,21 @@ export function TextWorkbench() {
     URL.revokeObjectURL(url);
   };
 
-  if (!project || !item) return <Card>{t("work:emptyQueue")}</Card>;
+  if (!project) return null;
+  if (items.length === 0) {
+    return (
+      <Card>
+        <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("overview:noDataTitle")}</h2>
+        <p style={{ marginBottom: "14px" }}>{t("overview:noDataBody")}</p>
+        {activeProjectId && (
+          <Button variant="primary" onClick={() => void openProject(activeProjectId, "data")}>
+            {t("overview:addData")}
+          </Button>
+        )}
+      </Card>
+    );
+  }
+  if (!item) return <Card>{t("work:emptyQueue")}</Card>;
 
   const spans = draftPayloads.filter((p) => p.type === "span");
   const picked = spans.find((s) => s.id === selectedSpanIds.at(-1));

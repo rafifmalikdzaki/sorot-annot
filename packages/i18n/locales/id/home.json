@@ -38,6 +38,7 @@
     "testFile": "Parquet uji",
     "guideline": "Aturan pelabelan project ini",
     "importProgress": "Sudah masuk {done} dari {total} baris",
+    "importedRows": "{count} baris diimpor",
     "sourceHint": "Tambahkan file sekarang, atau lewati dan isi data nanti.",
     "skipSource": "Lewati dulu",
     "next": "Lanjut",

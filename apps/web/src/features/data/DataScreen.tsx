@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { createId, type Item, type TagValue } from "@sorot/core";
 import { importSorotJson } from "@sorot/format";
 import { applySchema, inferSchema, type InferredRole, type RawRow, type SchemaInferenceResult } from "@sorot/schema";
-import { createHuggingFaceSource, createLocalBytesSource } from "@sorot/sources";
+import { createHuggingFaceSource } from "@sorot/sources";
+import { readAllRowsFromFile } from "./importLocalFile";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { Tabs } from "../../ui/Tabs";
@@ -116,22 +117,7 @@ export function DataScreen() {
           return;
         }
       }
-      const buf = new Uint8Array(await file.arrayBuffer());
-      const src = createLocalBytesSource(file.name, buf);
-      const desc = await src.describe();
-      const total = desc.rowCount ?? 0;
-      const rows: RawRow[] = [];
-      if (total > 0) {
-        for (let offset = 0; offset < total; offset += 1000) {
-          rows.push(...(await src.rows(offset, Math.min(1000, total - offset))));
-        }
-      } else {
-        for (let offset = 0; offset < 1_000_000; offset += 1000) {
-          const chunk = await src.rows(offset, 1000);
-          rows.push(...chunk);
-          if (chunk.length < 1000) break;
-        }
-      }
+      const rows = await readAllRowsFromFile(file);
       setPendingRows(rows);
       setInferred(inferSchema(rows));
     } catch (err) {

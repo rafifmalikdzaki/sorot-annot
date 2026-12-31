@@ -38,6 +38,7 @@
     "testFile": "Test Parquet",
     "guideline": "Labeling rules for this project",
     "importProgress": "Imported {done} of {total} rows",
+    "importedRows": "Imported {count} rows",
     "sourceHint": "Add a file now, or skip and add data later.",
     "skipSource": "Skip for now",
     "next": "Next",
