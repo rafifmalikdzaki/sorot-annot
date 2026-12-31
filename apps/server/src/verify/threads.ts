@@ -58,7 +58,11 @@ export function registerThreadRoutes({ db, route, audit, canManage, stillBlind }
     const names = manager ? await memberNames(db) : null;
     const roles = new Map((await db.all<{ id: string; role: string }>("SELECT id, role FROM users")).map((u) => [u.id, u.role]));
     const numbers = new Map<string, string[]>();
-    for (const m of known.flatMap((th) => th.comments.map((c) => ({ ...c, itemId: th.itemId }))).sort((a, b) => (`${a.createdAt} ${a.id}` < `${b.createdAt} ${b.id}` ? -1 : 1))) {
+    for (const m of known.flatMap((th) => th.comments.map((c) => ({ ...c, itemId: th.itemId }))).sort((a, b) => {
+      const left = `${a.createdAt} ${a.id}`;
+      const right = `${b.createdAt} ${b.id}`;
+      return left < right ? -1 : left > right ? 1 : 0;
+    })) {
       const authors = numbers.get(m.itemId) ?? [];
       if (!authors.includes(m.authorId)) authors.push(m.authorId);
       numbers.set(m.itemId, authors);

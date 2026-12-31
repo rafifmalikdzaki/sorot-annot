@@ -56,7 +56,8 @@ export function App() {
     );
   }
 
-  if (serverDown || (store.capabilities.auth && (!authState?.authenticated || authState.session?.requiresTotp))) {
+  const inviteOpen = typeof window !== "undefined" && window.location.pathname.startsWith("/undang");
+  if (serverDown || inviteOpen || (store.capabilities.auth && (!authState?.authenticated || authState.session?.requiresTotp))) {
     return <WelcomeScreen />;
   }
 

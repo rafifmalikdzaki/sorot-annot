@@ -9,6 +9,7 @@
   "metricUndefined": "Undefined: {reason}",
   "diffMap": "Disagreement map",
   "exportTitle": "Export results",
+  "exportFileReady": "Download the export file",
   "exportStepScope": "1. Pick scope",
   "exportStepFormat": "2. Pick format",
   "exportStepDownload": "3. Download",

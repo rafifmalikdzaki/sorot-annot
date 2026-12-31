@@ -226,7 +226,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
 
     const queueRes = await app.request(`/api/projects/${projId}/queue`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: "https://sorot.example" },
       body: JSON.stringify({
         user: "ann-1",
         itemIds: Array.from({ length: 20 }, (_, i) => `it-${i}`),
@@ -270,8 +270,10 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
 
     const sqliteHandler = createFunctionHandler({
       SOROT_URL: "https://sorot.app",
-      SOROT_SECRET: "secret",
-      DATABASE_URL: "sqlite:./sorot.db"
+      SOROT_SECRET: "secret-that-is-long-enough-32chr",
+      DATABASE_URL: "sqlite:./sorot.db",
+      S3_ENDPOINT: "https://s3.example",
+      S3_BUCKET: "sorot"
     });
     const r2 = await sqliteHandler(new Request("https://sorot.app/api/health"));
     expect(r2.status).toBe(503);
@@ -335,7 +337,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       const setupTok = await auth.createAdminSetupToken();
       const bootRes = await app.request("/api/auth/setup-admin", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({
           token: setupTok.token,
           username: "labadmin",
@@ -355,7 +357,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       // Setup + verify TOTP
       const totpSetupRes = await app.request("/api/auth/totp/setup", {
         method: "POST",
-        headers: { cookie: adminCookie }
+        headers: { cookie: adminCookie, origin: "http://127.0.0.1:3000" }
       });
       expect(totpSetupRes.status).toBe(200);
       const totpSetup = (await totpSetupRes.json()) as { secretHex: string; recoveryCodes: string[] };
@@ -364,7 +366,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       const code = computeTotpCode(totpSetup.secretHex, Math.floor(Date.now() / 30_000));
       const totpVerRes = await app.request("/api/auth/totp/verify", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: adminCookie },
+        headers: { "content-type": "application/json", cookie: adminCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ code })
       });
       expect(totpVerRes.status).toBe(200);
@@ -373,7 +375,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       const projId = createId();
       const createProj = await app.request(`/api/store/projects/${projId}`, {
         method: "PUT",
-        headers: { "content-type": "application/json", cookie: adminCookie },
+        headers: { "content-type": "application/json", cookie: adminCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({
           id: projId,
           workspaceId: "ws1",
@@ -391,7 +393,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       // Invite annotator & accept invitation
       const invRes = await app.request("/api/invitations", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: adminCookie },
+        headers: { "content-type": "application/json", cookie: adminCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ projectId: projId, role: "annotator", email: "bima@ub.ac.id" })
       });
       expect(invRes.status).toBe(200);
@@ -400,7 +402,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
 
       const accRes = await app.request("/api/invitations/accept", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({
           token: invBody.token,
           username: "bima",
@@ -418,7 +420,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
 
       const annForbidden = await app.request("/api/invitations", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: annCookie },
+        headers: { "content-type": "application/json", cookie: annCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ projectId: projId, role: "annotator" })
       });
       expect(annForbidden.status).toBe(403);
@@ -431,7 +433,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       // Webhook SSRF check via HTTP
       const badWh = await app.request(`/api/projects/${projId}/webhooks`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: adminCookie },
+        headers: { "content-type": "application/json", cookie: adminCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ url: "http://127.0.0.1:9999/hook" })
       });
       expect(badWh.status).toBe(400);
@@ -439,7 +441,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
       // Admin agent token create + revoke
       const tokRes = await app.request("/api/admin/agent-tokens", {
         method: "POST",
-        headers: { "content-type": "application/json", cookie: adminCookie },
+        headers: { "content-type": "application/json", cookie: adminCookie, origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ projectId: projId, name: "colab-bot", scopes: ["read_items", "suggest"] })
       });
       expect(tokRes.status).toBe(200);
@@ -449,7 +451,7 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
         (
           await app.request(`/api/admin/agent-tokens/${tokBody.id}`, {
             method: "DELETE",
-            headers: { cookie: adminCookie }
+            headers: { cookie: adminCookie, origin: "http://127.0.0.1:3000" }
           })
         ).status
       ).toBe(200);

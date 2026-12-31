@@ -17,8 +17,8 @@ export async function seedProject(db: DbPort, name: string, texts = ["Kantinnya 
       id: createId(), projectId: project.id, externalId: `uji-${i}`, content: { text }, hash: `uji-${i}`, batch: "uji", group: null,
       page: null, sourceRef: null, datasetTags: {}, inAgreementSet: false, createdAt: now
     };
-    await db.run("INSERT INTO items (id, project_id, external_id, data_json) VALUES (?, ?, ?, ?)", [
-      item.id, project.id, item.externalId, JSON.stringify(item)
+    await db.run("INSERT INTO items (id, project_id, external_id, position, data_json) VALUES (?, ?, ?, ?, ?)", [
+      item.id, project.id, item.externalId, i, JSON.stringify(item)
     ]);
   }
   const labels = [["pos", "Positif", "#B8F28A"], ["neg", "Negatif", "#FF9DB8"]].map(([id, label, color], order) => ({

@@ -38,6 +38,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       ...init,
       headers: {
         "content-type": "application/json",
+        ...(base ? { origin: new URL(base).origin } : {}),
         ...init?.headers
       }
     });
@@ -113,7 +114,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       const res = await f(`${base}/api/store/revisions`, {
         method: "POST",
         credentials: "include",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(base ? { origin: new URL(base).origin } : {}) },
         body: JSON.stringify(rev)
       });
       if (res.status === 409) {
@@ -136,7 +137,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       const res = await f(`${base}/api/store/decisions`, {
         method: "POST",
         credentials: "include",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(base ? { origin: new URL(base).origin } : {}) },
         body: JSON.stringify(dec)
       });
       if (res.status === 403) {
@@ -290,6 +291,7 @@ export function createAuthClient(
       ...init,
       headers: {
         "content-type": "application/json",
+        ...(base ? { origin: new URL(base).origin } : {}),
         ...init?.headers
       }
     });
@@ -363,7 +365,7 @@ export function createAuthClient(
     revokeOtherSessions: () =>
       call<{ ok: boolean }>("/api/auth/sessions/revoke-others", { method: "POST" }),
     createInvitation: (body: { projectId: string; role: string; email?: string | null }) =>
-      call<{ ok?: boolean; inviteUrl?: string; expiresAt?: string; error?: string }>("/api/invitations", {
+      call<{ ok?: boolean; id?: string; inviteUrl?: string; expiresAt?: string; error?: string }>("/api/invitations", {
         method: "POST",
         body: JSON.stringify(body)
       }),
@@ -373,6 +375,11 @@ export function createAuthClient(
       call<{ ok?: boolean; error?: string }>(
         `/api/invitations/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId)}`,
         { method: "DELETE" }
+      ),
+    refreshInvitation: (projectId: string, id: string) =>
+      call<{ ok?: boolean; id?: string; inviteUrl?: string; expiresAt?: string; error?: string }>(
+        `/api/invitations/${encodeURIComponent(id)}/refresh?projectId=${encodeURIComponent(projectId)}`,
+        { method: "POST" }
       ),
     acceptInvitation: (body: {
       token: string;

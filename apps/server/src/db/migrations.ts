@@ -48,7 +48,7 @@ const ALL_TABLES = [
   "webhooks",
   "webhook_outbox",
   "activity_events",
-  "auth_meta",
+  "auth_meta"
 ];
 
 const MIGRATIONS: Migration[] = [
@@ -372,6 +372,217 @@ const MIGRATIONS: Migration[] = [
         EXCEPTION WHEN OTHERS THEN
           NULL;
         END $$`);
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 6,
+    name: "queues_gold_and_jobs",
+    sql(dialect) {
+      const stmts = [
+        `UPDATE items SET position = (
+           SELECT COUNT(*) FROM items AS earlier
+           WHERE earlier.project_id = items.project_id AND earlier.id <= items.id
+         ) - 1 WHERE position IS NULL`,
+        `CREATE TABLE IF NOT EXISTS gold_keys (
+          project_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          created_by TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          PRIMARY KEY (project_id, item_id)
+        )`,
+        `CREATE TABLE IF NOT EXISTS jobs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          cursor INTEGER NOT NULL DEFAULT 0,
+          total INTEGER NOT NULL DEFAULT 0,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at)"
+      ];
+      if (dialect === "postgres") {
+        for (const table of ["gold_keys", "jobs"]) {
+          stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+        }
+        stmts.push(
+          `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                FOREACH t IN ARRAY ARRAY['gold_keys', 'jobs'] LOOP
+                  EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+                END LOOP;
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 7,
+    name: "gold_and_jobs_postgres_rls",
+    sql(dialect) {
+      if (dialect !== "postgres") return [];
+      const stmts: string[] = [];
+      for (const table of ["gold_keys", "jobs"]) {
+        stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      }
+      stmts.push(
+        `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+          FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+              FOREACH t IN ARRAY ARRAY['gold_keys', 'jobs'] LOOP
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+              END LOOP;
+            END IF;
+          END LOOP;
+        END $$`
+      );
+      return stmts;
+    }
+  },
+  {
+    version: 8,
+    name: "item_row_state_and_dataset_sources",
+    sql(dialect) {
+      const stmts = [
+        "ALTER TABLE items ADD COLUMN row_state TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_items_state ON items (project_id, row_state)",
+        `CREATE TABLE IF NOT EXISTS dataset_sources (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_dataset_sources_project ON dataset_sources (project_id)",
+        `CREATE TABLE IF NOT EXISTS dataset_files (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          object_key TEXT NOT NULL,
+          byte_size INTEGER NOT NULL,
+          row_count INTEGER NOT NULL,
+          row_groups_json TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_dataset_files_source ON dataset_files (source_id)"
+      ];
+      if (dialect === "postgres") {
+        for (const table of ["dataset_sources", "dataset_files"]) {
+          stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+        }
+        stmts.push(
+          `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                FOREACH t IN ARRAY ARRAY['dataset_sources', 'dataset_files'] LOOP
+                  EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+                END LOOP;
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 9,
+    name: "search_rows_and_claim_cursor",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS search_rows (
+          project_id TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          row_index INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          PRIMARY KEY (project_id, row_index)
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_search_rows_text ON search_rows (project_id, text)",
+        dialect === "postgres"
+          ? "ALTER TABLE dataset_sources ADD COLUMN IF NOT EXISTS claim_cursor INTEGER NOT NULL DEFAULT 0"
+          : "ALTER TABLE dataset_sources ADD COLUMN claim_cursor INTEGER NOT NULL DEFAULT 0"
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE search_rows ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'search_rows', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 10,
+    name: "gold_results",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS gold_results (
+          project_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          score REAL NOT NULL,
+          ok INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (project_id, item_id, actor_id)
+        )`
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE gold_results ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'gold_results', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 11,
+    name: "passkeys",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS passkeys (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          public_key TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        `CREATE TABLE IF NOT EXISTS passkey_challenges (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          challenge TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        )`
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE passkeys ENABLE ROW LEVEL SECURITY");
+        stmts.push("ALTER TABLE passkey_challenges ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'passkeys', r);
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'passkey_challenges', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
       }
       return stmts;
     }

@@ -9,14 +9,17 @@ import { useRows } from "../overview/hooks";
 /** Overview of one general project. */
 export function HomeScreen() {
   const { t } = useTranslation();
-  const { role, projects, activeProjectId, items, revisions, actorId, setRoute, tourCompleted } = useAppStore();
+  const { role, projects, activeProjectId, items, revisions, actorId, setRoute, tourCompleted, itemTotal, overview, submittedItemIds, claimNextBatch } = useAppStore();
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
-  const mySubmittedItemIds = new Set(revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId));
-  const doneCount = items.filter((i) => mySubmittedItemIds.has(i.id)).length;
-  const remaining = Math.max(0, items.length - doneCount);
+  const mySubmittedItemIds = new Set([
+    ...submittedItemIds,
+    ...revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId)
+  ]);
+  const doneCount = mySubmittedItemIds.size;
+  const remaining = Math.max(0, items.filter((i) => !mySubmittedItemIds.has(i.id)).length);
   const rows = useRows();
-  const needsReviewCount = rows.filter((r) => r.state === "decision").length;
+  const needsReviewCount = overview?.decision ?? rows.filter((r) => r.state === "decision").length;
   const manages = role === "admin" || role === "organizer";
 
   if (!activeProject) return null;
@@ -38,6 +41,9 @@ export function HomeScreen() {
           <Button variant="ink" onClick={() => setRoute(role === "annotator" ? "work" : "review")}>
             {t(role === "annotator" ? "home:annotatorCta" : "home:reviewerCta")}
           </Button>
+          {role === "annotator" && items.length === 0 && (
+            <Button onClick={() => void claimNextBatch()}>{t("home:nextTwenty")}</Button>
+          )}
         </Card>
       )}
 

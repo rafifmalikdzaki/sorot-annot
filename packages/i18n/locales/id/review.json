@@ -9,6 +9,10 @@
   "decideApprove": "Setujui",
   "decideRevision": "Minta revisi",
   "decisionReason": "Alasan keputusan",
+  "commentRequired": "Tulis komentar sebelum meminta revisi.",
+  "waitingBadge": "Menunggu",
+  "goldSample": "Cek emas",
+  "sideBySide": "Berdampingan",
   "commentKind": {
     "tanya": "Tanya",
     "alasan": "Alasan",

@@ -15,14 +15,23 @@ function openInvite(invite: InvitationRow) {
 /** Who can sign in, who has been invited, and how to add or remove them. */
 export function TeamScreen() {
   const { t } = useTranslation();
-  const { apiBaseUrl, activeProjectId } = useAppStore();
+  const { apiBaseUrl, activeProjectId, role } = useAppStore();
+  const [users, setUsers] = useState<Array<{ id: string; username: string | null; email: string | null; role: string; active: boolean }>>([]);
+  const [catalog, setCatalog] = useState<Array<{ id: string; projectId: string; ref: string; rowCount: number; kind: string }>>([]);
   const isVerify = useIsVerifyProject();
   const client = createAuthClient(apiBaseUrl);
   const [inviteRole, setInviteRole] = useState<Role>(isVerify ? "reviewer" : "annotator");
   const [inviteEmail, setInviteEmail] = useState("");
   const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
+  const [inviteUrls, setInviteUrls] = useState<Record<string, string>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [serverMsg, setServerMsg] = useState<string | null>(null);
   const [invites, setInvites] = useState<InvitationRow[]>([]);
+
+  const copyText = async (id: string, url: string) => {
+    await navigator.clipboard.writeText(url);
+    setCopiedId(id);
+  };
 
   const loadInvites = async () => {
     if (!activeProjectId) return;
@@ -32,7 +41,15 @@ export function TeamScreen() {
 
   useEffect(() => {
     void loadInvites();
-  }, [activeProjectId]);
+    if (role === "admin") {
+      void fetch(`${apiBaseUrl}/api/admin/users`, { credentials: "include" })
+        .then((res) => (res.ok ? res.json() : { users: [] }))
+        .then((body: { users?: typeof users }) => setUsers(body.users ?? []));
+    }
+    void fetch(`${apiBaseUrl}/api/catalog`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : { sources: [] }))
+      .then((body: { sources?: typeof catalog }) => setCatalog(body.sources ?? []));
+  }, [activeProjectId, apiBaseUrl, role]);
 
   if (!activeProjectId) {
     return (
@@ -48,6 +65,26 @@ export function TeamScreen() {
       <h1 style={{ fontSize: "26px" }}>{t("settings:teamTitle")}</h1>
       <p style={{ fontSize: "15px", maxWidth: "62ch" }}>{t("settings:teamLead")}</p>
       <PeoplePanel />
+      {role === "admin" && (
+        <Card>
+          <h2 style={{ fontSize: "17px" }}>{t("settings:workspaceUsers")}</h2>
+          <ul>
+            {users.map((user) => (
+              <li key={user.id}>{`${user.username ?? user.email ?? user.id} · ${user.role}${user.active ? "" : " · off"}`}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {catalog.length > 0 && (
+        <Card>
+          <h2 style={{ fontSize: "17px" }}>{t("settings:datasetCatalog")}</h2>
+          <ul>
+            {catalog.map((source) => (
+              <li key={source.id}>{`${source.ref} · ${source.rowCount} · ${source.kind}`}</li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card>
         <h2 style={{ fontSize: "17px", marginBottom: "4px" }}>{t("settings:addPerson")}</h2>
         <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("settings:addPersonHint")}</p>
@@ -82,6 +119,7 @@ export function TeamScreen() {
               });
               if (res.ok && res.data.inviteUrl) {
                 setCreatedInviteUrl(res.data.inviteUrl);
+                if (res.data.id) setInviteUrls((now) => ({ ...now, [res.data.id!]: res.data.inviteUrl! }));
                 await loadInvites();
               } else {
                 setServerMsg(res.data.error ?? "error");
@@ -96,6 +134,9 @@ export function TeamScreen() {
               <code data-testid="invite-url" style={{ wordBreak: "break-all" }}>
                 {createdInviteUrl}
               </code>
+              <div style={{ marginTop: "8px" }}>
+                <Button onClick={() => void copyText("created", createdInviteUrl)}>{t(copiedId === "created" ? "settings:copiedInvite" : "settings:copyInvite")}</Button>
+              </div>
             </div>
           )}
           {serverMsg && <Badge bg="var(--sorot-unsure)">{serverMsg}</Badge>}
@@ -124,14 +165,60 @@ export function TeamScreen() {
                   {t(`common:roles.${invite.role}`)} · {t("settings:inviteUntil", { time: new Date(invite.expiresAt).toLocaleString() })}
                 </p>
               </div>
-              <Button
-                onClick={async () => {
-                  await client.revokeInvitation(activeProjectId, invite.id);
-                  await loadInvites();
-                }}
-              >
-                {t("settings:revokeInvite")}
-              </Button>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Button
+                  onClick={async () => {
+                    setServerMsg(null);
+                    let url = inviteUrls[invite.id];
+                    if (!url) {
+                      const refreshed = await client.refreshInvitation(activeProjectId, invite.id);
+                      if (!refreshed.ok || !refreshed.data.inviteUrl || !refreshed.data.id) {
+                        setServerMsg(refreshed.data.error ?? "error");
+                        return;
+                      }
+                      url = refreshed.data.inviteUrl;
+                      setInviteUrls((now) => ({ ...now, [refreshed.data.id!]: url! }));
+                      setCreatedInviteUrl(url);
+                      setServerMsg(t("settings:inviteRefreshed"));
+                      await loadInvites();
+                      await copyText(refreshed.data.id, url);
+                      return;
+                    }
+                    await copyText(invite.id, url);
+                  }}
+                >
+                  {t(copiedId === invite.id ? "settings:copiedInvite" : "settings:copyInvite")}
+                </Button>
+                <Button
+                  onClick={async () => {
+                    setServerMsg(null);
+                    const refreshed = await client.refreshInvitation(activeProjectId, invite.id);
+                    if (!refreshed.ok || !refreshed.data.inviteUrl || !refreshed.data.id) {
+                      setServerMsg(refreshed.data.error ?? "error");
+                      return;
+                    }
+                    setInviteUrls((now) => ({ ...now, [refreshed.data.id!]: refreshed.data.inviteUrl! }));
+                    setCreatedInviteUrl(refreshed.data.inviteUrl);
+                    setServerMsg(t("settings:inviteRefreshed"));
+                    await loadInvites();
+                  }}
+                >
+                  {t("settings:refreshInvite")}
+                </Button>
+                <Button
+                  onClick={async () => {
+                    setServerMsg(null);
+                    const revoked = await client.revokeInvitation(activeProjectId, invite.id);
+                    if (!revoked.ok) {
+                      setServerMsg(revoked.data.error ?? "error");
+                      return;
+                    }
+                    await loadInvites();
+                  }}
+                >
+                  {t("settings:revokeInvite")}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>

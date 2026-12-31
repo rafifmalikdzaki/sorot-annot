@@ -10,6 +10,14 @@ import { createDiskFileStore } from "./files/disk.js";
 import { createS3FileStore } from "./files/s3.js";
 import { createAuthService, createNodemailerSender } from "./auth/service.js";
 import { createSorotApp } from "./app.js";
+import { dispatchPendingWebhooks } from "./webhooks.js";
+
+export function requireServerSecret(secret: string): string {
+  if (secret.length < 32) {
+    throw new Error("SOROT_SECRET must be at least 32 characters");
+  }
+  return secret;
+}
 
 export function loadOrCreateSecret(dataDir: string): string {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -42,7 +50,7 @@ export function resolveWebDistDir(): string | undefined {
 export async function startNodeServer() {
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
+  const secret = requireServerSecret(process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir));
   const host = process.env.HOST ?? "127.0.0.1";
   const port = Number(process.env.PORT ?? "3000");
   const publicUrl = process.env.SOROT_URL ?? `http://${host}:${port}`;
@@ -81,6 +89,7 @@ export async function startNodeServer() {
           ...(process.env.S3_REGION ? { region: process.env.S3_REGION } : {})
         })
       : createDiskFileStore(join(dataDir, "files"));
+  await files.ensureReady?.();
 
   const mailSender =
     process.env.SMTP_URL && process.env.MAIL_FROM
@@ -125,7 +134,19 @@ export async function startNodeServer() {
       `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
     );
   });
+  const pump = setInterval(() => {
+    void db.all<{ id: string }>("SELECT id FROM jobs WHERE status = 'running' LIMIT 8").then(async (jobs) => {
+      for (const job of jobs) {
+        await app.request(`/api/jobs/${job.id}/step`, {
+          method: "POST",
+          headers: { "x-sorot-job": secret, origin: new URL(publicUrl).origin }
+        });
+      }
+      void dispatchPendingWebhooks(db).catch((err: unknown) => console.error("Webhook dispatch failed:", err));
+    }).catch((err: unknown) => console.error("Job pump failed:", err));
+  }, 1500);
   const shutdown = async () => {
+    clearInterval(pump);
     server.close();
     await db.close();
     cleanupLock();

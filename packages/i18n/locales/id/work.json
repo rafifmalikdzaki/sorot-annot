@@ -1,5 +1,12 @@
 {
   "title": "Meja kerja",
+  "suggestions": "Saran agen",
+  "ignoreSuggestions": "Abaikan saran",
+  "acceptSuggestion": "Terima saran",
+  "charSelect": "Pilih per huruf",
+  "drawPolygon": "Gambar garis luar",
+  "drawHole": "Potong lubang",
+  "slice": "Irisan",
   "progress": "Sampel {index} dari {total}",
   "prev": "Sebelumnya",
   "submitNext": "Kirim dan lanjut",

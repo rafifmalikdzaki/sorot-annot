@@ -101,8 +101,8 @@ export function tagFilter(field: SampleField, value: string): { sql: string; par
     const mine = has(`"fieldId":${JSON.stringify(field.id)}`);
     return {
       sql: `EXISTS (SELECT 1 FROM sample_field_revisions s WHERE s.item_id = i.id AND s.data_json LIKE ? ESCAPE '!' AND s.data_json LIKE ? ESCAPE '!'
-        AND NOT EXISTS (SELECT 1 FROM sample_field_revisions n WHERE n.item_id = s.item_id AND n.data_json LIKE ? ESCAPE '!'
-          AND (n.created_at, n.id) > (s.created_at, s.id)))`,
+        AND s.id = (SELECT n.id FROM sample_field_revisions n WHERE n.item_id = s.item_id AND n.data_json LIKE ? ESCAPE '!'
+          ORDER BY n.created_at DESC, n.id DESC LIMIT 1))`,
       params: [mine, inValue, mine]
     };
   }

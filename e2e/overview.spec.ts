@@ -64,7 +64,8 @@ async function run() {
     await nav(admin, "Data");
     await admin.getByText("Rows: 120").waitFor();
     await admin.getByRole("button", { name: "Open row 1", exact: true }).click();
-    await admin.getByText("budi").first().waitFor();
+    await admin.getByRole("heading", { name: "Row details" }).waitFor();
+    await admin.locator(".sorot-row-panel").getByText("budi").first().waitFor();
     await shot(admin, "g-data");
     await admin.getByRole("button", { name: "Close" }).click();
     await admin.getByRole("button", { name: "3", exact: true }).click();

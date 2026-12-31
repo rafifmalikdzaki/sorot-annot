@@ -245,7 +245,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return [
         { id: "password", available: true },
         { id: "email", available: Boolean(cfg.mailSender) },
-        { id: "passkey", available: false },
+        { id: "passkey", available: true },
         { id: "sso", available: false }
       ];
     },
@@ -786,7 +786,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       projectId: string;
       email: string | null;
       role: Role;
-    }): Promise<{ token: string; expiresAt: string }> {
+    }): Promise<{ id: string; token: string; expiresAt: string }> {
       if (input.email && cfg.allowedDomains && cfg.allowedDomains.length > 0) {
         const domain = input.email.split("@")[1]?.toLowerCase() ?? "";
         if (!cfg.allowedDomains.map((d) => d.toLowerCase()).includes(domain)) {
@@ -794,13 +794,14 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         }
       }
       const token = randomBytes(16).toString("base64url");
+      const id = randomBytes(12).toString("hex");
       const now = new Date();
       const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
       await db.run(
         `INSERT INTO invitations (id, project_id, email, role, token_hash, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
-          randomBytes(12).toString("hex"),
+          id,
           input.projectId,
           input.email?.toLowerCase() ?? null,
           input.role,
@@ -809,7 +810,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           now.toISOString()
         ]
       );
-      return { token, expiresAt };
+      return { id, token, expiresAt };
     },
 
     async createAgentToken(input: {
@@ -1069,22 +1070,44 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       );
     },
 
+    /** The old link stops working. The new one keeps the same role and email, for another 7 days. */
+    async refreshInvitation(id: string, projectId: string): Promise<{ id: string; token: string; expiresAt: string; email: string | null; role: Role } | null> {
+      const row = await db.get<{ email: string | null; role: Role; accepted_at: string | null; revoked_at: string | null; expires_at: string }>(
+        "SELECT email, role, accepted_at, revoked_at, expires_at FROM invitations WHERE id = ? AND project_id = ?",
+        [id, projectId]
+      );
+      if (!row || row.accepted_at || row.revoked_at || row.expires_at <= new Date().toISOString()) return null;
+      await this.revokeInvitation(id, projectId);
+      const created = await this.createInvitation({ projectId, email: row.email, role: row.role });
+      return { ...created, email: row.email, role: row.role };
+    },
+
     async acceptInvitation(input: {
       token: string;
       username: string;
       password: string;
       displayName?: string;
       deviceLabel: string;
+      signedInUserId?: string;
+      sessionToken?: string;
+      sessionId?: string;
     }): Promise<
       | { ok: true; sessionToken: string; sessionId: string; user: UserRecord; projectId: string }
       | { ok: false; code: string }
     > {
-      const pwCheck = validatePasswordPolicy(input.password, input.username);
-      if (!pwCheck.ok) return { ok: false, code: pwCheck.code ?? "invalid_password" };
-
       const nowIso = new Date().toISOString();
       const uname = input.username.trim().toLowerCase();
-      if (uname.length < 2 || uname.length > 254) return { ok: false, code: "invalid_username" };
+      if (!input.signedInUserId && (uname.length < 2 || uname.length > 254)) return { ok: false, code: "invalid_username" };
+      if (!input.signedInUserId) {
+        const pwCheck = validatePasswordPolicy(input.password, input.username);
+        if (!pwCheck.ok) return { ok: false, code: pwCheck.code ?? "invalid_password" };
+      }
+
+      const domainAllowed = (email: string | null) => {
+        if (!email || !cfg.allowedDomains || cfg.allowedDomains.length === 0) return true;
+        const domain = email.split("@")[1]?.toLowerCase() ?? "";
+        return cfg.allowedDomains.map((d) => d.toLowerCase()).includes(domain);
+      };
 
       return db.tx(function* (q) {
         const inv = (yield q.get<{
@@ -1113,12 +1136,65 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
         if (!inv) return { ok: false as const, code: "invalid_or_used" };
         if (inv.accepted_at) return { ok: false as const, code: "already_used" };
         if (inv.expires_at < nowIso) return { ok: false as const, code: "expired" };
+        if (!domainAllowed(inv.email) || !domainAllowed(asEmail(uname))) {
+          return { ok: false as const, code: "domain_not_allowed" };
+        }
+
+        const addMember = async (user: UserRecord) => {
+          const already = await q.get<{ id: string }>(
+            "SELECT id FROM members WHERE project_id = ? AND data_json LIKE ?",
+            [inv.project_id, `%"userId":"${user.id}"%`]
+          );
+          if (!already) {
+            const memberId = `mem_${randomBytes(10).toString("hex")}`;
+            const memberObj = {
+              id: memberId,
+              projectId: inv.project_id,
+              userId: user.id,
+              name: input.displayName?.trim().slice(0, 80) || user.username || user.id,
+              displayName: input.displayName?.trim().slice(0, 80) || user.username || user.id,
+              role: inv.role,
+              createdAt: nowIso
+            };
+            await q.run(
+              "INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?)",
+              [memberId, inv.project_id, JSON.stringify(memberObj)]
+            );
+          }
+        };
+
+        if (input.signedInUserId && input.sessionToken && input.sessionId) {
+          const signed = (yield q.get<UserRecord>("SELECT * FROM users WHERE id = ?", [input.signedInUserId])) as
+            | UserRecord
+            | undefined;
+          if (!signed || signed.active !== 1) return { ok: false as const, code: "unauthenticated" };
+          const signedEmail = (signed.email ?? signed.username ?? "").toLowerCase();
+          if (inv.email && signedEmail !== inv.email.toLowerCase() && (signed.username ?? "").toLowerCase() !== inv.email.toLowerCase()) {
+            return { ok: false as const, code: "email_mismatch" };
+          }
+          const claimed = (yield q.run(
+            "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+            [nowIso, inv.id]
+          )) as { changes: number };
+          if (claimed.changes !== 1) return { ok: false as const, code: "already_used" };
+          yield addMember(signed);
+          return {
+            ok: true as const,
+            sessionToken: input.sessionToken,
+            sessionId: input.sessionId,
+            user: signed,
+            projectId: inv.project_id
+          };
+        }
 
         // Every refusal comes before the claim below: a failed try must never use up the link.
         const existing = (yield q.get<UserRecord>("SELECT * FROM users WHERE username = ? OR email = ?", [uname, uname])) as
           | UserRecord
           | undefined;
         if (existing) return { ok: false as const, code: "username_taken" };
+        if (inv.email && asEmail(uname) && uname !== inv.email.toLowerCase()) {
+          return { ok: false as const, code: "email_mismatch" };
+        }
 
         const claimed = (yield q.run(
           "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
@@ -1134,20 +1210,8 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           [userId, uname, asEmail(uname) ?? inv.email, pwHash, inv.role, nowIso]
         );
 
-        const memberId = `mem_${randomBytes(10).toString("hex")}`;
-        const memberObj = {
-          id: memberId,
-          projectId: inv.project_id,
-          userId,
-          name: input.displayName?.trim().slice(0, 80) || uname,
-          displayName: input.displayName?.trim().slice(0, 80) || uname,
-          role: inv.role,
-          createdAt: nowIso
-        };
-        yield q.run(
-          "INSERT INTO members (id, project_id, data_json) VALUES (?, ?, ?)",
-          [memberId, inv.project_id, JSON.stringify(memberObj)]
-        );
+        const user = (yield q.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId])) as UserRecord;
+        yield addMember(user);
 
         const sessionToken = randomBytes(32).toString("base64url");
         const sessionId = randomBytes(16).toString("hex");
@@ -1156,7 +1220,6 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
            VALUES (?, ?, ?, ?, ?, ?, NULL, 'invitation', 1, ?, NULL)`,
           [sessionId, userId, hashToken(sessionToken), nowIso, nowIso, input.deviceLabel, nowIso]
         );
-        const user = (yield q.get<UserRecord>("SELECT * FROM users WHERE id = ?", [userId])) as UserRecord;
         return { ok: true as const, sessionToken, sessionId, user, projectId: inv.project_id };
       });
     },

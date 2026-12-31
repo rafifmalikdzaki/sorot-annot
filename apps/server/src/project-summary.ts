@@ -54,10 +54,15 @@ export function registerProjectSummary(app: Hono, { db, signedIn, resetRequests,
         actor ? waitingResets(actor) : new Map<string, number>()
       ]);
       const [total, answered, decided] = [byProject(items), byProject(answers), byProject(decisions)];
+      const sources = await db.all<{ project_id: string; data_json: string }>(
+        `SELECT project_id, data_json FROM dataset_sources WHERE ${mine}`,
+        ids
+      );
+      const parquet = new Map(sources.map((row) => [row.project_id, Number((JSON.parse(row.data_json) as { rowCount?: number }).rowCount ?? 0)]));
       return c.json({
         projects: projects.map(({ id }): ProjectSummary => ({
           id,
-          total: total.get(id)?.n ?? 0,
+          total: parquet.get(id) || total.get(id)?.n || 0,
           done: answered.get(id)?.n ?? 0,
           lastActivity: latest(answered.get(id)?.last, decided.get(id)?.last),
           resetRequests: waiting.get(id) ?? 0

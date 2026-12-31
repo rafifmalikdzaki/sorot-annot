@@ -33,7 +33,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
     srv.app.request(path, {
       method: "POST",
-      headers: { "content-type": "application/json", ...headers },
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000", ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body)
     });
 
@@ -45,7 +45,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
       const path = r.path.replace(/:\w+/g, pid);
       const res = await srv.app.request(path, {
         method: r.method,
-        ...(r.method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify({ id: pid, projectId: pid }) })
+        ...(r.method === "GET" ? {} : { headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" }, body: JSON.stringify({ id: pid, projectId: pid }) })
       });
       refused.push(r.path);
       // Sign-in routes answer 400/401 to nonsense; asking for an email link says the same to everyone.
@@ -234,7 +234,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
       }
     });
     const send = (path: string, body: unknown, cookie = "") =>
-      app.request(path, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body) });
+      app.request(path, { method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000", cookie }, body: JSON.stringify(body) });
     const stranger = await (await send("/api/auth/request-link", { email: "asing@uji.test" })).text();
     const got = new Promise<void>((r) => (arrived = r));
     expect(await (await send("/api/auth/request-link", { email: "Rina@uji.test" })).text()).toBe(stranger);
@@ -252,19 +252,19 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
   it("refuses other sites, broken or huge requests, and leaks no internals", async () => {
     expect((await post("/api/auth/login", {}, { origin: "https://evil.example" })).status).toBe(403);
     expect((await post("/api/auth/login", {}, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    const signedIn = await post("/api/auth/login", { username: "labadmin", password: PASSWORD });
     let limited = 0;
     for (let i = 0; i < 31; i += 1) {
       limited = (await post("/api/auth/login", { username: "nobody", password: "wrong-password-xx" }, { "x-vercel-forwarded-for": "203.0.113.9" })).status;
     }
     expect(limited).toBe(429);
-    const signedIn = await post("/api/auth/login", { username: "labadmin", password: PASSWORD });
     const cookie = signedIn.headers.get("set-cookie")?.split(";")[0];
     expect(cookie).toBeTruthy();
     expect(
       (
         await srv.app.request("/api/auth/logout", {
           method: "POST",
-          headers: { cookie: cookie!, "content-type": "application/json", "sec-fetch-site": "cross-site" },
+          headers: { cookie: cookie!, origin: "http://127.0.0.1:3000", "content-type": "application/json", "sec-fetch-site": "cross-site" },
           body: "{}"
         })
       ).status
@@ -275,8 +275,9 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     const res = await srv.app.request("/api/health");
     expect(res.headers.get("x-frame-options")).toBe("DENY");
     expect(res.headers.get("content-security-policy")).toContain("base-uri 'none'");
-    const login = await post("/api/auth/login", { username: "labadmin", password: PASSWORD });
-    expect(login.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Lax/);
+    expect(signedIn.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Lax/);
+    expect(signedIn.headers.get("set-cookie")).toMatch(/Max-Age=\d+/);
+    expect((await post("/api/auth/login", { username: "labadmin", password: PASSWORD }, { origin: "" })).status).toBe(403);
   });
 
   it("lets an organizer remove a reviewer, and ends that person's access", async () => {
@@ -340,7 +341,7 @@ it("asks admins for an authenticator unless the server turns it off", async () =
     const app = createSorotApp({ db: srv.db, authConfig });
     const login = await app.request("/api/auth/login", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
       body: JSON.stringify({ username: "labadmin", password: "kopi malang pagi enak banget 2026" })
     });
     const cookie = login.headers.get("set-cookie")!.split(";")[0]!;

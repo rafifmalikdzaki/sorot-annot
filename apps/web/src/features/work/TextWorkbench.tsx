@@ -81,6 +81,7 @@ export function TextWorkbench() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [itemIndex, setItemIndex] = useState(0);
+  const [suggestions, setSuggestions] = useState<unknown[]>([]);
   const [activeLabelId, setActiveLabelId] = useState("");
   const [anchorWordIdx, setAnchorWordIdx] = useState<number | null>(null);
   const [selectedSpanIds, setSelectedSpanIds] = useState<string[]>([]);
@@ -105,6 +106,11 @@ export function TextWorkbench() {
   const [help, setHelp] = useState(false);
   const [page, setPage] = useState(1);
   const [pointDraft, setPointDraft] = useState<Array<[number, number, 0 | 1 | 2]>>([]);
+  const [charMode, setCharMode] = useState(false);
+  const [relationLabel, setRelationLabel] = useState("");
+  const [slice, setSlice] = useState(0);
+  const [treeQuery, setTreeQuery] = useState("");
+  const [drawTool, setDrawTool] = useState<"box" | "polygon" | "hole" | "mask" | "point">("box");
 
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const changeCount = useRef(0);
@@ -136,6 +142,17 @@ export function TextWorkbench() {
   useEffect(() => {
     if (!activeLabelId && labels[0]) setActiveLabelId(labels[0].id);
   }, [activeLabelId, labels]);
+
+  useEffect(() => {
+    if (!item || !useAppStore.getState().store.capabilities.auth) {
+      setSuggestions([]);
+      return;
+    }
+    void fetch(`/api/store/items/${item.id}/suggestions`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : { suggestions: [] }))
+      .then((body: { suggestions?: unknown[] }) => setSuggestions(body.suggestions ?? []))
+      .catch(() => setSuggestions([]));
+  }, [item]);
 
   useEffect(() => {
     if (!item) return;
@@ -342,6 +359,10 @@ export function TextWorkbench() {
       setSkipReason("");
       setWarningMsg(null);
       if (itemIndex < items.length - 1) setItemIndex((i) => i + 1);
+      else if (useAppStore.getState().store.capabilities.auth && useAppStore.getState().role === "annotator") {
+        await useAppStore.getState().claimNextBatch();
+        setItemIndex(0);
+      }
     } catch {
       setWarningMsg(t("verify:saveError"));
     } finally {
@@ -408,6 +429,10 @@ export function TextWorkbench() {
       const lbl = labels.find((l) => l.id === p.label);
       return [{ id: p.id, x: p.x, y: p.y, w: p.w, h: p.h, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D" }];
     }
+    if (p.type === "obb") {
+      const lbl = labels.find((l) => l.id === p.label);
+      return [{ id: p.id, x: p.cx - p.w / 2, y: p.cy - p.h / 2, w: p.w, h: p.h, angle: p.angle, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D" }];
+    }
     if (p.type === "region" && p.shape.kind === "bbox") {
       return [{ id: p.id, x: p.shape.x, y: p.shape.y, w: p.shape.w, h: p.shape.h, label: p.kind, color: activeLabel?.color ?? "#FFE94D" }];
     }
@@ -419,7 +444,7 @@ export function TextWorkbench() {
   const polygons: CanvasPolygon[] = draftPayloads.flatMap((p) => {
     if (p.type === "polygon") {
       const lbl = labels.find((l) => l.id === p.label);
-      return [{ id: p.id, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D", points: p.rings[0] ?? [] }];
+      return [{ id: p.id, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D", points: p.rings[0] ?? [], holes: p.rings.slice(1) }];
     }
     if (p.type === "contour") {
       const key = p.keys[0];
@@ -441,25 +466,45 @@ export function TextWorkbench() {
   }
 
   const setBoxes = (next: CanvasBox[]) => {
-    const kept = draftPayloads.filter((p) => p.type !== "bbox" && !(p.type === "region" && p.shape.kind === "bbox"));
+    const kept = draftPayloads.filter((p) => p.type !== "bbox" && p.type !== "obb" && !(p.type === "region" && p.shape.kind === "bbox"));
     const mapped: AnswerPayload[] = next.map((b) =>
       primaryType === "transcribe"
         ? { type: "region", id: b.id, shape: { kind: "bbox", x: b.x, y: b.y, w: b.w, h: b.h }, text: "", kind: b.label, order: 1, unreadable: false }
-        : { type: "bbox", id: b.id, label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId, x: b.x, y: b.y, w: b.w, h: b.h }
+        : b.angle
+          ? { type: "obb", id: b.id, label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId, cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h, angle: b.angle }
+          : { type: "bbox", id: b.id, label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId, x: b.x, y: b.y, w: b.w, h: b.h }
     );
     remember([...kept, ...mapped]);
   };
 
   const canvasLabels = { fit: t("work:media.fit"), zoomIn: t("work:media.zoomIn"), zoomOut: t("work:media.zoomOut"), missing: t("work:media.missing") };
-  const tool = primaryType === "keypoints" ? "point" : primaryType === "polygon" || primaryType === "mask" || primaryType === "contours" ? "polygon" : "box";
+  const tool = primaryType === "keypoints" ? "point" : primaryType === "mask" ? "mask" : primaryType === "polygon" || primaryType === "contours" ? drawTool === "hole" ? "hole" : "polygon" : "box";
+  const masks = draftPayloads.flatMap((p) => (p.type === "mask" ? [{ id: p.id, label: p.label, color: activeLabel?.color ?? "#FFE94D", width: p.width, height: p.height, counts: p.counts }] : []));
+  const slices = Array.isArray(item?.content.slices) ? (item!.content.slices as string[]) : [];
+  const volumeSrc = slices[slice] ?? imageSrc;
 
   const stage = (
     <>
       {draws && (
+        <>
+        {(primaryType === "polygon" || primaryType === "contours") && (
+          <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+            <Button aria-pressed={drawTool !== "hole"} onClick={() => setDrawTool("polygon")}>{t("work:drawPolygon")}</Button>
+            <Button aria-pressed={drawTool === "hole"} onClick={() => setDrawTool("hole")}>{t("work:drawHole")}</Button>
+          </div>
+        )}
+        {slices.length > 0 && (
+          <label>
+            {t("work:slice")}
+            <input type="range" min={0} max={slices.length - 1} value={slice} onChange={(e) => setSlice(Number(e.target.value))} />
+            {slice + 1}/{slices.length}
+          </label>
+        )}
         <ImageCanvas
-          src={imageSrc}
+          src={volumeSrc}
           boxes={boxes}
           polygons={polygons}
+          masks={masks}
           marks={pointDraft.map((pt, i) => ({ id: String(i), x: pt[0], y: pt[1], label: "", color: activeLabel?.color ?? "#FFE94D" }))}
           tool={tool}
           label={activeLabel?.name ?? ""}
@@ -473,8 +518,14 @@ export function TextWorkbench() {
               ...next.map((shape) =>
                 primaryType === "contours"
                   ? { type: "contour" as const, id: shape.id, label: shape.label, keys: [{ z: 0, points: shape.points }] }
-                  : { type: "polygon" as const, id: shape.id, label: labels.find((l) => l.name === shape.label)?.id ?? activeLabelId, rings: [shape.points] }
+                  : { type: "polygon" as const, id: shape.id, label: labels.find((l) => l.name === shape.label)?.id ?? activeLabelId, rings: [shape.points, ...(shape.holes ?? [])] }
               )
+            ]);
+          }}
+          onMasks={(next) => {
+            remember([
+              ...draftPayloads.filter((p) => p.type !== "mask"),
+              ...next.map((mask) => ({ type: "mask" as const, id: mask.id, label: labels.find((l) => l.name === mask.label)?.id ?? activeLabelId, width: mask.width, height: mask.height, counts: mask.counts }))
             ]);
           }}
           onMark={(point) => {
@@ -486,6 +537,7 @@ export function TextWorkbench() {
             } else setPointDraft(next);
           }}
         />
+        </>
       )}
       {audioSrc && (
         <AudioStage
@@ -556,6 +608,27 @@ export function TextWorkbench() {
       {!writesText && itemText && (
         <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
           <p style={{ fontSize: "13px", fontWeight: 600 }}>{t(advanced ? "work:media.dragWords" : "work:selectWordsHint")}</p>
+          {has("highlight") && (
+            <label className="sorot-check">
+              <input type="checkbox" checked={charMode} onChange={(e) => setCharMode(e.target.checked)} />
+              {t("work:charSelect")}
+            </label>
+          )}
+          {charMode ? (
+            <p
+              style={{ fontSize: "20px", lineHeight: 2, userSelect: "text" }}
+              onMouseUp={() => {
+                const sel = window.getSelection();
+                if (!sel || sel.isCollapsed) return;
+                const text = itemText;
+                const quote = sel.toString();
+                const start = text.indexOf(quote);
+                if (start >= 0) addSpan(start, start + quote.length);
+              }}
+            >
+              {itemText}
+            </p>
+          ) : (
           <WordLine
             tokens={tokens}
             spans={spans}
@@ -569,6 +642,7 @@ export function TextWorkbench() {
               setAnchorWordIdx(null);
             }}
           />
+          )}
         </div>
       )}
 
@@ -627,6 +701,55 @@ export function TextWorkbench() {
               <button type="button" aria-label={t("common:delete")} onClick={() => remember(draftPayloads.filter((p) => !(p.type === "span" && p.id === s.id)))} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}>×</button>
             </span>
           ))}
+        </div>
+      )}
+      {has("relation") && selectedSpanIds.length === 2 && (
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+          <span>{t("work:relationHint")}</span>
+          <select className="sorot-input" style={{ width: "auto" }} value={relationLabel} onChange={(e) => setRelationLabel(e.target.value)}>
+            <option value="">{t("work:addRelation")}</option>
+            {(answers.find((a) => a.type === "relation")?.options ?? []).map((opt) => {
+              const name = typeof opt === "string" ? opt : opt.name;
+              const id = typeof opt === "string" ? opt : opt.id;
+              return <option key={id} value={id}>{name}</option>;
+            })}
+          </select>
+          <Button
+            disabled={!relationLabel}
+            onClick={() => {
+              remember([...draftPayloads, { type: "relation", id: createId(), from: selectedSpanIds[0]!, to: selectedSpanIds[1]!, label: relationLabel }]);
+              setSelectedSpanIds([]);
+            }}
+          >
+            {t("work:addRelation")}
+          </Button>
+        </div>
+      )}
+      {draftPayloads.filter((p) => p.type === "relation").map((rel) => (
+        rel.type === "relation" ? <p key={rel.id}>{`${spans.find((s) => s.id === rel.from)?.quote ?? rel.from} → ${spans.find((s) => s.id === rel.to)?.quote ?? rel.to}: ${rel.label}`}</p> : null
+      ))}
+      {has("tree") && (
+        <div>
+          <input className="sorot-input" placeholder={t("work:treeSearch")} value={treeQuery} onChange={(e) => setTreeQuery(e.target.value)} />
+          <p style={{ fontSize: "12px" }}>{t("work:treeStopHint")}</p>
+          {(answers.find((a) => a.type === "tree")?.options ?? []).map((opt) => {
+            const node = typeof opt === "string" ? { id: opt, name: opt, children: [] } : opt;
+            const kids = (node.children ?? []).filter((child) => {
+              const name = typeof child === "string" ? child : child.name;
+              return !treeQuery || name.toLowerCase().includes(treeQuery.toLowerCase()) || node.name.toLowerCase().includes(treeQuery.toLowerCase());
+            });
+            if (treeQuery && kids.length === 0 && !node.name.toLowerCase().includes(treeQuery.toLowerCase())) return null;
+            return (
+              <div key={node.id} style={{ marginTop: "6px" }}>
+                <Button onClick={() => remember([{ type: "tree", label: node.id, path: [node.id] }])}>{node.name}</Button>
+                {kids.map((child) => {
+                  const id = typeof child === "string" ? child : child.id;
+                  const name = typeof child === "string" ? child : child.name;
+                  return <Button key={id} onClick={() => remember([{ type: "tree", label: id, path: [node.id, id] }])}>{name}</Button>;
+                })}
+              </div>
+            );
+          })}
         </div>
       )}
     </>
@@ -696,6 +819,28 @@ export function TextWorkbench() {
         </div>
       </div>
       {project.blindMode && <div style={{ fontSize: "13px", fontWeight: 600 }}>{t("work:blindNotice")}</div>}
+      {suggestions.length > 0 && (
+        <Card>
+          <strong>{t("work:suggestions")}</strong>
+          {suggestions.map((raw, i) => {
+            const list = Array.isArray(raw) ? raw : [raw];
+            return (
+              <div key={i} style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+                <Button
+                  onClick={() => {
+                    const payloads = list.filter((item): item is AnswerPayload => Boolean(item && typeof item === "object" && "type" in item));
+                    if (payloads.length > 0) remember([...draftPayloads, ...payloads]);
+                    setSuggestions([]);
+                  }}
+                >
+                  {t("work:acceptSuggestion")}
+                </Button>
+                <Button onClick={() => setSuggestions([])}>{t("work:ignoreSuggestions")}</Button>
+              </div>
+            );
+          })}
+        </Card>
+      )}
       {warningMsg && <Card role="alert">{warningMsg}</Card>}
 
       {advanced ? (

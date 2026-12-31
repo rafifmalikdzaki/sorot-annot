@@ -114,6 +114,9 @@ async function run() {
     await adminPage.getByRole("button", { name: "New project" }).first().click();
     await adminPage.getByLabel("Load sample dataset (10 rows)").check();
     await adminPage.getByRole("button", { name: "Create project", exact: true }).last().click();
+    await adminPage.getByRole("button", { name: "Skip for now" }).click();
+    await adminPage.getByRole("button", { name: "Next" }).click();
+    await adminPage.getByRole("button", { name: "Open the project" }).click();
     await adminPage.getByRole("heading", { name: "Data" }).waitFor();
 
     // 3. Admin creates a 7-day annotator invite link

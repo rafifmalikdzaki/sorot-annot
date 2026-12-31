@@ -28,6 +28,9 @@ import {
 import { appendActivityTx } from "../audit.js";
 import type { UserRecord } from "../auth/service.js";
 import type { AsyncTxQuery, DbPort, SqlParam } from "../db/port.js";
+import type { FileStorePort } from "../files/port.js";
+import { readSourceRows, sourceOf } from "../datasets.js";
+import { piiItemFromRow } from "./import.js";
 import { ApiError, parse, type Entered as Ctx, type Row, type VerifyApi } from "./context.js";
 import { registerFormulaRoutes } from "./formulas.js";
 import { agreedTags, missingTags, organizerTags, readTags, readableTags, registerTagRoutes, rowTags, sampleFields, saveLabelSet, tagFilter } from "./tags.js";
@@ -57,6 +60,7 @@ interface Deps {
   db: DbPort;
   hmacKey: string;
   guard: (c: Context, action: PolicyAction, projectId: string) => Promise<Guard>;
+  files?: FileStorePort;
 }
 
 const MAX_LABELS = 200;
@@ -126,7 +130,7 @@ function excerpt(item: Item, entities: readonly PiiEntity[]) {
   };
 }
 
-export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): void {
+export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard, files }: Deps): void {
   async function enter(c: Context, action: PolicyAction) {
     const projectId = c.req.param("pid") ?? "";
     const g = await guard(c, action, projectId);
@@ -512,6 +516,37 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   route("post", "/next", "annotation.submit", async (c, ctx) => {
     const me = ctx.actor.id;
     const { claim } = (await c.req.json()) as { claim?: boolean };
+    if (files && claim) {
+      const source = await sourceOf(db, ctx.projectId);
+      if (source) {
+        const stored = Number((await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [ctx.projectId]))?.n ?? 0);
+        if (stored < source.rowCount) {
+          const start = source.claimCursor ?? stored;
+          const raw = await readSourceRows(db, files, source, start, BATCH_SIZE);
+          const doubled = new Set(source.doubleChecked ?? []);
+          const testRows = source.testRows ?? Number((await db.get<{ n: number }>("SELECT row_count AS n FROM dataset_files WHERE source_id = ? ORDER BY object_key LIMIT 1", [source.id]))?.n ?? 0);
+          for (const [i, row] of raw.entries()) {
+            const parsed = {
+              ...row,
+              entities: typeof row.entities === "string" ? JSON.parse(row.entities) : row.entities,
+              hard_negatives: typeof row.hard_negatives === "string" ? JSON.parse(row.hard_negatives) : row.hard_negatives
+            } as Record<string, unknown> & { entities: unknown; hard_negatives: unknown; record_id?: unknown };
+            const split = start + i < testRows ? "test" : "train";
+            const recordId = typeof parsed.record_id === "string" ? parsed.record_id : "";
+            const slots = doubled.has(recordId) ? 2 : 1;
+            const item = piiItemFromRow(ctx.projectId, start + i, parsed, split, slots);
+            const search = `${item.externalId ?? ""} ${typeof item.content.text === "string" ? item.content.text : ""}`.toLowerCase();
+            await db.run(
+              `INSERT INTO items (id, project_id, external_id, position, slots, split, search_text, row_state, data_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+               ON CONFLICT (project_id, external_id) DO NOTHING`,
+              [item.id, ctx.projectId, item.externalId, start + i, slots, split, search, JSON.stringify(item)]
+            );
+          }
+          await db.run("UPDATE dataset_sources SET claim_cursor = ? WHERE id = ?", [Math.min(source.rowCount, start + raw.length), source.id]);
+        }
+      }
+    }
     const rows = await db.tx(function* (q) {
       const mine = () =>
         q.all<Row & { id: string }>(

@@ -47,18 +47,26 @@ interface HashToken {
   name: string;
 }
 
+const INVITE_TOKEN_KEY = "sorot-invite-token";
+
 function extractHashToken(): HashToken {
   if (typeof window === "undefined") return { kind: null, token: "", name: "" };
   const hash = window.location.hash;
   const m = /#token=([^&]+)/.exec(hash);
-  if (!m || !m[1]) return { kind: null, token: "", name: "" };
+  const path = window.location.pathname;
+  if (!m || !m[1]) {
+    const saved = path.startsWith("/undang") ? sessionStorage.getItem(INVITE_TOKEN_KEY) ?? "" : "";
+    return saved ? { kind: "invite", token: saved, name: "" } : { kind: null, token: "", name: "" };
+  }
   const token = decodeURIComponent(m[1]);
   const name = new URLSearchParams(hash.slice(1)).get("name") ?? "";
-  const path = window.location.pathname;
   // Strip sensitive token from address bar immediately
   window.history.replaceState(null, "", path);
   if (path.startsWith("/setup-admin")) return { kind: "setup_admin", token, name };
-  if (path.startsWith("/undang")) return { kind: "invite", token, name };
+  if (path.startsWith("/undang")) {
+    sessionStorage.setItem(INVITE_TOKEN_KEY, token);
+    return { kind: "invite", token, name };
+  }
   if (path.startsWith("/reset")) return { kind: "reset", token, name };
   return { kind: "magic", token, name };
 }
@@ -220,7 +228,7 @@ export function LoginScreen() {
   };
 
   const handleAcceptInvite = async () => {
-    if (password !== repeat) {
+    if (!authState?.authenticated && password !== repeat) {
       setErrorCode("passwordMismatch");
       return;
     }
@@ -238,6 +246,8 @@ export function LoginScreen() {
       setErrorCode(res.data.error ?? "invalid_or_used");
       return;
     }
+    sessionStorage.removeItem("sorot-invite-token");
+    window.history.replaceState(null, "", "/");
     await refreshAuth();
   };
 
@@ -309,7 +319,11 @@ export function LoginScreen() {
 
       {flow === "accept_invite" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-          <strong>{t("auth:acceptInviteTitle")}</strong>
+          <strong>{t(authState?.authenticated ? "auth:joinProjectTitle" : "auth:acceptInviteTitle")}</strong>
+          {authState?.authenticated ? (
+            <p>{t("auth:joinProjectBody")}</p>
+          ) : (
+            <>
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
             {t("auth:displayNameLabel")}
             <input
@@ -331,8 +345,10 @@ export function LoginScreen() {
             />
           </label>
           <NewPasswordFields label={t("auth:passwordLabel")} value={password} onChange={setPassword} repeat={repeat} onRepeat={setRepeat} />
-          <Button variant="primary" disabled={busy || !displayName.trim() || !isEmail(username) || !password || !repeat} onClick={() => void handleAcceptInvite()}>
-            {t("common:confirm")}
+            </>
+          )}
+          <Button variant="primary" disabled={busy || (!authState?.authenticated && (!displayName.trim() || !isEmail(username) || !password || !repeat))} onClick={() => void handleAcceptInvite()}>
+            {t(authState?.authenticated ? "auth:joinProject" : "common:confirm")}
           </Button>
           <button
             type="button"
@@ -514,6 +530,46 @@ export function LoginScreen() {
       {flow === "second_factor" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <strong>{t("auth:secondFactorTitle")}</strong>
+          <Button
+            onClick={() => {
+              void (async () => {
+                const optionsRes = await fetch(`${apiBaseUrl}/api/auth/passkey/login-options`, { method: "POST", credentials: "include" });
+                if (!optionsRes.ok) return;
+                const options = (await optionsRes.json()) as { challengeId: string; publicKey: { challenge: string; rpId?: string; timeout?: number; userVerification?: UserVerificationRequirement; allowCredentials?: Array<{ type: string; id: string }> } };
+                const decode = (value: string) => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
+                const cred = (await navigator.credentials.get({
+                  publicKey: {
+                    challenge: decode(options.publicKey.challenge),
+                    ...(options.publicKey.rpId ? { rpId: options.publicKey.rpId } : {}),
+                    ...(options.publicKey.timeout ? { timeout: options.publicKey.timeout } : {}),
+                    ...(options.publicKey.userVerification ? { userVerification: options.publicKey.userVerification } : {}),
+                    allowCredentials: (options.publicKey.allowCredentials ?? []).map((item) => ({
+                      type: "public-key" as const,
+                      id: decode(item.id)
+                    }))
+                  }
+                })) as PublicKeyCredential | null;
+                if (!cred) return;
+                const assertion = cred.response as AuthenticatorAssertionResponse;
+                const b64 = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+                const done = await fetch(`${apiBaseUrl}/api/auth/passkey/login`, {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    challengeId: options.challengeId,
+                    credentialId: cred.id,
+                    clientDataJSON: b64(assertion.clientDataJSON),
+                    authenticatorData: b64(assertion.authenticatorData),
+                    signature: b64(assertion.signature)
+                  })
+                });
+                if (done.ok) await refreshAuth();
+              })();
+            }}
+          >
+            {t("auth:passkeyUse")}
+          </Button>
           {!totpSecret && !totpOn && (
             <>
               <p style={{ fontSize: "14px" }}>{t("auth:totpIntro")}</p>

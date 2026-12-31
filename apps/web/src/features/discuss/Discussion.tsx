@@ -97,16 +97,20 @@ function ThreadCard({ thread, text }: { thread: Thread; text: string }) {
 
 /** Threads this person may read. In a blind project labellers see only their own messages on rows they have not submitted. */
 function useReadableThreads(): { threads: Thread[]; waiting: (itemId: string) => boolean } {
-  const { threads, revisions, role, actorId, projects, activeProjectId } = useAppStore();
+  const { threads, revisions, submittedItemIds, role, actorId, projects, activeProjectId } = useAppStore();
   const blind = role === "annotator" && projects.find((p) => p.id === activeProjectId)?.blindMode !== false;
   return useMemo(() => {
-    const submitted = new Set(blind ? revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId) : []);
+    const submitted = new Set(
+      blind
+        ? [...submittedItemIds, ...revisions.filter((r) => r.actorId === actorId && isSubmitted(r)).map((r) => r.itemId)]
+        : []
+    );
     const waiting = (itemId: string) => blind && !submitted.has(itemId);
     const readable = threads
       .map((th) => (waiting(th.itemId) ? { ...th, comments: th.comments.filter((m) => m.authorId === actorId) } : th))
       .filter((th) => th.comments.length > 0);
     return { threads: readable, waiting };
-  }, [threads, revisions, blind, actorId]);
+  }, [threads, revisions, submittedItemIds, blind, actorId]);
 }
 
 /** Messages about the open row, with a box to add one. `range` is the part of the text picked elsewhere on the screen. */

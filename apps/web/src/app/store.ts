@@ -50,6 +50,23 @@ export interface AppState {
   activeProjectId: string | null;
   templates: Record<string, ProjectTemplate>;
   items: Item[];
+  /** How many rows the open project has. The browser may hold only the current page or queue. */
+  itemTotal: number;
+  overview: {
+    total: number;
+    answered: number;
+    open: number;
+    partial: number;
+    decision: number;
+    done: number;
+    labels?: Array<{ label: string; n: number }>;
+    people?: Array<{ actorId: string; n: number }>;
+    days?: Array<{ day: string; n: number }>;
+  } | null;
+  reviewAfter: number;
+  reviewNext: number | null;
+  /** Rows this annotator has already submitted. Used so discussions open after the batch moves on. */
+  submittedItemIds: string[];
   revisions: AnnotationRevision[];
   decisions: Decision[];
   threads: Thread[];
@@ -84,7 +101,7 @@ export interface AppState {
   /** Shows what the address asks for, or this person's own starting place. */
   followAddress: () => Promise<void>;
   /** Changes the open project's name, description or archived state. */
-  updateProject: (patch: Partial<Pick<Project, "name" | "description" | "archivedAt">>) => Promise<void>;
+  updateProject: (patch: Partial<Pick<Project, "name" | "description" | "archivedAt" | "annotatorsPerItem" | "blindMode">>) => Promise<void>;
   createProject: (input: {
     name: string;
     description: string;
@@ -99,6 +116,14 @@ export interface AppState {
   appendDecision: (dec: Decision) => Promise<void>;
   /** Adds answers, decisions and comments that arrived since the project was loaded. */
   refreshActivity: () => Promise<void>;
+  /** Loads every row through the chunked job API, for review and export. */
+  loadFullProject: () => Promise<void>;
+  /** Loads the first page of rows again, so the results feed is not stuck on the review queue. */
+  loadFeedRows: () => Promise<void>;
+  /** Loads the rows waiting for a reviewer, one page at a time. */
+  loadReviewPage: (after?: number) => Promise<void>;
+  /** Asks the server for the next reserved labeling batch. */
+  claimNextBatch: () => Promise<void>;
   saveThread: (thread: Thread) => Promise<void>;
   /** Adds a message: to a thread, or as the start of a new one about a row or part of its text. */
   addComment: (input: { itemId: string; threadId?: string; segment?: Thread["segment"]; kind: CommentKind; body: string }) => Promise<void>;
@@ -177,7 +202,7 @@ function makeHash(text: string): string {
 }
 
 const NO_PROJECT = {
-  people: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  people: [], activeProjectId: null, items: [], itemTotal: 0, overview: null, submittedItemIds: [], revisions: [], decisions: [], threads: [], labelSets: [], reviewAfter: 0, reviewNext: null,
   guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: []
 } satisfies Partial<AppState>;
 
@@ -187,6 +212,10 @@ const SIGNED_OUT = {
 
 /** Counts project switches, so a slow reply for one project never lands in another. */
 let turn = 0;
+/** The review queue holds only rows waiting for a decision. The feed needs the ordinary row page. */
+let itemScope: "rows" | "review" = "rows";
+let pageTurn = 0;
+const reviewing = () => itemScope === "review";
 
 function viewer(state: AppState, projectId: string | null): Viewer {
   return {
@@ -227,6 +256,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeProjectId: null,
   templates: loadTemplates(),
   items: [],
+  itemTotal: 0,
+  overview: null,
+  reviewAfter: 0,
+  reviewNext: null,
+  submittedItemIds: [],
   revisions: [],
   decisions: [],
   threads: [],
@@ -376,9 +410,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             await store.putWorkspace(ws);
           }
           const projects = await store.listProjects(ws?.id);
-          if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+          // Keep /undang until the invite is accepted. An existing session still needs the join form.
+          if (/^\/(masuk|setup-admin|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
           set({ workspace: ws, projects });
-          await get().followAddress();
+          // An invite link lives in the hash. Following the app address would replace that token before the join form reads it.
+          if (!window.location.pathname.startsWith("/undang")) await get().followAddress();
           set({ ready: true });
         } catch {
           // Never leave someone on the loading screen: say the server failed and offer another try.
@@ -394,10 +430,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async hydrate() {
     // Back, Forward, and an address typed by hand.
-    window.addEventListener("popstate", () => {
+    const onAddress = () => {
       const { ready, authState, store } = get();
+      if (window.location.pathname.startsWith("/undang")) return;
       if (ready && (!store.capabilities.auth || authState?.authenticated)) void get().followAddress();
-    });
+    };
+    window.addEventListener("popstate", onAddress);
+    window.addEventListener("hashchange", onAddress);
     // Auto-detect Sorot server when hosted behind apps/server or configured via VITE_SOROT_API_URL
     if (typeof window !== "undefined") {
       const configured = (import.meta.env.VITE_SOROT_API_URL as string | undefined) ?? "";
@@ -416,8 +455,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             welcome: h.data.welcome ?? null,
             emailSignIn: h.data.authProviders?.some((p) => p.id === "email" && p.available) ?? false
           });
-          // An invite or sign-in link is handled first, even when someone is already signed in here.
-          if (window.location.hash.startsWith("#token=")) {
+          if (window.location.pathname.startsWith("/undang")) {
+            const invite = /#token=([^&]+)/.exec(window.location.hash);
+            if (invite?.[1]) sessionStorage.setItem("sorot-invite-token", decodeURIComponent(invite[1]));
+          }
+          // Sign-in links are handled first. An invite keeps the current session so an existing account can join.
+          if (window.location.hash.startsWith("#token=") && !window.location.pathname.startsWith("/undang")) {
             set({ ...SIGNED_OUT, authState: { authenticated: false } });
             return;
           }
@@ -474,24 +517,63 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       return true;
     }
-    const [items, revisions, decisions, threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] =
-      await Promise.all([
-        store.listItems(projectId),
-        store.listRevisions(projectId),
-        store.listDecisions(projectId),
-        store.listThreads(projectId),
-        store.listLabelSetVersions(projectId),
-        store.listGuidelineVersions(projectId),
-        store.listSampleFieldRevisions(projectId),
-        store.listImportRecipes(projectId),
-        store.listQuarantineRows(projectId),
-        store.listMembers(projectId)
+    const online = store.capabilities.auth;
+    // Quarantine is an upload tool. Annotators and reviewers cannot read it, and a 403 would stop the project from opening.
+    const manager = ["admin", "organizer"].includes(get().role);
+    const [threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] = await Promise.all([
+      store.listThreads(projectId),
+      store.listLabelSetVersions(projectId),
+      store.listGuidelineVersions(projectId),
+      store.listSampleFieldRevisions(projectId),
+      store.listImportRecipes(projectId),
+      manager ? store.listQuarantineRows(projectId) : Promise.resolve([]),
+      store.listMembers(projectId)
+    ]);
+    itemScope = "rows";
+    let items: Item[] = [];
+    let revisions: AnnotationRevision[] = [];
+    let decisions: Decision[] = [];
+    let itemTotal = 0;
+    let overview: AppState["overview"] = null;
+    let submittedItemIds: string[] = [];
+    if (!online) {
+      [items, revisions, decisions] = await Promise.all([store.listItems(projectId), store.listRevisions(projectId), store.listDecisions(projectId)]);
+      itemTotal = items.length;
+    } else if (get().role === "annotator") {
+      const queue = await fetch(`${get().apiBaseUrl}/api/projects/${projectId}/label-next`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ claim: true })
+      });
+      if (!queue.ok) throw new Error("queue");
+      const body = (await queue.json()) as { items: Item[]; revisions: AnnotationRevision[] };
+      items = body.items;
+      revisions = body.revisions;
+      itemTotal = items.length;
+      const submitted = await fetch(`${get().apiBaseUrl}/api/projects/${projectId}/submitted-ids`, { credentials: "include" });
+      if (submitted.ok) submittedItemIds = ((await submitted.json()) as { itemIds: string[] }).itemIds;
+    } else {
+      const [pageRes, overviewRes] = await Promise.all([
+        fetch(`${get().apiBaseUrl}/api/store/projects/${projectId}/item-page?limit=50`, { credentials: "include" }),
+        fetch(`${get().apiBaseUrl}/api/projects/${projectId}/overview`, { credentials: "include" })
       ]);
+      if (!pageRes.ok || !overviewRes.ok) throw new Error("page");
+      const page = (await pageRes.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; total: number };
+      overview = (await overviewRes.json()) as AppState["overview"];
+      items = page.items;
+      revisions = page.revisions;
+      decisions = page.decisions;
+      itemTotal = page.total;
+    }
     if (mine !== turn) return false;
     set({
       ...(get().activeProjectId === projectId ? {} : NO_PROJECT),
       activeProjectId: projectId,
       items,
+      itemTotal,
+      overview,
+      submittedItemIds,
       revisions,
       decisions,
       threads,
@@ -652,8 +734,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { store } = get();
     await store.appendRevision(rev);
     if (get().activeProjectId !== rev.projectId) return;
-    const revisions = await store.listRevisions(rev.projectId);
-    if (get().activeProjectId === rev.projectId) set({ revisions });
+    const revisions = await store.listRevisions(rev.projectId, rev.itemId);
+    if (get().activeProjectId === rev.projectId) {
+      set((now) => ({ revisions: [...now.revisions.filter((r) => r.itemId !== rev.itemId), ...revisions] }));
+    }
   },
 
   async appendDecision(dec) {
@@ -662,6 +746,73 @@ export const useAppStore = create<AppState>((set, get) => ({
     await store.appendDecision(dec);
     const decisions = await store.listDecisions(activeProjectId);
     if (get().activeProjectId === activeProjectId) set({ decisions });
+  },
+
+  async loadFullProject() {
+    const { store, activeProjectId, apiBaseUrl, items, itemTotal } = get();
+    if (!store.capabilities.auth || !activeProjectId || items.length >= itemTotal) return;
+    itemScope = "rows";
+    const collected: Item[] = [];
+    const collectedRevs: AnnotationRevision[] = [];
+    const collectedDecs: Decision[] = [];
+    let after = 0;
+    for (let i = 0; i < 500; i += 1) {
+      const pageRes = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&after=${after}`, { credentials: "include" });
+      if (!pageRes.ok || get().activeProjectId !== activeProjectId) return;
+      const page = (await pageRes.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
+      collected.push(...page.items);
+      collectedRevs.push(...page.revisions);
+      collectedDecs.push(...page.decisions);
+      if (page.next == null) {
+        set({ items: collected, revisions: collectedRevs, decisions: collectedDecs, itemTotal: page.total });
+        return;
+      }
+      after = page.next;
+    }
+  },
+
+  async loadFeedRows() {
+    const { store, activeProjectId, apiBaseUrl } = get();
+    if (!store.capabilities.auth || !activeProjectId) return;
+    const mine = ++pageTurn;
+    itemScope = "rows";
+    const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50`, { credentials: "include" });
+    if (!res.ok || mine !== pageTurn || get().activeProjectId !== activeProjectId) return;
+    const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; total: number };
+    set({ items: page.items, revisions: page.revisions, decisions: page.decisions, itemTotal: page.total });
+  },
+
+  async loadReviewPage(after = 0) {
+    const { store, activeProjectId, apiBaseUrl } = get();
+    if (!store.capabilities.auth || !activeProjectId) return;
+    const mine = ++pageTurn;
+    itemScope = "review";
+    const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&state=decision&after=${after}`, { credentials: "include" });
+    if (!res.ok || mine !== pageTurn || get().activeProjectId !== activeProjectId) return;
+    const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null };
+    set({
+      items: page.items,
+      revisions: page.revisions,
+      decisions: page.decisions,
+      reviewAfter: after,
+      reviewNext: page.next
+    });
+  },
+
+  async claimNextBatch() {
+    const { store, activeProjectId, apiBaseUrl } = get();
+    if (!store.capabilities.auth || !activeProjectId || get().role !== "annotator") return;
+    const queue = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/label-next`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim: true })
+    });
+    if (!queue.ok || get().activeProjectId !== activeProjectId) return;
+    const body = (await queue.json()) as { items: Item[]; revisions: AnnotationRevision[] };
+    const submitted = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/submitted-ids`, { credentials: "include" });
+    const submittedItemIds = submitted.ok ? ((await submitted.json()) as { itemIds: string[] }).itemIds : get().submittedItemIds;
+    set({ items: body.items, revisions: body.revisions, itemTotal: body.items.length, submittedItemIds });
   },
 
   async refreshActivity() {
@@ -688,12 +839,48 @@ export const useAppStore = create<AppState>((set, get) => ({
       decisions: added(now.decisions, loaded[1]),
       threads: state(loaded[2]) !== state(now.threads) && comments(loaded[2]) >= comments(now.threads) ? loaded[2] : now.threads
     }));
+    // The feed builds each event from its row. A new answer can land on a row this page has not loaded.
+    if (store.capabilities.auth && !reviewing()) {
+      const known = new Set(get().items.map((item) => item.id));
+      const missing = [...new Set(loaded[0].map((rev) => rev.itemId))].filter((id) => !known.has(id)).slice(0, 100);
+      const fetched: Item[] = [];
+      for (const id of missing) {
+        const res = await fetch(`${get().apiBaseUrl}/api/store/items/${id}`, { credentials: "include" }).catch(() => null);
+        if (!res?.ok) continue;
+        const item = (await res.json()) as Item | null;
+        if (item?.id) fetched.push(item);
+      }
+      if (fetched.length > 0 && get().activeProjectId === projectId && !reviewing()) {
+        set((now) => ({ items: [...now.items, ...fetched.filter((item) => !now.items.some((have) => have.id === item.id))] }));
+      }
+    }
     // Someone who joined after this page was opened has no name here yet.
     const named = new Set([...get().people.map((p) => p.id), ...get().members.map((m) => m.userId), get().actorId]);
     if (store.capabilities.auth && get().revisions.some((r) => !named.has(r.actorId))) {
       const members = await store.listMembers(projectId).catch(() => null);
       if (members && get().activeProjectId === projectId) set({ members });
       await get().loadPeople();
+    }
+    if (store.capabilities.auth && get().role !== "annotator") {
+      const res = await fetch(`${get().apiBaseUrl}/api/projects/${projectId}/overview`, { credentials: "include" }).catch(() => null);
+      if (res?.ok && get().activeProjectId === projectId) {
+        const overview = (await res.json()) as AppState["overview"] & { revisions?: AnnotationRevision[]; decisions?: Decision[] };
+        if (overview) {
+          set({
+            overview: {
+              total: overview.total,
+              answered: overview.answered,
+              open: overview.open,
+              partial: overview.partial,
+              decision: overview.decision,
+              done: overview.done,
+              ...(overview.labels ? { labels: overview.labels } : {}),
+              ...(overview.people ? { people: overview.people } : {}),
+              ...(overview.days ? { days: overview.days } : {})
+            }
+          });
+        }
+      }
     }
   },
 

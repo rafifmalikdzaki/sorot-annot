@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parquetWriteBuffer } from "hyparquet-writer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createId } from "@sorot/core";
+import { createDiskFileStore } from "../src/files/disk.js";
 import { importPii } from "../src/verify/import.js";
 import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
 
@@ -222,7 +227,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
       const invite = (await admin.call("POST", "/api/invitations", { projectId: pid, role })).body;
       const res = await srv.app.request("/api/invitations/accept", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
         body: JSON.stringify({ token: invite.token, username, password: "kopi tubruk malang pagi 2026" })
       });
       expect(res.status).toBe(200);
@@ -230,7 +235,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
       return async (method: string, path: string, body?: unknown) =>
         (await srv.app.request(path, {
           method,
-          headers: { cookie, "content-type": "application/json" },
+          headers: { cookie, origin: "http://127.0.0.1:3000", "content-type": "application/json" },
           ...(body ? { body: JSON.stringify(body) } : {})
         })).status;
     };
@@ -451,6 +456,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect((await submit(cici, task)).status).toBe(200);
     const [fromAni, fromBudi] = [comment("dari ani"), comment("dari budi")];
     await ani.call("POST", `${base}/items/${id}/threads`, fromAni);
+    await new Promise((resolve) => setTimeout(resolve, 2));
     await budi.call("POST", `${base}/items/${id}/threads`, fromBudi);
     await ani.call("POST", `${base}/threads/${fromAni.id}/done`, { done: true });
     const numbers = async (path: string) =>
@@ -552,6 +558,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     const fill = (value: unknown) => admin.call("POST", `${base}/tags`, { itemIds: [items[0].id, items[1].id], fieldId: wave.id, value });
     expect((await ani.call("POST", `${base}/tags`, { itemIds: [items[0].id], fieldId: wave.id, value: wave.options[0]!.id })).status).toBe(403);
     await fill(wave.options[0]!.id);
+    await new Promise((resolve) => setTimeout(resolve, 2));
     expect((await fill(wave.options[1]!.id)).status).toBe(200);
     const total = async (id: string, value: string) => (await admin.call("GET", `${base}/items?tag=${encodeURIComponent(`${id}|${value}`)}`)).body.total;
     expect([await total(wave.id, wave.options[0]!.id), await total(wave.id, wave.options[1]!.id), await total("dataset:domain", "ecommerce")]).toEqual([0, 2, 3]);
@@ -588,4 +595,59 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect((await admin.call("POST", `${base}/formulas`, { formula })).body.project.formulas).toMatchObject([{ name: "Selisih" }]);
     expect((await admin.call("POST", `${base}/formulas`, { remove: formula.id })).body.project.formulas).toEqual([]);
   });
+});
+
+describe.each(TEST_DIALECTS)("Chunked PII import (%s)", (dialect) => {
+  it("gives a 401-row import unique positions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sorot-pii-"));
+    const srv = await createTestServer(dialect, createDiskFileStore(dir));
+    try {
+      const admin = await srv.admin();
+      const make = (from: number, n: number) => {
+        const built = rows(from, n).map((r) => ({
+          ...r,
+          entities: r.entities.map((e) => ({ ...e, start: Number(e.start), end: Number(e.end) }))
+        }));
+        return new Uint8Array(
+          parquetWriteBuffer({
+            columnData: [
+              { name: "record_id", data: built.map((r) => r.record_id), type: "STRING" },
+              { name: "text", data: built.map((r) => r.text), type: "STRING" },
+              { name: "masked_text", data: built.map((r) => r.masked_text), type: "STRING" },
+              { name: "entities", data: built.map((r) => JSON.stringify(r.entities)), type: "STRING" },
+              { name: "hard_negatives", data: built.map((r) => JSON.stringify(r.hard_negatives)), type: "STRING" }
+            ]
+          })
+        );
+      };
+      const form = new FormData();
+      form.set("train", new File([make(0, 401)], "train.parquet"));
+      form.set("test", new File([make(1000, 1)], "test.parquet"));
+      form.set("projectName", "PII posisi");
+      form.set("dataset", "uji/pii");
+      form.set("revision", "1");
+      form.set("overlap", "0");
+      const started = await admin.send("/api/verify/import-files", { method: "POST", body: form });
+      expect(started.status).toBe(200);
+      const body = (await started.json()) as { projectId: string; jobId: string };
+      for (let i = 0; i < 20; i += 1) {
+        const step = await admin.call("POST", `/api/jobs/${body.jobId}/step`);
+        if (step.body.status === "done") break;
+      }
+      const reviewer = await srv.member(body.projectId, "reviewer", "klaim");
+      for (let i = 0; i < 30; i += 1) {
+        await reviewer.call("POST", `/api/verify/${body.projectId}/next`, { claim: true });
+        const n = Number((await srv.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [body.projectId]))?.n ?? 0);
+        if (n >= 402) break;
+      }
+      const positions = (await srv.db.all<{ position: number }>("SELECT position FROM items WHERE project_id = ? ORDER BY position", [body.projectId])).map(
+        (row) => Number(row.position)
+      );
+      expect(positions.length).toBeGreaterThan(0);
+      expect(new Set(positions).size).toBe(positions.length);
+    } finally {
+      await srv.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

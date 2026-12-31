@@ -1,4 +1,5 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import type { AnnotationRevision, Decision } from "@sorot/core";
 import { useTranslation } from "react-i18next";
 import { formatNumber } from "@sorot/i18n";
 import { isEmptyTag, type Item, type TagValue } from "@sorot/core";
@@ -8,7 +9,7 @@ import { useLabels, useRows, useTags } from "../overview/hooks";
 import { TagInput } from "../tags/Tags";
 import { openReviewAt } from "../overview/reviewStart";
 import { MarkedText, RowPanel, STATE_COLOR } from "../overview/RowPanel";
-import { ROW_STATES, countLabels, type RowState } from "../overview/rows";
+import { ROW_STATES, buildRows, countLabels, type RowState } from "../overview/rows";
 import { filterItemsFuzzy } from "./fuzzy";
 
 const PAGE = 50;
@@ -53,17 +54,121 @@ function TagRows({ count, onTag }: { count: number; onTag: (fieldId: string, val
   );
 }
 
+function AssignRows({ items }: { items: Item[] }) {
+  const { t } = useTranslation();
+  const { apiBaseUrl, activeProjectId, members, role } = useAppStore();
+  const [userId, setUserId] = useState("");
+  if (role !== "admin" && role !== "organizer") return null;
+  const people = members.filter((m) => m.role === "annotator" && m.userId);
+  return (
+    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+      <select className="sorot-input" style={{ width: "auto" }} value={userId} onChange={(e) => setUserId(e.target.value)} aria-label={t("data:assignTo")}>
+        <option value="">{t("data:assignTo")}</option>
+        {people.map((m) => (
+          <option key={m.userId} value={m.userId}>{m.displayName}</option>
+        ))}
+      </select>
+      <Button
+        disabled={!userId || items.length === 0}
+        onClick={() => {
+          if (!activeProjectId) return;
+          void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/assign`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ userId, itemIds: items.map((item) => item.id) })
+          });
+        }}
+      >
+        {t("data:assignRows")}
+      </Button>
+      <Button
+        disabled={items.length === 0}
+        onClick={() => {
+          if (!activeProjectId) return;
+          void fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ kind: "export", format: "jsonl", scope: "annotations", anonymize: true, itemIds: items.map((item) => item.id) })
+          }).then(async (started) => {
+            if (!started.ok) return;
+            const job = (await started.json()) as { id: string };
+            for (let i = 0; i < 50; i += 1) {
+              await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
+              const status = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+              const body = (await status.json()) as { status: string; download?: string };
+              if (body.status === "done" && body.download) {
+                window.location.href = body.download;
+                return;
+              }
+            }
+          });
+        }}
+      >
+        {t("data:exportFiltered")}
+      </Button>
+    </div>
+  );
+}
+
 export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string, value: TagValue) => Promise<void> }) {
   const { t } = useTranslation();
-  const { locale, setRoute } = useAppStore();
-  const rows = useRows();
+  const { locale, setRoute, store, apiBaseUrl, activeProjectId, projects } = useAppStore();
+  const localRows = useRows();
+  const [remoteRows, setRemoteRows] = useState<typeof localRows | null>(null);
+  const [remoteTotal, setRemoteTotal] = useState<number | null>(null);
+  const rows = remoteRows ?? localRows;
   const labels = useLabels();
   const [typed, setTyped] = useState("");
   const query = useDeferredValue(typed);
   const [filter, setFilter] = useState(NO_FILTER);
   const [wanted, setPage] = useState(1);
   const [picked, setPicked] = useState<string | null>(null);
+  const [searchNote, setSearchNote] = useState(false);
   const num = (n: number) => formatNumber(n, locale);
+  const online = store.capabilities.auth;
+  const perItem = projects.find((p) => p.id === activeProjectId)?.annotatorsPerItem ?? 2;
+
+  useEffect(() => {
+    if (!online || !activeProjectId) {
+      setRemoteRows(null);
+      setRemoteTotal(null);
+      return;
+    }
+    let live = true;
+    const load = async () => {
+      const items: Item[] = [];
+      const revisions: AnnotationRevision[] = [];
+      const decisions: Decision[] = [];
+      const after = Math.max(0, wanted - 1) * 50;
+      const q = new URLSearchParams({ limit: "50", after: String(after) });
+      if (query.trim()) q.set("q", query.trim());
+      if (filter.state) q.set("state", filter.state);
+      if (filter.label) q.set("label", filter.label);
+      if (filter.tag) q.set("tag", filter.tag);
+      if (filter.split) q.set("split", filter.split);
+      const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?${q}`, { credentials: "include" });
+      if (!res.ok) return;
+      const page = (await res.json()) as { items: Item[]; positions?: number[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number; searchReady?: boolean };
+      if (query.trim() && page.searchReady === false) setSearchNote(true);
+      else setSearchNote(false);
+      items.push(...page.items);
+      revisions.push(...page.revisions);
+      decisions.push(...page.decisions);
+      if (!live) return;
+      const built = buildRows(items, revisions, decisions, perItem).map((row, i) => ({
+        ...row,
+        number: (page.positions?.[i] ?? after + i) + 1
+      }));
+      setRemoteRows(built);
+      setRemoteTotal(page.total);
+    };
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [online, activeProjectId, apiBaseUrl, query, filter.state, filter.label, filter.tag, filter.split, perItem, wanted]);
 
   const splits = useMemo(() => {
     const counts = new Map<string, number>();
@@ -93,9 +198,9 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
       ),
     [rows, filter, query, tagsOf]
   );
-  const pages = Math.max(1, Math.ceil(matching.length / PAGE));
+  const pages = Math.max(1, Math.ceil((remoteTotal ?? matching.length) / PAGE));
   const page = Math.min(wanted, pages);
-  const shown = matching.slice((page - 1) * PAGE, page * PAGE);
+  const shown = remoteRows && remoteTotal != null ? remoteRows : matching.slice((page - 1) * PAGE, page * PAGE);
   const open = rows.find((r) => r.item.id === picked);
   const most = counts[0]?.n ?? 1;
   const review = (itemId: string) => {
@@ -130,6 +235,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
             setPage(1);
           }}
         />
+        {searchNote && <p style={{ fontSize: "13px" }}>{t("data:searchWaiting")}</p>}
         <select
           className="sorot-input"
           style={{ width: "auto" }}
@@ -186,6 +292,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
         )}
       </div>
       <TagRows count={matching.length} onTag={(fieldId, value) => onTag(matching.map((r) => r.item), fieldId, value)} />
+      <AssignRows items={shown.map((r) => r.item)} />
 
       <div className={open ? "sorot-split" : undefined}>
         <Card className="sorot-flush">
@@ -196,7 +303,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
                   <th scope="col">#</th>
                   <th scope="col">
                     {t("data:tableText")}
-                    <small>{t("overview:matching", { count: num(matching.length) })}</small>
+                    <small>{t("overview:matching", { count: num(remoteRows && !filter.label && !filter.tag && !filter.split && !query.trim() && !filter.state ? (remoteTotal ?? matching.length) : matching.length) })}</small>
                   </th>
                   <th scope="col">
                     {t("overview:labels")}
@@ -230,7 +337,18 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.item.id} aria-selected={picked === r.item.id} onClick={() => setPicked(r.item.id)}>
+                  <tr
+                    key={r.item.id}
+                    aria-selected={picked === r.item.id}
+                    tabIndex={0}
+                    onClick={() => setPicked(r.item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setPicked(r.item.id);
+                      }
+                    }}
+                  >
                     <td>
                       <button type="button" className="sorot-link" aria-label={t("overview:openRow", { number: r.number })}>
                         {num(r.number)}
@@ -260,7 +378,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
               </tbody>
             </table>
           </div>
-          {shown.length === 0 && <p style={{ padding: "16px" }}>{t("overview:noMatch")}</p>}
+          {shown.length === 0 && <p style={{ padding: "16px" }}>{t(query.trim() ? "data:searchMiss" : "data:filterEmpty")}</p>}
           <nav aria-label={t("overview:pages")} className="sorot-pager">
             <Button disabled={page <= 1} onClick={() => setPage(page - 1)}>
               {t("work:prev")}

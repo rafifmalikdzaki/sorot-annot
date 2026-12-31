@@ -28,6 +28,8 @@ describe.each(TEST_DIALECTS)("server trust rules (%s)", (dialect) => {
     rev = await srv.member(pid, "reviewer", "rina");
     item = itemBody(pid);
     expect((await admin.call("POST", "/api/store/items/bulk", [item])).status).toBe(200);
+    await ani.call("POST", `/api/projects/${pid}/label-next`, { claim: true });
+    await budi.call("POST", `/api/projects/${pid}/label-next`, { claim: true });
   });
   afterEach(() => srv.close());
 

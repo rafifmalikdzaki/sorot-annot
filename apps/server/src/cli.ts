@@ -8,9 +8,13 @@ import { openPostgresDb, postgresOptionsFromEnv } from "./db/postgres.js";
 import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
 import { createAuthService } from "./auth/service.js";
-import { importPii, type PiiImportSplit } from "./verify/import.js";
-import { loadOrCreateSecret } from "./node.js";
+import { importPii, preparePiiRows, type PiiImportSplit } from "./verify/import.js";
+import { loadOrCreateSecret, requireServerSecret } from "./node.js";
 import type { DbPort } from "./db/port.js";
+import { createDiskFileStore } from "./files/disk.js";
+import { createS3FileStore } from "./files/s3.js";
+import { probeParquet, saveSourceFiles } from "./datasets.js";
+import { createId } from "@sorot/core";
 
 export interface DoctorCheck {
   name: string;
@@ -62,6 +66,52 @@ export async function runDoctor(dataDir: string): Promise<DoctorCheck[]> {
     detail: process.env.SOROT_URL ? "Configured (secret values redacted)" : "Defaults to http://127.0.0.1:3000"
   });
 
+  const secretFile = join(dataDir, ".sorot-secret");
+  const secret = process.env.SOROT_SECRET ?? (existsSync(secretFile) ? readFileSync(secretFile, "utf8").trim() : "");
+  let secretOk = false;
+  try {
+    requireServerSecret(secret);
+    secretOk = secret.length >= 32;
+  } catch {
+    secretOk = false;
+  }
+  checks.push({
+    name: "Server secret",
+    status: secretOk ? "BERES" : "PERLU",
+    detail: secretOk ? "At least 32 characters" : "SOROT_SECRET must be at least 32 characters"
+  });
+
+  checks.push({
+    name: "Admin 2FA",
+    status: process.env.SOROT_ADMIN_2FA === "off" ? "PERLU" : "BERES",
+    detail: process.env.SOROT_ADMIN_2FA === "off" ? "SOROT_ADMIN_2FA=off; a stolen admin password is enough" : "Authenticator required for admins"
+  });
+
+  const defaultKeys = process.env.S3_ACCESS_KEY === "sorot-rustfs" || process.env.S3_SECRET_KEY === "sorot-rustfs-change-me";
+  checks.push({
+    name: "Bucket keys",
+    status: defaultKeys ? "PERLU" : "BERES",
+    detail: defaultKeys ? "Default RustFS keys are still set" : "No published default bucket keys"
+  });
+
+  if (process.env.S3_ENDPOINT && process.env.S3_BUCKET) {
+    try {
+      const { createS3FileStore } = await import("./files/s3.js");
+      const store = createS3FileStore({
+        endpoint: process.env.S3_ENDPOINT,
+        bucket: process.env.S3_BUCKET,
+        accessKeyId: process.env.S3_ACCESS_KEY ?? "",
+        secretAccessKey: process.env.S3_SECRET_KEY ?? ""
+      });
+      await store.ensureReady?.();
+      checks.push({ name: "S3 storage", status: "BERES", detail: "Bucket reachable" });
+    } catch (err) {
+      checks.push({ name: "S3 storage", status: "PERLU", detail: err instanceof Error ? err.message : "unreachable" });
+    }
+  } else {
+    checks.push({ name: "S3 storage", status: "INFO", detail: "Disk files in the data folder" });
+  }
+
   return checks;
 }
 
@@ -87,7 +137,15 @@ const MIGRATE_TABLES = [
   "agent_suggestions",
   "webhooks",
   "webhook_outbox",
-  "activity_events"
+  "activity_events",
+  "search_rows",
+  "gold_results",
+  "passkeys",
+  "passkey_challenges",
+  "dataset_sources",
+  "dataset_files",
+  "jobs",
+  "gold_keys"
 ];
 
 /**
@@ -219,23 +277,75 @@ async function runImportPii(args: string[], dataDir: string) {
   }
   // Test first: if checking stops early, the evaluation set is the part that is finished.
   const splits = [await readSplit("test", test), await readSplit("train", train)];
+  const prepared = preparePiiRows(splits, overlap);
   const db = openConfigured(dataDir);
+  const files =
+    process.env.S3_ENDPOINT && process.env.S3_BUCKET
+      ? createS3FileStore({
+          endpoint: process.env.S3_ENDPOINT,
+          bucket: process.env.S3_BUCKET,
+          accessKeyId: process.env.S3_ACCESS_KEY ?? "",
+          secretAccessKey: process.env.S3_SECRET_KEY ?? ""
+        })
+      : createDiskFileStore(join(dataDir, "files"));
   try {
     await runMigrations(db);
-    let shown = 0;
-    const res = await importPii(db, splits, {
+    await files.ensureReady?.();
+    const created = await importPii(db, [{ split: "test", rows: [] }, { split: "train", rows: [] }], {
       projectName: values.name,
       dataset: values.dataset,
       revision: values.revision,
-      overlap,
-      onProgress: (done, total) => {
-        if (done - shown < 5000 && done < total) return;
-        shown = done;
-        console.log(`${done} / ${total}`);
-      }
+      overlap
     });
+    const labels = [...new Set(prepared.flatMap((row) => ((row.content.entities as Array<{ label?: string }>) ?? []).map((entity) => entity.label).filter((label): label is string => Boolean(label))))].sort();
+    if (labels.length > 0) {
+      const current = await db.get<{ id: string; data_json: string }>("SELECT id, data_json FROM label_set_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1", [created.projectId]);
+      if (current) {
+        const set = JSON.parse(current.data_json) as { labels: Array<{ id: string; name: string; meaning: string; color: string; key: null; order: number; archived: boolean }> };
+        const palette = ["#B8F28A", "#7FD0FF", "#FF9DB8", "#FFB057", "#FFE94D"];
+        set.labels = labels.map((name, i) => ({ id: name, name, meaning: "", color: palette[i % palette.length]!, key: null, order: i, archived: false }));
+        await db.run("INSERT INTO label_set_versions (id, project_id, version, data_json) VALUES (?, ?, 2, ?)", [createId(), created.projectId, JSON.stringify({ ...set, version: 2 })]);
+      }
+    }
+    const sourceId = createId();
+    const trainKey = `d_${created.projectId}/${sourceId}-train.parquet`;
+    const testKey = `d_${created.projectId}/${sourceId}.parquet`;
+    const trainBytes = new Uint8Array(readFileSync(train));
+    const testBytes = new Uint8Array(readFileSync(test));
+    await files.put(testKey, testBytes, "application/vnd.apache.parquet");
+    await files.put(trainKey, trainBytes, "application/vnd.apache.parquet");
+    const testProbe = await probeParquet(files, testKey, testBytes.byteLength);
+    const trainProbe = await probeParquet(files, trainKey, trainBytes.byteLength);
+    await saveSourceFiles(
+      db,
+      {
+        id: sourceId,
+        projectId: created.projectId,
+        kind: "local_file",
+        ref: `${values.dataset}@${values.revision}`,
+        revision: values.revision,
+        config: null,
+        split: null,
+        columns: testProbe.columns,
+        sampling: "head",
+        seed: 1,
+        license: null,
+        createdAt: new Date().toISOString(),
+        objectKey: testKey,
+        rowCount: testProbe.rowCount + trainProbe.rowCount,
+        byteSize: testBytes.byteLength + trainBytes.byteLength,
+        columnsMap: { text: "text", externalId: "record_id" },
+        searchReady: true,
+        doubleChecked: prepared.filter((row) => row.slots > 1).map((row) => row.recordId),
+        testRows: testProbe.rowCount
+      },
+      [
+        { objectKey: testKey, byteSize: testBytes.byteLength, rowCount: testProbe.rowCount, rowGroups: testProbe.rowGroups },
+        { objectKey: trainKey, byteSize: trainBytes.byteLength, rowCount: trainProbe.rowCount, rowGroups: trainProbe.rowGroups }
+      ]
+    );
     console.log(
-      `Project "${values.name}": ${res.added} rows added, ${res.alreadyThere} already there, ${res.doubleChecked} to be checked by two people.`
+      `Project "${values.name}": ${prepared.length} rows kept in Parquet, ${prepared.filter((row) => row.slots > 1).length} to be checked by two people.`
     );
   } finally {
     await db.close();
@@ -263,7 +373,12 @@ async function main() {
   if (cmd === "backup") {
     const out = arg1 ?? join(dataDir, `backup-${Date.now()}.db`);
     const res = await backupSqlite(join(dataDir, "sorot.db"), out);
-    console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups.`);
+    const filesDir = join(dataDir, "files");
+    if (existsSync(filesDir)) {
+      const { cpSync } = await import("node:fs");
+      cpSync(filesDir, `${out}.files`, { recursive: true });
+    }
+    console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups. For Postgres, run pg_dump separately.`);
     return;
   }
   if (cmd === "restore" && arg1) {

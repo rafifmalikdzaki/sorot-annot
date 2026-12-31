@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   buildCocoJson,
@@ -70,6 +70,10 @@ const CONVERT_SAMPLE_FORMATS = [
 
 export function ResultsScreen() {
   const { t } = useTranslation();
+  const loadFullProject = useAppStore((s) => s.loadFullProject);
+  const itemTotal = useAppStore((s) => s.itemTotal);
+  const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const [exportLink, setExportLink] = useState<string | null>(null);
   const [tab, setTab] = useState<"agreement" | "calculator" | "picker" | "studio">("agreement");
   const {
     activeProjectId,
@@ -91,7 +95,9 @@ export function ResultsScreen() {
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
-
+  const online = useAppStore((s) => s.store.capabilities.auth);
+  const role = useAppStore((s) => s.role);
+  const canExport = role === "admin" || role === "organizer";
   const [scope, setScope] = useState<ExportScope>("annotations");
   const [format, setFormat] = useState<
     | TabularFormat
@@ -107,6 +113,11 @@ export function ResultsScreen() {
     | "pdf"
   >("csv");
   const [anonymize, setAnonymize] = useState(true);
+  useEffect(() => {
+    if (online && activeProjectId && itemTotal > 2000) return;
+    void loadFullProject();
+  }, [loadFullProject, itemTotal, activeProjectId, apiBaseUrl, online]);
+
   const [copied, setCopied] = useState(false);
   const [deliveryTarget, setDeliveryTarget] = useState<"huggingface" | "zenodo">("huggingface");
   const [deliveryRepo, setDeliveryRepo] = useState("lab/sorot-dataset");
@@ -235,6 +246,33 @@ export function ResultsScreen() {
   };
 
   const handleDownload = () => {
+    if (online && activeProjectId && canExport) {
+      void (async () => {
+        const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "export", format, scope, anonymize })
+        });
+        if (!started.ok) return;
+        const job = (await started.json()) as { id: string };
+        for (let i = 0; i < 500; i += 1) {
+          await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
+          const status = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+          if (!status.ok) return;
+          const body = (await status.json()) as { status: string; download?: string | null };
+          if (body.status === "done") {
+            if (body.download) {
+              setExportLink(body.download);
+              window.location.href = body.download;
+            }
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      })();
+      return;
+    }
     if (format === "parquet") {
       const buf = buildParquetBuffer(bundle, { hasImages: false });
       triggerDownload(new Blob([buf], { type: "application/octet-stream" }), "sorot-export.parquet");
@@ -278,6 +316,7 @@ export function ResultsScreen() {
       {tab === "agreement" && (
         <>
       <h1 style={{ fontSize: "26px" }}>{t("results:title")}</h1>
+      {exportLink && <p><a href={exportLink}>{t("results:exportFileReady")}</a></p>}
 
       <Card style={{ background: "var(--sorot-active)" }}>
         <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("results:agreementTitle")}</h2>
@@ -318,7 +357,7 @@ export function ResultsScreen() {
         </div>
       </Card>
 
-      <Card>
+      {canExport && <Card>
         <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t("results:exportTitle")}</h2>
         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>
           <label style={{ fontSize: "13px", fontWeight: 600 }}>
@@ -385,7 +424,7 @@ export function ResultsScreen() {
         <Button variant="primary" onClick={handleDownload}>
           {t("results:exportStepDownload")}
         </Button>
-      </Card>
+      </Card>}
 
       <Card>
         <h2 style={{ fontSize: "18px", marginBottom: "6px" }}>{t("results:deliveryTitle")}</h2>

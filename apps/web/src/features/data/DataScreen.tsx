@@ -32,6 +32,7 @@ export function DataScreen() {
     revisions,
     quarantineRows,
     actorId,
+    itemTotal,
     appendItems,
     mergeBundleData,
     appendSampleFieldRevision
@@ -45,6 +46,7 @@ export function DataScreen() {
   const [hfStatus, setHfStatus] = useState<string | null>(null);
   const [hfLicense, setHfLicense] = useState<string | null>(null);
   const [hfFallback, setHfFallback] = useState<string[]>([]);
+  const [hfRevision, setHfRevision] = useState("main");
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [picked, setPicked] = useState<"rows" | "add" | null>(null);
   const tab = picked ?? (items.length > 0 ? "rows" : "add");
@@ -54,14 +56,82 @@ export function DataScreen() {
   const template = useAppStore((s) => (activeProjectId ? s.templates[activeProjectId] : undefined));
   const wantsMedia = (template?.content ?? []).some((c) => ["image", "audio", "video", "pdf", "volume", "signal"].includes(c));
 
+  const [large, setLarge] = useState<{ sourceId: string; rowCount: number; columns: string[]; preview: Array<Record<string, unknown>> } | null>(null);
+  const [textColumn, setTextColumn] = useState("");
+  const [bucketKey, setBucketKey] = useState("");
+  const [sourceNote, setSourceNote] = useState<string | null>(null);
+
+  const registerLarge = async (sourceId: string, kind: "local_file" | "huggingface" | "url_s3", ref: string, revision: string, column: string) => {
+    if (!activeProjectId) return;
+    const res = await fetch(`/api/projects/${activeProjectId}/sources`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sourceId, kind, ref, revision, columnsMap: { text: column } })
+    });
+    if (!res.ok) throw new Error("register");
+    const registered = (await res.json()) as { jobId?: string; rowCount?: number };
+    if (registered.jobId) {
+      let done = false;
+      for (let i = 0; i < 500; i += 1) {
+        const status = await fetch(`/api/jobs/${registered.jobId}`, { credentials: "include" });
+        if (!status.ok) break;
+        const progress = (await status.json()) as { status: string };
+        if (progress.status === "done") {
+          done = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      if (!done) setSourceNote(t("data:searchBuilding"));
+    }
+    setSourceNote(t("data:largeReady", { count: registered.rowCount ?? large?.rowCount ?? 0 }));
+    setLarge(null);
+    await useAppStore.getState().selectProject(activeProjectId);
+  };
+
   const handleLocalUpload = async (file: File) => {
     setErrorMsg(null);
     setMergeNotice(null);
+    setSourceNote(null);
     try {
+      if (online && activeProjectId && file.name.endsWith(".parquet")) {
+        const uploaded = await fetch(`/api/projects/${activeProjectId}/sources/upload`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/vnd.apache.parquet" },
+          body: file
+        });
+        if (!uploaded.ok) throw new Error("upload");
+        const probe = (await uploaded.json()) as {
+          sourceId: string;
+          rowCount: number;
+          columns: string[];
+          preview: Array<Record<string, unknown>>;
+          copyIntoDatabase: boolean;
+        };
+        if (!probe.copyIntoDatabase) {
+          setLarge(probe);
+          setTextColumn(probe.columns.includes("text") ? "text" : (probe.columns[0] ?? ""));
+          return;
+        }
+      }
       const buf = new Uint8Array(await file.arrayBuffer());
       const src = createLocalBytesSource(file.name, buf);
       const desc = await src.describe();
-      const rows = await src.rows(0, Math.min(desc.rowCount ?? 10000, 10000));
+      const total = desc.rowCount ?? 0;
+      const rows: RawRow[] = [];
+      if (total > 0) {
+        for (let offset = 0; offset < total; offset += 1000) {
+          rows.push(...(await src.rows(offset, Math.min(1000, total - offset))));
+        }
+      } else {
+        for (let offset = 0; offset < 1_000_000; offset += 1000) {
+          const chunk = await src.rows(offset, 1000);
+          rows.push(...chunk);
+          if (chunk.length < 1000) break;
+        }
+      }
       setPendingRows(rows);
       setInferred(inferSchema(rows));
     } catch (err) {
@@ -108,6 +178,7 @@ export function DataScreen() {
       const desc = await src.describe();
       setHfLicense(desc.license);
       setHfFallback(desc.fallbackReasons ?? []);
+      setHfRevision(desc.revision ?? "main");
       const rows = await src.rows(0, Math.min(100, Math.max(1, hfLimit)));
       setPendingRows(rows);
       setInferred(inferSchema(rows));
@@ -224,7 +295,12 @@ export function DataScreen() {
                 const added: Item[] = [];
                 try {
                   for (const [i, file] of files.entries()) {
-                    added.push(itemFromMedia(activeProjectId, await uploadMedia(file, activeProjectId, online)));
+                    try {
+                      added.push(itemFromMedia(activeProjectId, await uploadMedia(file, activeProjectId, online)));
+                    } catch (err) {
+                      const code = err instanceof Error ? err.message : "";
+                      setErrorMsg(t(code === "files_not_configured" ? "data:mediaNoStore" : code === "too_large" ? "data:mediaTooBig" : "data:mediaBad"));
+                    }
                     setMediaNote(t("data:mediaWorking", { done: i + 1, total: files.length }));
                   }
                   if (added.length > 0) await appendItems(added);
@@ -293,6 +369,45 @@ export function DataScreen() {
               />
             </div>
             <Button onClick={() => void handleHfPreview()}>{t("data:hfFetch")}</Button>
+            {online && (
+              <Button
+                onClick={() => {
+                  if (!activeProjectId || !hfDataset.trim()) return;
+                  void fetch(`/api/projects/${activeProjectId}/sources`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      kind: "huggingface",
+                      ref: hfDataset.trim(),
+                      revision: hfRevision || "main",
+                      split: hfSplit.trim() || "train",
+                      columnsMap: { text: textColumn || inferred?.columns.find((c) => c.role === "main_text")?.column || "text" }
+                    })
+                  }).then(async (res) => {
+                    if (!res.ok) throw new Error("hf");
+                    const body = (await res.json()) as { rowCount: number; jobId?: string };
+                    let done = false;
+                    if (body.jobId) {
+                      for (let i = 0; i < 500; i += 1) {
+                        const status = await fetch(`/api/jobs/${body.jobId}`, { credentials: "include" });
+                        if (!status.ok) break;
+                        const progress = (await status.json()) as { status: string };
+                        if (progress.status === "done") {
+                          done = true;
+                          break;
+                        }
+                        await new Promise((resolve) => setTimeout(resolve, 400));
+                      }
+                    }
+                    setSourceNote(t(done || !body.jobId ? "data:largeReady" : "data:searchBuilding", { count: body.rowCount }));
+                    await useAppStore.getState().selectProject(activeProjectId);
+                  }).catch(() => setErrorMsg(t("errors:unsupportedFile")));
+                }}
+              >
+                {t("data:hfKeep")}
+              </Button>
+            )}
             {hfStatus && <div style={{ fontSize: "13px" }}>{hfStatus}</div>}
             <div style={{ fontSize: "12px" }}>
               {hfLicense ? t("data:hfLicense", { license: hfLicense }) : t("data:hfLicenseUnknown")}
@@ -304,8 +419,70 @@ export function DataScreen() {
             )}
           </div>
         </Card>
+
+        {online && (
+          <Card>
+            <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("data:bucketTitle")}</h2>
+            <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("data:bucketHint")}</p>
+            <input
+              className="sorot-input"
+              value={bucketKey}
+              onChange={(e) => setBucketKey(e.target.value)}
+              aria-label={t("data:bucketTitle")}
+            />
+            <Button
+              onClick={() => {
+                if (!activeProjectId || !bucketKey.trim()) return;
+                void fetch(`/api/projects/${activeProjectId}/sources`, {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    kind: "url_s3",
+                    ref: bucketKey.trim(),
+                    revision: "1",
+                    columnsMap: { text: textColumn || "text" }
+                  })
+                }).then(async (res) => {
+                  if (!res.ok) throw new Error("bucket");
+                  const body = (await res.json()) as { rowCount: number };
+                  setSourceNote(t("data:largeReady", { count: body.rowCount }));
+                }).catch(() => setErrorMsg(t("errors:unsupportedFile")));
+              }}
+            >
+              {t("data:bucketRegister")}
+            </Button>
+            <input
+              type="file"
+              accept=".parquet"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleLocalUpload(f);
+              }}
+            />
+          </Card>
+        )}
       </div>
       )}
+
+      {large && (
+        <Card>
+          <h2 style={{ fontSize: "17px" }}>{t("data:largeTitle", { count: large.rowCount })}</h2>
+          <p>{t("data:largeHint")}</p>
+          <label>
+            {t("data:textColumn")}
+            <select className="sorot-input" value={textColumn} onChange={(e) => setTextColumn(e.target.value)}>
+              {large.columns.map((column) => (
+                <option key={column} value={column}>{column}</option>
+              ))}
+            </select>
+          </label>
+          <Button variant="primary" onClick={() => void registerLarge(large.sourceId, "local_file", "upload.parquet", "1", textColumn).catch(() => setErrorMsg(t("errors:unsupportedFile")))}>
+            {t("data:largeStart")}
+          </Button>
+        </Card>
+      )}
+      {sourceNote && <Card>{sourceNote}</Card>}
 
       {tab === "add" && inferred && pendingRows && (
         <Card style={{ background: "var(--sorot-paper)" }}>
@@ -369,7 +546,7 @@ export function DataScreen() {
                       >
                         {ALL_ROLES.map((r) => (
                           <option key={r} value={r}>
-                            {r}
+                            {t(`data:role.${r}`)}
                           </option>
                         ))}
                       </select>
@@ -392,7 +569,7 @@ export function DataScreen() {
         </Card>
       )}
 
-      {tab === "rows" && (items.length > 0 ? <RowsBrowser key={activeProjectId} onTag={tagRows} /> : <Card>{t("data:tableEmpty")}</Card>)}
+      {tab === "rows" && (items.length > 0 || itemTotal > 0 ? <RowsBrowser key={activeProjectId} onTag={tagRows} /> : <Card>{t("data:tableEmpty")}</Card>)}
     </div>
   );
 }
