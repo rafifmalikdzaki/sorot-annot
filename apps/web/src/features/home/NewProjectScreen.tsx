@@ -62,26 +62,22 @@ export function NewProjectScreen() {
     try {
       if (pii) {
         if (!trainFile || !testFile || !dataset.trim() || !revision.trim()) throw new Error("missing");
-        const { createLocalBytesSource } = await import("@sorot/sources");
-        const read = async (file: File, split: string) => {
-          const src = createLocalBytesSource(file.name, new Uint8Array(await file.arrayBuffer()));
-          const desc = await src.describe();
-          return { split, rows: await src.rows(0, desc.rowCount ?? 0) };
-        };
-        const res = await fetch("/api/verify/import", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            projectName: name.trim() || "PII",
-            dataset: dataset.trim(),
-            revision: revision.trim(),
-            overlap,
-            splits: [await read(testFile, "test"), await read(trainFile, "train")]
-          })
-        });
+        const form = new FormData();
+        form.set("train", trainFile);
+        form.set("test", testFile);
+        form.set("projectName", name.trim() || "PII");
+        form.set("dataset", dataset.trim());
+        form.set("revision", revision.trim());
+        form.set("overlap", String(overlap));
+        const res = await fetch("/api/verify/import-files", { method: "POST", credentials: "include", body: form });
         if (!res.ok) throw new Error("import");
-        const body = (await res.json()) as { projectId: string };
+        const body = (await res.json()) as { projectId: string; jobId: string };
+        for (let i = 0; i < 500; i += 1) {
+          const step = await fetch(`/api/jobs/${body.jobId}/step`, { method: "POST", credentials: "include" });
+          if (!step.ok) throw new Error("import");
+          const progress = (await step.json()) as { status: string };
+          if (progress.status === "done") break;
+        }
         await openProject(body.projectId, "data");
         return;
       }

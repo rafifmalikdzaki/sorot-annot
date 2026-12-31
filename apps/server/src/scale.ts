@@ -19,6 +19,7 @@ import {
   materializeRow,
   pageFromSource,
   probeParquet,
+  readParquetRows,
   saveSource,
   sourceOf,
   type ColumnMap,
@@ -92,6 +93,31 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
         next: offset + page.items.length < page.total ? offset + page.items.length : null,
         total: page.total,
         searchReady: source.searchReady
+      });
+    }
+    if (source && q && files && source.searchReady) {
+      const indexKey = `d_${projectId}/search-${source.id}.ndjson`;
+      const index = await files.get(indexKey);
+      const hits: number[] = [];
+      if (index) {
+        for (const line of new TextDecoder().decode(index.data).split("\n")) {
+          if (!line) continue;
+          const entry = JSON.parse(line) as { row: number; text: string };
+          if (entry.text.includes(q)) hits.push(entry.row);
+        }
+      }
+      const offset = Number.isSafeInteger(Number(c.req.query("after") ?? 0)) ? Math.max(0, Number(c.req.query("after") ?? 0)) : 0;
+      const slice = hits.slice(offset, offset + limit);
+      const items: Item[] = [];
+      for (const rowIndex of slice) items.push(await materializeRow(db, files, projectId, source, rowIndex));
+      return c.json({
+        items,
+        positions: slice,
+        revisions: [],
+        decisions: [],
+        next: offset + slice.length < hits.length ? offset + slice.length : null,
+        total: hits.length,
+        searchReady: true
       });
     }
     if (source && q && !source.searchReady) {
@@ -394,7 +420,7 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const g = await guard(c, "annotation.read_own", projectId);
     if (!g.ok) return g.response;
     const body = (await c.req.json()) as { kind?: string };
-    if (body.kind !== "export" && body.kind !== "bundle") return c.json({ error: "invalid_request" }, 400);
+    if (body.kind !== "export" && body.kind !== "bundle" && body.kind !== "search") return c.json({ error: "invalid_request" }, 400);
     const total = Number((await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [projectId]))?.n ?? 0);
     const id = createId();
     const now = new Date().toISOString();
@@ -418,6 +444,77 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const g = await guard(c, "annotation.read_own", job.project_id);
     if (!g.ok) return g.response;
     if (job.status === "done") return c.json({ id: job.id, status: "done", cursor: job.cursor, total: job.total });
+    if (job.kind === "pii-import" && files) {
+      const saved = parse<{ trainKey: string; testKey: string; trainRows: number; testRows: number; overlap: number; split: "test" | "train" }>({
+        data_json: job.data_json
+      });
+      const split = saved.split;
+      const key = split === "test" ? saved.testKey : saved.trainKey;
+      const size = (await files.get(key))?.totalSize ?? 0;
+      const offset = split === "test" ? job.cursor : job.cursor - saved.testRows;
+      const rows = await readParquetRows(files, key, size, offset, 400);
+      if (rows.length > 0) {
+        await importPii(db, [{ split, rows }], {
+          projectName: (await projectOf(db, job.project_id))?.name ?? "PII",
+          dataset: ((await projectOf(db, job.project_id))?.description ?? "@").split("@")[0] ?? "dataset",
+          revision: ((await projectOf(db, job.project_id))?.description ?? "@").split("@")[1] ?? "1",
+          overlap: saved.overlap
+        });
+      }
+      let cursor = job.cursor + rows.length;
+      let nextSplit = split;
+      if (rows.length === 0 || (split === "test" && cursor >= saved.testRows)) {
+        nextSplit = "train";
+        if (split === "test") cursor = saved.testRows;
+      }
+      const status = cursor >= job.total ? "done" : "running";
+      await db.run("UPDATE jobs SET cursor = ?, status = ?, data_json = ? WHERE id = ?", [
+        cursor,
+        status,
+        JSON.stringify({ ...saved, split: nextSplit }),
+        job.id
+      ]);
+      return c.json({ id: job.id, status, cursor, total: job.total, chunk: rows.length });
+    }
+    if (job.kind === "export" || job.kind === "search") {
+      const source = await sourceOf(db, job.project_id);
+      const lines: string[] = [];
+      if (source && files && job.kind === "search") {
+        const rows = await readParquetRows(files, source.objectKey, source.byteSize, job.cursor, JOB_PAGE);
+        for (const [i, row] of rows.entries()) {
+          const text = String(row[source.columnsMap.text] ?? "").toLowerCase();
+          lines.push(JSON.stringify({ row: job.cursor + i, text }));
+        }
+      } else {
+        const rows = await db.all<{ data_json: string }>(
+          "SELECT data_json FROM items WHERE project_id = ? ORDER BY COALESCE(position, 0), id LIMIT ? OFFSET ?",
+          [job.project_id, JOB_PAGE, job.cursor]
+        );
+        for (const row of rows) lines.push(row.data_json);
+      }
+      const saved = parse<{ key?: string }>({ data_json: job.data_json });
+      const key = saved.key ?? (job.kind === "search" && source ? `d_${job.project_id}/search-${source.id}.ndjson` : `d_${job.project_id}/${job.kind}-${job.id}.ndjson`);
+      if (files) {
+        const previous = job.cursor > 0 ? await files.get(key) : null;
+        const prefix = previous ? new TextDecoder().decode(previous.data) : "";
+        const body = `${prefix}${prefix && lines.length ? "\n" : ""}${lines.join("\n")}`;
+        await files.put(key, new TextEncoder().encode(body), "application/x-ndjson");
+      }
+      const cursor = job.cursor + lines.length;
+      const total = source && job.kind === "search" ? source.rowCount : job.total;
+      const status = cursor >= total || lines.length === 0 ? "done" : "running";
+      if (status === "done" && source && job.kind === "search") {
+        await db.run("UPDATE dataset_sources SET data_json = ? WHERE id = ?", [JSON.stringify({ ...source, searchReady: true }), source.id]);
+      }
+      await db.run("UPDATE jobs SET cursor = ?, total = ?, status = ?, data_json = ? WHERE id = ?", [
+        cursor,
+        total,
+        status,
+        JSON.stringify({ key }),
+        job.id
+      ]);
+      return c.json({ id: job.id, status, cursor, total, chunk: lines.length });
+    }
     const rows = await db.all<{ data_json: string }>(
       "SELECT data_json FROM items WHERE project_id = ? ORDER BY COALESCE(position, 0), id LIMIT ? OFFSET ?",
       [job.project_id, JOB_PAGE, job.cursor]
@@ -447,7 +544,7 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
   });
 
   app.get("/api/jobs/:id", async (c) => {
-    const job = await db.get<{ id: string; project_id: string; status: string; cursor: number; total: number; data_json: string }>(
+    const job = await db.get<{ id: string; project_id: string; kind: string; status: string; cursor: number; total: number; data_json: string }>(
       "SELECT * FROM jobs WHERE id = ?",
       [c.req.param("id")]
     );
@@ -458,12 +555,15 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     }
     const g = await guard(c, "annotation.read_own", job.project_id);
     if (!g.ok) return g.response;
+    const saved = parse<{ key?: string }>({ data_json: job.data_json });
+    const download = job.status === "done" && saved.key && files ? await files.signedUrl(saved.key, 300) : null;
     return c.json({
       id: job.id,
       status: job.status,
       cursor: job.cursor,
       total: job.total,
-      ...(job.status === "done" ? parse<object>({ data_json: job.data_json }) : {})
+      ...(download ? { download } : {}),
+      ...(job.status === "done" && job.kind !== "export" && job.kind !== "search" ? parse<object>({ data_json: job.data_json }) : {})
     });
   });
 
@@ -548,7 +648,55 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       searchReady: false
     };
     await saveSource(db, source, probe.rowGroups);
-    return c.json({ id: source.id, rowCount: source.rowCount, searchReady: false });
+    const jobId = createId();
+    await db.run(
+      "INSERT INTO jobs (id, project_id, kind, status, cursor, total, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [jobId, projectId, "search", "running", 0, probe.rowCount, JSON.stringify({}), new Date().toISOString()]
+    );
+    return c.json({ id: source.id, rowCount: source.rowCount, searchReady: false, jobId });
+  });
+
+  app.post("/api/verify/import-files", async (c) => {
+    const g = await signedInManager(c);
+    if (!g.ok) return g.response;
+    if (!files) return c.json({ error: "files_not_configured" }, 503);
+    const form = await c.req.parseBody();
+    const train = form.train;
+    const test = form.test;
+    if (!(train instanceof File) || !(test instanceof File)) return c.json({ error: "invalid_request" }, 400);
+    const projectName = String(form.projectName ?? "PII");
+    const dataset = String(form.dataset ?? "");
+    const revision = String(form.revision ?? "");
+    const overlap = Number(form.overlap ?? 0.1);
+    if (!dataset || !revision) return c.json({ error: "invalid_request" }, 400);
+    const trainKey = `d_pii/${createId()}-train.parquet`;
+    const testKey = `d_pii/${createId()}-test.parquet`;
+    await files.put(trainKey, new Uint8Array(await train.arrayBuffer()), "application/vnd.apache.parquet");
+    await files.put(testKey, new Uint8Array(await test.arrayBuffer()), "application/vnd.apache.parquet");
+    const trainProbe = await probeParquet(files, trainKey, train.size);
+    const testProbe = await probeParquet(files, testKey, test.size);
+    const created = await importPii(db, [{ split: "test", rows: [] }, { split: "train", rows: [] }], {
+      projectName,
+      dataset,
+      revision,
+      overlap
+    });
+    if (g.actor) await addMember(created.projectId, g.actor);
+    const jobId = createId();
+    await db.run(
+      "INSERT INTO jobs (id, project_id, kind, status, cursor, total, data_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [
+        jobId,
+        created.projectId,
+        "pii-import",
+        "running",
+        0,
+        trainProbe.rowCount + testProbe.rowCount,
+        JSON.stringify({ trainKey, testKey, trainRows: trainProbe.rowCount, testRows: testProbe.rowCount, overlap, split: "test" }),
+        new Date().toISOString()
+      ]
+    );
+    return c.json({ projectId: created.projectId, jobId, total: trainProbe.rowCount + testProbe.rowCount });
   });
 
   app.get("/api/projects/:id/sources", async (c) => {

@@ -71,9 +71,9 @@ const CONVERT_SAMPLE_FORMATS = [
 export function ResultsScreen() {
   const { t } = useTranslation();
   const loadFullProject = useAppStore((s) => s.loadFullProject);
-  useEffect(() => {
-    void loadFullProject();
-  }, [loadFullProject]);
+  const itemTotal = useAppStore((s) => s.itemTotal);
+  const apiBaseUrl = useAppStore((s) => s.apiBaseUrl);
+  const [exportLink, setExportLink] = useState<string | null>(null);
   const [tab, setTab] = useState<"agreement" | "calculator" | "picker" | "studio">("agreement");
   const {
     activeProjectId,
@@ -95,6 +95,32 @@ export function ResultsScreen() {
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
+  useEffect(() => {
+    if (itemTotal > 2000 && activeProjectId) {
+      void (async () => {
+        const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "export" })
+        });
+        if (!started.ok) return;
+        const job = (await started.json()) as { id: string };
+        for (let i = 0; i < 500; i += 1) {
+          const step = await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
+          if (!step.ok) return;
+          const body = (await step.json()) as { status: string };
+          if (body.status === "done") break;
+        }
+        const done = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+        if (!done.ok) return;
+        const body = (await done.json()) as { download?: string | null };
+        if (body.download) setExportLink(body.download);
+      })();
+      return;
+    }
+    void loadFullProject();
+  }, [loadFullProject, itemTotal, activeProjectId, apiBaseUrl]);
 
   const [scope, setScope] = useState<ExportScope>("annotations");
   const [format, setFormat] = useState<
@@ -282,6 +308,7 @@ export function ResultsScreen() {
       {tab === "agreement" && (
         <>
       <h1 style={{ fontSize: "26px" }}>{t("results:title")}</h1>
+      {exportLink && <p><a href={exportLink}>{t("results:exportFileReady")}</a></p>}
 
       <Card style={{ background: "var(--sorot-active)" }}>
         <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("results:agreementTitle")}</h2>

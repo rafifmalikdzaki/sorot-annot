@@ -261,7 +261,12 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   // Small requests only, where anyone can knock or where a single answer is sent.
   const smallBody = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) });
-  for (const path of ["/api/auth/*", "/api/invitations/*", "/api/verify/*"]) app.use(path, smallBody);
+  for (const path of ["/api/auth/*", "/api/invitations/*"]) app.use(path, smallBody);
+  app.use("/api/verify/*", async (c, next) => {
+    if (c.req.path === "/api/verify/import-files") return next();
+    return smallBody(c, next);
+  });
+  app.use("/api/verify/import-files", bodyLimit({ maxSize: 512 * 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
 
   app.get("/api/health", async (c) =>
     c.json({

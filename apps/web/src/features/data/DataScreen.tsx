@@ -69,7 +69,16 @@ export function DataScreen() {
       body: JSON.stringify({ sourceId, kind, ref, revision, columnsMap: { text: column } })
     });
     if (!res.ok) throw new Error("register");
-    setSourceNote(t("data:largeReady", { count: large?.rowCount ?? 0 }));
+    const registered = (await res.json()) as { jobId?: string; rowCount?: number };
+    if (registered.jobId) {
+      for (let i = 0; i < 500; i += 1) {
+        const step = await fetch(`/api/jobs/${registered.jobId}/step`, { method: "POST", credentials: "include" });
+        if (!step.ok) break;
+        const progress = (await step.json()) as { status: string };
+        if (progress.status === "done") break;
+      }
+    }
+    setSourceNote(t("data:largeReady", { count: registered.rowCount ?? large?.rowCount ?? 0 }));
     setLarge(null);
     await useAppStore.getState().selectProject(activeProjectId);
   };

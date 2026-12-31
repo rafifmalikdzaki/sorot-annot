@@ -8,6 +8,7 @@
   "postDiscussionFlag": "Kesepakatan setelah diskusi (tidak masuk laporan utama)",
   "metricUndefined": "Tidak terdefinisi: {reason}",
   "diffMap": "Peta beda pendapat",
+  "exportFileReady": "Unduh file ekspor",
   "exportTitle": "Unduh hasil",
   "exportStepScope": "1. Pilih isi",
   "exportStepFormat": "2. Pilih format",

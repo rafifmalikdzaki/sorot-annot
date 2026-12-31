@@ -63,6 +63,15 @@ describe.each(TEST_DIALECTS)("Parquet dataset sources (%s)", (dialect) => {
     const stored = await srv.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [projectId]);
     expect(Number(stored?.n ?? 0)).toBe(0);
 
+    const jobId = registered.body.jobId as string;
+    for (let i = 0; i < 600; i += 1) {
+      const step = await admin.call("POST", `/api/jobs/${jobId}/step`);
+      if (step.body.status === "done") break;
+    }
+    const found = await admin.call("GET", `/api/store/projects/${projectId}/item-page?limit=5&q=row%2090000`);
+    expect(found.status).toBe(200);
+    expect(found.body.items.some((item: { content: { text: string } }) => item.content.text === "row 90000 text")).toBe(true);
+
     const first = await admin.call("GET", `/api/store/projects/${projectId}/item-page?limit=2&after=0`);
     expect(first.status).toBe(200);
     expect(first.body.total).toBe(100_000);
@@ -78,7 +87,7 @@ describe.each(TEST_DIALECTS)("Parquet dataset sources (%s)", (dialect) => {
     expect(queue.body.items.length).toBeGreaterThan(0);
     const claimedId = queue.body.items[0].id as string;
     const afterClaim = await srv.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [projectId]);
-    expect(Number(afterClaim?.n ?? 0)).toBe(queue.body.items.length);
+    expect(Number(afterClaim?.n ?? 0)).toBe(queue.body.items.length + 1);
 
     const source = await srv.db.get<{ data_json: string }>("SELECT data_json FROM dataset_sources WHERE project_id = ?", [projectId]);
     const key = (JSON.parse(source!.data_json) as { objectKey: string }).objectKey;
