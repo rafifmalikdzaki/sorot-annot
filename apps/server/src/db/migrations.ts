@@ -379,8 +379,8 @@ const MIGRATIONS: Migration[] = [
   {
     version: 6,
     name: "queues_gold_and_jobs",
-    sql() {
-      return [
+    sql(dialect) {
+      const stmts = [
         `UPDATE items SET position = (
            SELECT COUNT(*) FROM items AS earlier
            WHERE earlier.project_id = items.project_id AND earlier.id <= items.id
@@ -404,6 +404,46 @@ const MIGRATIONS: Migration[] = [
         )`,
         "CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at)"
       ];
+      if (dialect === "postgres") {
+        for (const table of ["gold_keys", "jobs"]) {
+          stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+        }
+        stmts.push(
+          `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                FOREACH t IN ARRAY ARRAY['gold_keys', 'jobs'] LOOP
+                  EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+                END LOOP;
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 7,
+    name: "gold_and_jobs_postgres_rls",
+    sql(dialect) {
+      if (dialect !== "postgres") return [];
+      const stmts: string[] = [];
+      for (const table of ["gold_keys", "jobs"]) {
+        stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+      }
+      stmts.push(
+        `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+          FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+              FOREACH t IN ARRAY ARRAY['gold_keys', 'jobs'] LOOP
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+              END LOOP;
+            END IF;
+          END LOOP;
+        END $$`
+      );
+      return stmts;
     }
   }
 ];
