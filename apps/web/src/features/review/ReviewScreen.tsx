@@ -10,10 +10,10 @@ import { ReviewQueue } from "./ReviewQueue";
 
 export function ReviewScreen() {
   const { t } = useTranslation();
-  const loadFullProject = useAppStore((s) => s.loadFullProject);
+  const loadReviewPage = useAppStore((s) => s.loadReviewPage);
   useEffect(() => {
-    void loadFullProject();
-  }, [loadFullProject]);
+    void loadReviewPage();
+  }, [loadReviewPage]);
   useLiveRefresh();
   const waiting = useRows().filter((r) => r.state === "decision").length;
   const [tab, setTab] = useState<ReviewTab>(reviewStart.tab);

@@ -1,8 +1,6 @@
 import { forBrowser, plant } from "@sorot/quality";
 import {
   createId,
-  deriveItemStatus,
-  latestSubmitted,
   type Actor,
   type AnnotationRevision,
   type Decision,
@@ -12,6 +10,7 @@ import {
 import type { Context, Hono } from "hono";
 import type { DbPort } from "./db/port.js";
 import { importPii, type PiiImportSplit } from "./verify/import.js";
+import { ensureRowStates } from "./row-state.js";
 
 const PAGE = 50;
 const BATCH = 20;
@@ -36,16 +35,6 @@ async function projectOf(db: DbPort, projectId: string): Promise<Project | null>
   return row ? parse<Project>(row) : null;
 }
 
-function rowState(revisions: AnnotationRevision[], decisions: Decision[], perItem: number) {
-  const submitted = latestSubmitted(revisions);
-  const status = deriveItemStatus(revisions, decisions, { minAnnotatorsForAutoApprove: perItem });
-  const flagged = submitted.some((r) => r.flags.length > 0);
-  if (status === "approved") return "done";
-  if (status === "assigned" || status === "in_progress") return "open";
-  if (status === "tie_break" || flagged || submitted.length >= perItem) return "decision";
-  return "partial";
-}
-
 /** Pages, queues, gold rows, browser PII import, and chunked jobs for general projects. */
 export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, addMember }: Deps): void {
   app.get("/api/store/projects/:id/item-page", async (c) => {
@@ -58,7 +47,11 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const after = Number(c.req.query("after") ?? 0);
     const q = (c.req.query("q") ?? "").trim().toLowerCase();
     const state = c.req.query("state") ?? "";
+    const label = c.req.query("label") ?? "";
+    const tag = c.req.query("tag") ?? "";
+    const split = c.req.query("split") ?? "";
     const manager = !g.actor || g.actor.role === "admin" || g.actor.role === "organizer" || g.actor.role === "reviewer";
+    await ensureRowStates(db, projectId);
     const params: Array<string | number> = [projectId];
     let where = "i.project_id = ?";
     if (!manager && g.actor) {
@@ -68,6 +61,26 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     if (q) {
       where += " AND i.search_text LIKE ?";
       params.push(`%${q}%`);
+    }
+    if (state) {
+      where += " AND i.row_state = ?";
+      params.push(state);
+    }
+    if (split) {
+      where += " AND i.split = ?";
+      params.push(split);
+    }
+    if (label) {
+      where += " AND EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.submitted = 1 AND r.data_json LIKE ?)";
+      params.push(`%"label":"${label}"%`);
+    }
+    if (tag) {
+      const [name, value] = tag.split("|");
+      where += ` AND (
+        i.data_json LIKE ?
+        OR EXISTS (SELECT 1 FROM sample_field_revisions s WHERE s.item_id = i.id AND s.data_json LIKE ?)
+      )`;
+      params.push(`%"${name ?? ""}":"${value ?? ""}"%`, `%"${value ?? ""}"%`);
     }
     const offset = Number.isSafeInteger(after) && after > 0 ? after : 0;
     const rows = await db.all<{ id: string; position: number | null; data_json: string }>(
@@ -90,18 +103,12 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       : [];
     const visibleRevisions =
       g.actor?.role === "annotator" ? revisions.filter((r) => r.actorId === g.actor!.id) : revisions;
-    let items = page.map((r) => parse<Item>(r));
-    if (state) {
-      items = items.filter((item) => {
-        const mine = revisions.filter((r) => r.itemId === item.id);
-        const decided = decisions.filter((d) => d.itemId === item.id);
-        return rowState(mine, decided, project.annotatorsPerItem) === state;
-      });
-    }
+    const items = page.map((r) => parse<Item>(r));
     const totalRow = await db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM items i WHERE ${where}`, params);
     const last = page.at(-1);
     return c.json({
       items,
+      positions: page.map((r) => Number(r.position ?? 0)),
       revisions: visibleRevisions.filter((r) => items.some((item) => item.id === r.itemId)),
       decisions: decisions.filter((d) => items.some((item) => item.id === d.itemId)),
       next: rows.length > limit ? offset + limit : null,
@@ -115,30 +122,36 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     if (!g.ok) return g.response;
     const project = await projectOf(db, projectId);
     if (!project) return c.json({ error: "not_found" }, 404);
-    const items = (await db.all<{ data_json: string }>("SELECT data_json FROM items WHERE project_id = ?", [projectId])).map((r) => parse<Item>(r));
-    const revisions = (await db.all<{ data_json: string }>("SELECT data_json FROM annotation_revisions WHERE project_id = ?", [projectId])).map((r) =>
-      parse<AnnotationRevision>(r)
-    );
-    const decisions = (await db.all<{ data_json: string }>("SELECT data_json FROM decisions WHERE project_id = ?", [projectId])).map((r) =>
-      parse<Decision>(r)
+    await ensureRowStates(db, projectId);
+    const grouped = await db.all<{ row_state: string | null; n: number }>(
+      "SELECT row_state, COUNT(*) AS n FROM items WHERE project_id = ? GROUP BY row_state",
+      [projectId]
     );
     const counts = { open: 0, partial: 0, decision: 0, done: 0 };
-    for (const item of items) {
-      const state = rowState(
-        revisions.filter((r) => r.itemId === item.id),
-        decisions.filter((d) => d.itemId === item.id),
-        project.annotatorsPerItem
-      );
-      counts[state as keyof typeof counts] += 1;
+    let total = 0;
+    for (const row of grouped) {
+      const n = Number(row.n);
+      total += n;
+      const key = row.row_state === "partial" || row.row_state === "decision" || row.row_state === "done" ? row.row_state : "open";
+      counts[key] += n;
     }
-    const manager = !g.actor || g.actor.role === "admin" || g.actor.role === "organizer";
     return c.json({
-      total: items.length,
+      total,
       ...counts,
-      answered: items.length - counts.open,
-      revisions: manager ? revisions : revisions.filter((r) => r.actorId === g.actor?.id),
-      decisions: manager ? decisions : []
+      answered: total - counts.open
     });
+  });
+
+  app.get("/api/projects/:id/submitted-ids", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "annotation.read_own", projectId);
+    if (!g.ok) return g.response;
+    if (!g.actor) return c.json({ error: "sign_in_required" }, 401);
+    const rows = await db.all<{ item_id: string }>(
+      "SELECT DISTINCT item_id FROM annotation_revisions WHERE project_id = ? AND actor_id = ? AND submitted = 1",
+      [projectId, g.actor.id]
+    );
+    return c.json({ itemIds: rows.map((r) => r.item_id) });
   });
 
   app.post("/api/projects/:id/label-next", async (c) => {
@@ -215,11 +228,16 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       );
       const order = forBrowser(planted).map((entry) => entry.id);
       const now = new Date().toISOString();
-      for (const itemId of order) {
-        const assignmentId = createId();
+      if (order.length > 0) {
+        const params: string[] = [];
+        for (const itemId of order) {
+          const assignmentId = createId();
+          params.push(assignmentId, projectId, itemId, me, JSON.stringify({ id: assignmentId, projectId, itemId, annotatorId: me, createdAt: now }));
+        }
         await db.run(
-          "INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (item_id, annotator_id) DO NOTHING",
-          [assignmentId, projectId, itemId, me, JSON.stringify({ id: assignmentId, projectId, itemId, annotatorId: me, createdAt: now })]
+          `INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES ${order.map(() => "(?, ?, ?, ?, ?)").join(", ")}
+           ON CONFLICT (item_id, annotator_id) DO NOTHING`,
+          params
         );
       }
       if (order.length > 0) {

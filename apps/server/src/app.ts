@@ -39,6 +39,7 @@ import { registerMediaRoutes } from "./media.js";
 import { registerProjectSummary } from "./project-summary.js";
 import { registerVerifyRoutes } from "./verify/routes.js";
 import { registerScaleRoutes } from "./scale.js";
+import { refreshItemState } from "./row-state.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
 export interface SorotAppOptions {
@@ -1569,28 +1570,38 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    const saved = await saveInProject(
-      c,
-      "items",
-      rows,
-      undefined,
-      (row) => {
-        const item = row as ProjectRow & { externalId?: string | null; content?: { text?: unknown } };
-        const text = typeof item.content?.text === "string" ? item.content.text : "";
-        return { search_text: `${item.externalId ?? ""} ${text}`.toLowerCase() };
-      }
-    );
+    try {
+      await db.tx(function* (q) {
+        for (let start = 0; start < rows.length; start += 200) {
+          const batch = rows.slice(start, start + 200);
+          for (const row of batch) {
+            const item = row as ProjectRow & { externalId?: string | null; content?: { text?: unknown } };
+            const text = typeof item.content?.text === "string" ? item.content.text : "";
+            yield* upsertInProject(q, "items", row, {
+              search_text: `${item.externalId ?? ""} ${text}`.toLowerCase(),
+              row_state: "open"
+            });
+          }
+        }
+      });
+    } catch (err) {
+      if (err instanceof WrongProjectError) return c.json({ error: "belongs_to_other_project" }, 409);
+      throw err;
+    }
     for (const projectId of new Set(rows.map((r) => r.projectId ?? ""))) {
       const missing = await db.all<{ id: string }>(
         "SELECT id FROM items WHERE project_id = ? AND position IS NULL ORDER BY id",
         [projectId]
       );
-      const start = Number((await db.get<{ n: number }>("SELECT COALESCE(MAX(position), -1) AS n FROM items WHERE project_id = ?", [projectId]))?.n ?? -1);
-      for (const [i, row] of missing.entries()) {
-        await db.run("UPDATE items SET position = ? WHERE id = ?", [start + 1 + i, row.id]);
+      const startAt = Number((await db.get<{ n: number }>("SELECT COALESCE(MAX(position), -1) AS n FROM items WHERE project_id = ?", [projectId]))?.n ?? -1);
+      for (let i = 0; i < missing.length; i += 200) {
+        const batch = missing.slice(i, i + 200);
+        for (const [j, row] of batch.entries()) {
+          await db.run("UPDATE items SET position = ? WHERE id = ?", [startAt + 1 + i + j, row.id]);
+        }
       }
     }
-    return saved;
+    return c.json({ ok: true });
   });
 
   app.get("/api/store/items/:id", async (c) => {
@@ -1710,6 +1721,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           ]
         );
       });
+      await refreshItemState(db, rev.projectId, rev.itemId);
       if (guard.user) {
         await recordActivity(
           db,
@@ -1826,6 +1838,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           [dec.id, dec.projectId, dec.itemId, dec.reviewerId, dec.createdAt, dec.action, JSON.stringify(dec)]
         );
       });
+      await refreshItemState(db, dec.projectId, dec.itemId);
       return c.json({ ok: true });
     } catch (err) {
       if (err instanceof SelfReviewError) {

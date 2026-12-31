@@ -82,30 +82,26 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
       const items: Item[] = [];
       const revisions: AnnotationRevision[] = [];
       const decisions: Decision[] = [];
-      const filtered = Boolean(query.trim() || filter.state || filter.label || filter.tag || filter.split);
-      let after = filtered ? 0 : Math.max(0, wanted - 1) * 50;
-      let total = 0;
-      for (let guard = 0; guard < 400; guard += 1) {
-        const q = new URLSearchParams({ limit: "50", after: String(after) });
-        if (query.trim()) q.set("q", query.trim());
-        if (filter.state) q.set("state", filter.state);
-        const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?${q}`, { credentials: "include" });
-        if (!res.ok) return;
-        const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
-        items.push(...page.items);
-        revisions.push(...page.revisions);
-        decisions.push(...page.decisions);
-        total = page.total;
-        if (page.next == null || !filtered) break;
-        after = page.next;
-      }
+      const after = Math.max(0, wanted - 1) * 50;
+      const q = new URLSearchParams({ limit: "50", after: String(after) });
+      if (query.trim()) q.set("q", query.trim());
+      if (filter.state) q.set("state", filter.state);
+      if (filter.label) q.set("label", filter.label);
+      if (filter.tag) q.set("tag", filter.tag);
+      if (filter.split) q.set("split", filter.split);
+      const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?${q}`, { credentials: "include" });
+      if (!res.ok) return;
+      const page = (await res.json()) as { items: Item[]; positions?: number[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
+      items.push(...page.items);
+      revisions.push(...page.revisions);
+      decisions.push(...page.decisions);
       if (!live) return;
       const built = buildRows(items, revisions, decisions, perItem).map((row, i) => ({
         ...row,
-        number: (filtered ? 0 : after) + i + 1
+        number: (page.positions?.[i] ?? after + i) + 1
       }));
       setRemoteRows(built);
-      setRemoteTotal(filtered ? built.length : total);
+      setRemoteTotal(page.total);
     };
     void load();
     return () => {
@@ -143,7 +139,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
   );
   const pages = Math.max(1, Math.ceil((remoteTotal ?? matching.length) / PAGE));
   const page = Math.min(wanted, pages);
-  const shown = remoteRows && remoteTotal != null && !query.trim() && !filter.state && !filter.label && !filter.tag && !filter.split ? remoteRows : matching.slice((page - 1) * PAGE, page * PAGE);
+  const shown = remoteRows && remoteTotal != null ? remoteRows : matching.slice((page - 1) * PAGE, page * PAGE);
   const open = rows.find((r) => r.item.id === picked);
   const most = counts[0]?.n ?? 1;
   const review = (itemId: string) => {

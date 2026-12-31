@@ -445,6 +445,50 @@ const MIGRATIONS: Migration[] = [
       );
       return stmts;
     }
+  },
+  {
+    version: 8,
+    name: "item_row_state_and_dataset_sources",
+    sql(dialect) {
+      const stmts = [
+        "ALTER TABLE items ADD COLUMN row_state TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_items_state ON items (project_id, row_state)",
+        `CREATE TABLE IF NOT EXISTS dataset_sources (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_dataset_sources_project ON dataset_sources (project_id)",
+        `CREATE TABLE IF NOT EXISTS dataset_files (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          object_key TEXT NOT NULL,
+          byte_size INTEGER NOT NULL,
+          row_count INTEGER NOT NULL,
+          row_groups_json TEXT NOT NULL
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_dataset_files_source ON dataset_files (source_id)"
+      ];
+      if (dialect === "postgres") {
+        for (const table of ["dataset_sources", "dataset_files"]) {
+          stmts.push(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+        }
+        stmts.push(
+          `DO $$ DECLARE r TEXT; t TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                FOREACH t IN ARRAY ARRAY['dataset_sources', 'dataset_files'] LOOP
+                  EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', t, r);
+                END LOOP;
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
   }
 ];
 

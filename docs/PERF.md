@@ -17,5 +17,6 @@ Page load: median of 5 on a throttled phone (1.6 Mbps, 150 ms latency, 4x slower
 | Prefetch Data, Review, Results, Settings, Account and Learn after sign-in | First visit no longer waits on a lazy chunk | kept | Those screens stayed blank on first open |
 | Cache hashed static assets for a year | Repeat visits skip re-downloading unchanged JS/CSS | kept | Every asset was revalidated on each load |
 | Store a lowercase search column and index it with trigrams when Postgres allows | Live miss 2,829 → 319 ms; planner uses `idx_items_search_trgm` | kept | Search used to scan every row's JSON. Measured from a laptop in Indonesia against the London database |
+| Count overview states in SQL, page review rows, and keep row filters on the server | Not remeasured on the 36,105-row set in this change | kept | Overview, review, and filtered rows used to load the whole project |
 
 Guards: `scripts/build-vercel.mjs` fails above 200 KB of first-load JavaScript, and `apps/server/test/verify.test.ts` checks that batch size does not change the query count.
