@@ -87,7 +87,7 @@ describe.each(TEST_DIALECTS)("Parquet dataset sources (%s)", (dialect) => {
     expect(queue.body.items.length).toBeGreaterThan(0);
     const claimedId = queue.body.items[0].id as string;
     const afterClaim = await srv.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [projectId]);
-    expect(Number(afterClaim?.n ?? 0)).toBe(queue.body.items.length + 1);
+    expect(Number(afterClaim?.n ?? 0)).toBe(queue.body.items.length);
 
     const source = await srv.db.get<{ data_json: string }>("SELECT data_json FROM dataset_sources WHERE project_id = ?", [projectId]);
     const key = (JSON.parse(source!.data_json) as { objectKey: string }).objectKey;

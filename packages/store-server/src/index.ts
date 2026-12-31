@@ -38,6 +38,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       ...init,
       headers: {
         "content-type": "application/json",
+        ...(base ? { origin: new URL(base).origin } : {}),
         ...init?.headers
       }
     });
@@ -113,7 +114,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       const res = await f(`${base}/api/store/revisions`, {
         method: "POST",
         credentials: "include",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(base ? { origin: new URL(base).origin } : {}) },
         body: JSON.stringify(rev)
       });
       if (res.status === 409) {
@@ -136,7 +137,7 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       const res = await f(`${base}/api/store/decisions`, {
         method: "POST",
         credentials: "include",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(base ? { origin: new URL(base).origin } : {}) },
         body: JSON.stringify(dec)
       });
       if (res.status === 403) {
@@ -290,6 +291,7 @@ export function createAuthClient(
       ...init,
       headers: {
         "content-type": "application/json",
+        ...(base ? { origin: new URL(base).origin } : {}),
         ...init?.headers
       }
     });

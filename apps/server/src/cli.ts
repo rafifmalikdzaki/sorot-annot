@@ -9,7 +9,7 @@ import { runMigrations } from "./db/migrations.js";
 import { verifyLogChain } from "./audit.js";
 import { createAuthService } from "./auth/service.js";
 import { importPii, type PiiImportSplit } from "./verify/import.js";
-import { loadOrCreateSecret } from "./node.js";
+import { loadOrCreateSecret, requireServerSecret } from "./node.js";
 import type { DbPort } from "./db/port.js";
 
 export interface DoctorCheck {
@@ -60,6 +60,21 @@ export async function runDoctor(dataDir: string): Promise<DoctorCheck[]> {
     name: "HTTPS URL",
     status: process.env.SOROT_URL?.startsWith("https://") ? "BERES" : "INFO",
     detail: process.env.SOROT_URL ? "Configured (secret values redacted)" : "Defaults to http://127.0.0.1:3000"
+  });
+
+  const secretFile = join(dataDir, ".sorot-secret");
+  const secret = process.env.SOROT_SECRET ?? (existsSync(secretFile) ? readFileSync(secretFile, "utf8").trim() : "");
+  let secretOk = false;
+  try {
+    requireServerSecret(secret);
+    secretOk = secret.length >= 32;
+  } catch {
+    secretOk = false;
+  }
+  checks.push({
+    name: "Server secret",
+    status: secretOk ? "BERES" : "PERLU",
+    detail: secretOk ? "At least 32 characters" : "SOROT_SECRET must be at least 32 characters"
   });
 
   return checks;

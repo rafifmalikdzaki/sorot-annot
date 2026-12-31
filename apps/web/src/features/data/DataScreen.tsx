@@ -112,7 +112,19 @@ export function DataScreen() {
       const buf = new Uint8Array(await file.arrayBuffer());
       const src = createLocalBytesSource(file.name, buf);
       const desc = await src.describe();
-      const rows = await src.rows(0, Math.min(desc.rowCount ?? 10000, 10000));
+      const total = desc.rowCount ?? 0;
+      const rows: RawRow[] = [];
+      if (total > 0) {
+        for (let offset = 0; offset < total; offset += 1000) {
+          rows.push(...(await src.rows(offset, Math.min(1000, total - offset))));
+        }
+      } else {
+        for (let offset = 0; offset < 1_000_000; offset += 1000) {
+          const chunk = await src.rows(offset, 1000);
+          rows.push(...chunk);
+          if (chunk.length < 1000) break;
+        }
+      }
       setPendingRows(rows);
       setInferred(inferSchema(rows));
     } catch (err) {

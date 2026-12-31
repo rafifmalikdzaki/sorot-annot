@@ -11,6 +11,13 @@ import { createS3FileStore } from "./files/s3.js";
 import { createAuthService, createNodemailerSender } from "./auth/service.js";
 import { createSorotApp } from "./app.js";
 
+export function requireServerSecret(secret: string): string {
+  if (secret.length < 32) {
+    throw new Error("SOROT_SECRET must be at least 32 characters");
+  }
+  return secret;
+}
+
 export function loadOrCreateSecret(dataDir: string): string {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   try {
@@ -42,7 +49,7 @@ export function resolveWebDistDir(): string | undefined {
 export async function startNodeServer() {
   const dataDir = process.env.SOROT_DATA ?? join(process.cwd(), ".sorot-data");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const secret = process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir);
+  const secret = requireServerSecret(process.env.SOROT_SECRET ?? loadOrCreateSecret(dataDir));
   const host = process.env.HOST ?? "127.0.0.1";
   const port = Number(process.env.PORT ?? "3000");
   const publicUrl = process.env.SOROT_URL ?? `http://${host}:${port}`;

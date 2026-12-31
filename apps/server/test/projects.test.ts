@@ -37,6 +37,7 @@ describe.each(TEST_DIALECTS)("Projects page numbers (%s)", (dialect) => {
     const items = [itemBody(plain), itemBody(plain)];
     await admin.call("POST", "/api/store/items/bulk", items);
     const budi = await srv.member(plain, "annotator", "budi");
+    await budi.call("POST", `/api/projects/${plain}/label-next`, { claim: true });
     const sent = await budi.call("POST", "/api/store/revisions", revisionBody(plain, items[0]!.id, budi.id));
     expect(sent.status).toBeLessThan(300);
 

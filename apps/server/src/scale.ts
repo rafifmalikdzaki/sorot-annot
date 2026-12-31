@@ -1,6 +1,7 @@
 import { forBrowser, plant } from "@sorot/quality";
 import {
   createId,
+  UlidSchema,
   type Actor,
   type AnnotationRevision,
   type Decision,
@@ -10,12 +11,13 @@ import {
 import type { Context, Hono } from "hono";
 import type { DbPort } from "./db/port.js";
 import type { FileStorePort } from "./files/port.js";
-import { importPii, type PiiImportSplit } from "./verify/import.js";
+import { importPii, preparePiiRows, type PiiImportSplit } from "./verify/import.js";
 import { ensureRowStates } from "./row-state.js";
 import {
   COPY_MAX_BYTES,
   COPY_MAX_ROWS,
   datasetKey,
+  itemFromRow,
   materializeRow,
   pageFromSource,
   probeParquet,
@@ -37,13 +39,91 @@ type Guard =
 
 interface Deps {
   db: DbPort;
-  guard: (c: Context, action: "annotation.read_own" | "annotation.submit" | "item.upload" | "project.manage" | "label.manage_project", projectId: string) => Promise<Guard>;
+  guard: (c: Context, action: "annotation.read_own" | "annotation.submit" | "item.upload" | "project.manage" | "label.manage_project" | "project.export", projectId: string) => Promise<Guard>;
   signedInManager: (c: Context) => Promise<Guard>;
   addMember: (projectId: string, actor: Actor) => Promise<void>;
   files?: FileStorePort;
 }
 
 const parse = <T>(row: { data_json: string }) => JSON.parse(row.data_json) as T;
+const UPLOAD_MAX = 512 * 1024 * 1024;
+const SOURCE_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function jobAction(kind: string): "project.export" | "item.upload" | null {
+  if (kind === "export" || kind === "bundle") return "project.export";
+  if (kind === "search" || kind === "pii-import") return "item.upload";
+  return null;
+}
+
+function hfHostAllowed(url: URL): boolean {
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  return host === "huggingface.co" || host.endsWith(".huggingface.co") || host === "hf.co" || host.endsWith(".hf.co");
+}
+
+async function fetchHf(url: string, token?: string): Promise<Response> {
+  let current = url;
+  for (let hop = 0; hop < 5; hop += 1) {
+    const parsed = new URL(current);
+    if (!hfHostAllowed(parsed)) throw new Error("huggingface_host");
+    const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+    const res = await fetch(current, { redirect: "manual", ...(headers ? { headers } : {}) });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error("huggingface_unavailable");
+      current = new URL(location, current).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("huggingface_redirect");
+}
+
+function safeSourceId(value: string | undefined): string | null {
+  if (!value) return null;
+  if (/[\\/\0]|\.\./.test(value) || !SOURCE_ID.test(value) || !UlidSchema.safeParse(value).success) return null;
+  return value;
+}
+
+function parseMaybeJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
+  }
+}
+
+function piiParquetRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  return rows.map((row) => ({
+    ...row,
+    entities: parseMaybeJson(row.entities),
+    hard_negatives: parseMaybeJson(row.hard_negatives)
+  }));
+}
+
+async function readAllParquet(files: FileStorePort, key: string, size: number, rowCount: number) {
+  const rows: Record<string, unknown>[] = [];
+  for (let offset = 0; offset < rowCount; offset += 400) {
+    const chunk = await readParquetRows(files, key, size, offset, 400);
+    if (chunk.length === 0) break;
+    rows.push(...piiParquetRows(chunk));
+  }
+  return rows;
+}
+
+async function* bodyChunks(body: ReadableStream<Uint8Array> | null, fallback: Uint8Array): AsyncIterable<Uint8Array> {
+  if (!body) {
+    yield fallback;
+    return;
+  }
+  const reader = body.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) yield value;
+  }
+}
 
 async function projectOf(db: DbPort, projectId: string): Promise<Project | null> {
   const row = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [projectId]);
@@ -65,7 +145,7 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const label = c.req.query("label") ?? "";
     const tag = c.req.query("tag") ?? "";
     const split = c.req.query("split") ?? "";
-    const manager = !g.actor || g.actor.role === "admin" || g.actor.role === "organizer" || g.actor.role === "reviewer";
+    const manager = !g.actor || g.actor.role === "admin" || g.actor.role === "organizer";
     const source = await sourceOf(db, projectId);
     if (source && files && manager && !q && !state && !label && !tag && !split) {
       const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? PAGE) || PAGE));
@@ -96,6 +176,7 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       });
     }
     if (source && q && files && source.searchReady) {
+      if (!manager) return c.json({ error: "forbidden" }, 403);
       const indexKey = `d_${projectId}/search-${source.id}.ndjson`;
       const index = await files.get(indexKey);
       const hits: number[] = [];
@@ -109,7 +190,10 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       const offset = Number.isSafeInteger(Number(c.req.query("after") ?? 0)) ? Math.max(0, Number(c.req.query("after") ?? 0)) : 0;
       const slice = hits.slice(offset, offset + limit);
       const items: Item[] = [];
-      for (const rowIndex of slice) items.push(await materializeRow(db, files, projectId, source, rowIndex));
+      for (const rowIndex of slice) {
+        const rows = await readParquetRows(files, source.objectKey, source.byteSize, rowIndex, 1);
+        if (rows[0]) items.push(itemFromRow(projectId, source, rowIndex, rows[0]));
+      }
       return c.json({
         items,
         positions: slice,
@@ -127,8 +211,16 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const params: Array<string | number> = [projectId];
     let where = "i.project_id = ?";
     if (!manager && g.actor) {
-      where += " AND EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)";
-      params.push(g.actor.id);
+      if (g.actor.role === "reviewer") {
+        where += ` AND (
+          EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)
+          OR EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.submitted = 1)
+        )`;
+        params.push(g.actor.id);
+      } else {
+        where += " AND EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)";
+        params.push(g.actor.id);
+      }
     }
     if (q) {
       where += " AND i.search_text LIKE ?";
@@ -239,14 +331,6 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const me = g.actor.id;
     const body = (await c.req.json().catch(() => ({}))) as { claim?: boolean };
     const cutoff = new Date(Date.now() - HOLD_MS).toISOString();
-    await db.run(
-      `DELETE FROM assignments WHERE project_id = ? AND annotator_id = ? AND data_json LIKE ?
-         AND NOT EXISTS (
-           SELECT 1 FROM annotation_revisions r
-           WHERE r.item_id = assignments.item_id AND r.actor_id = assignments.annotator_id AND r.submitted = 1
-         )`,
-      [projectId, me, `%"createdAt":"%`]
-    );
     // Drop holds older than four hours that were never submitted. The timestamp lives in data_json.
     const heldRows = await db.all<{ id: string; item_id: string; data_json: string }>(
       "SELECT id, item_id, data_json FROM assignments WHERE project_id = ? AND annotator_id = ?",
@@ -417,10 +501,12 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
 
   app.post("/api/projects/:id/jobs", async (c) => {
     const projectId = c.req.param("id");
-    const g = await guard(c, "annotation.read_own", projectId);
-    if (!g.ok) return g.response;
     const body = (await c.req.json()) as { kind?: string };
     if (body.kind !== "export" && body.kind !== "bundle" && body.kind !== "search") return c.json({ error: "invalid_request" }, 400);
+    const action = jobAction(body.kind);
+    if (!action) return c.json({ error: "invalid_request" }, 400);
+    const g = await guard(c, action, projectId);
+    if (!g.ok) return g.response;
     const total = Number((await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM items WHERE project_id = ?", [projectId]))?.n ?? 0);
     const id = createId();
     const now = new Date().toISOString();
@@ -441,24 +527,38 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       if (!g.ok) return g.response;
       return c.json({ error: "not_found" }, 404);
     }
-    const g = await guard(c, "annotation.read_own", job.project_id);
+    const action = jobAction(job.kind);
+    if (!action) return c.json({ error: "invalid_request" }, 400);
+    const g = await guard(c, action, job.project_id);
     if (!g.ok) return g.response;
     if (job.status === "done") return c.json({ id: job.id, status: "done", cursor: job.cursor, total: job.total });
     if (job.kind === "pii-import" && files) {
-      const saved = parse<{ trainKey: string; testKey: string; trainRows: number; testRows: number; overlap: number; split: "test" | "train" }>({
+      const saved = parse<{
+        trainKey: string;
+        testKey: string;
+        trainRows: number;
+        testRows: number;
+        trainSize?: number;
+        testSize?: number;
+        overlap: number;
+        split: "test" | "train";
+        doubleChecked?: string[];
+      }>({
         data_json: job.data_json
       });
       const split = saved.split;
       const key = split === "test" ? saved.testKey : saved.trainKey;
-      const size = (await files.get(key))?.totalSize ?? 0;
+      const size = split === "test" ? (saved.testSize ?? (await files.get(key))?.totalSize ?? 0) : (saved.trainSize ?? (await files.get(key))?.totalSize ?? 0);
       const offset = split === "test" ? job.cursor : job.cursor - saved.testRows;
-      const rows = await readParquetRows(files, key, size, offset, 400);
+      const rows = piiParquetRows(await readParquetRows(files, key, size, offset, 400));
       if (rows.length > 0) {
         await importPii(db, [{ split, rows }], {
           projectName: (await projectOf(db, job.project_id))?.name ?? "PII",
           dataset: ((await projectOf(db, job.project_id))?.description ?? "@").split("@")[0] ?? "dataset",
           revision: ((await projectOf(db, job.project_id))?.description ?? "@").split("@")[1] ?? "1",
-          overlap: saved.overlap
+          overlap: saved.overlap,
+          startPosition: job.cursor,
+          ...(saved.doubleChecked ? { doubleChecked: saved.doubleChecked } : {})
         });
       }
       let cursor = job.cursor + rows.length;
@@ -553,7 +653,9 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       if (!g.ok) return g.response;
       return c.json({ error: "not_found" }, 404);
     }
-    const g = await guard(c, "annotation.read_own", job.project_id);
+    const action = jobAction(job.kind);
+    if (!action) return c.json({ error: "invalid_request" }, 400);
+    const g = await guard(c, action, job.project_id);
     if (!g.ok) return g.response;
     const saved = parse<{ key?: string }>({ data_json: job.data_json });
     const download = job.status === "done" && saved.key && files ? await files.signedUrl(saved.key, 300) : null;
@@ -562,8 +664,7 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       status: job.status,
       cursor: job.cursor,
       total: job.total,
-      ...(download ? { download } : {}),
-      ...(job.status === "done" && job.kind !== "export" && job.kind !== "search" ? parse<object>({ data_json: job.data_json }) : {})
+      ...(download ? { download } : {})
     });
   });
 
@@ -572,20 +673,30 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const g = await guard(c, "item.upload", projectId);
     if (!g.ok) return g.response;
     if (!files) return c.json({ error: "files_not_configured" }, 503);
-    const bytes = new Uint8Array(await c.req.arrayBuffer());
-    if (bytes.byteLength === 0) return c.json({ error: "invalid_request" }, 400);
+    const declared = Number(c.req.header("content-length") ?? 0);
+    if (declared > UPLOAD_MAX) return c.json({ error: "too_large" }, 413);
     const sourceId = createId();
     const key = datasetKey(projectId, sourceId);
-    await files.put(key, bytes, "application/vnd.apache.parquet");
-    const probe = await probeParquet(files, key, bytes.byteLength);
+    let byteSize = 0;
+    if (files.putStream && c.req.raw.body) {
+      const saved = await files.putStream(key, bodyChunks(c.req.raw.body, new Uint8Array()), "application/vnd.apache.parquet");
+      byteSize = saved.size;
+    } else {
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      if (bytes.byteLength > UPLOAD_MAX) return c.json({ error: "too_large" }, 413);
+      byteSize = bytes.byteLength;
+      await files.put(key, bytes, "application/vnd.apache.parquet");
+    }
+    if (byteSize === 0) return c.json({ error: "invalid_request" }, 400);
+    const probe = await probeParquet(files, key, byteSize);
     return c.json({
       sourceId,
       objectKey: key,
-      byteSize: bytes.byteLength,
+      byteSize,
       rowCount: probe.rowCount,
       columns: probe.columns,
       preview: probe.preview,
-      copyIntoDatabase: bytes.byteLength <= COPY_MAX_BYTES && probe.rowCount <= COPY_MAX_ROWS
+      copyIntoDatabase: byteSize <= COPY_MAX_BYTES && probe.rowCount <= COPY_MAX_ROWS
     });
   });
 
@@ -604,24 +715,34 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       token?: string;
     };
     if (!body.kind || !body.ref || !body.revision || !body.columnsMap?.text) return c.json({ error: "invalid_request" }, 400);
-    let sourceId = body.sourceId ?? createId();
+    const sourceId = body.sourceId ? safeSourceId(body.sourceId) : createId();
+    if (!sourceId) return c.json({ error: "invalid_request" }, 400);
     let key = datasetKey(projectId, sourceId);
     let byteSize = 0;
     if (body.kind === "huggingface") {
-      const headers = body.token ? { Authorization: `Bearer ${body.token}` } : undefined;
-      const list = await fetch(
-        `https://datasets-server.huggingface.co/parquet?dataset=${encodeURIComponent(body.ref)}&split=${encodeURIComponent(body.split ?? "train")}`,
-        headers ? { headers } : undefined
-      );
-      if (!list.ok) return c.json({ error: "huggingface_unavailable" }, 502);
-      const listed = (await list.json()) as { parquet_files?: Array<{ url: string }> };
-      const url = listed.parquet_files?.[0]?.url;
-      if (!url) return c.json({ error: "no_parquet" }, 400);
-      const file = await fetch(url, headers ? { headers } : undefined);
-      if (!file.ok) return c.json({ error: "huggingface_unavailable" }, 502);
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      byteSize = bytes.byteLength;
-      await files.put(key, bytes, "application/vnd.apache.parquet");
+      try {
+        const list = await fetchHf(
+          `https://datasets-server.huggingface.co/parquet?dataset=${encodeURIComponent(body.ref)}&split=${encodeURIComponent(body.split ?? "train")}`,
+          body.token
+        );
+        if (!list.ok) return c.json({ error: "huggingface_unavailable" }, 502);
+        const listed = (await list.json()) as { parquet_files?: Array<{ url: string }> };
+        const url = listed.parquet_files?.[0]?.url;
+        if (!url) return c.json({ error: "no_parquet" }, 400);
+        const file = await fetchHf(url, body.token);
+        if (!file.ok) return c.json({ error: "huggingface_unavailable" }, 502);
+        if (files.putStream && file.body) {
+          const saved = await files.putStream(key, bodyChunks(file.body, new Uint8Array()), "application/vnd.apache.parquet");
+          byteSize = saved.size;
+        } else {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (bytes.byteLength > UPLOAD_MAX) return c.json({ error: "too_large" }, 413);
+          byteSize = bytes.byteLength;
+          await files.put(key, bytes, "application/vnd.apache.parquet");
+        }
+      } catch {
+        return c.json({ error: "huggingface_unavailable" }, 502);
+      }
     } else {
       const stored = await files.get(key);
       if (!stored) return c.json({ error: "not_found" }, 404);
@@ -671,10 +792,23 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     if (!dataset || !revision) return c.json({ error: "invalid_request" }, 400);
     const trainKey = `d_pii/${createId()}-train.parquet`;
     const testKey = `d_pii/${createId()}-test.parquet`;
+    if (train.size > UPLOAD_MAX || test.size > UPLOAD_MAX) return c.json({ error: "too_large" }, 413);
     await files.put(trainKey, new Uint8Array(await train.arrayBuffer()), "application/vnd.apache.parquet");
     await files.put(testKey, new Uint8Array(await test.arrayBuffer()), "application/vnd.apache.parquet");
     const trainProbe = await probeParquet(files, trainKey, train.size);
     const testProbe = await probeParquet(files, testKey, test.size);
+    let doubleChecked: string[] = [];
+    try {
+      const splits: PiiImportSplit[] = [
+        { split: "test", rows: await readAllParquet(files, testKey, test.size, testProbe.rowCount) },
+        { split: "train", rows: await readAllParquet(files, trainKey, train.size, trainProbe.rowCount) }
+      ];
+      doubleChecked = preparePiiRows(splits, overlap).filter((row) => row.slots > 1).map((row) => row.recordId);
+    } catch (err) {
+      await files.delete(trainKey);
+      await files.delete(testKey);
+      return c.json({ error: err instanceof Error ? err.message : "import_failed" }, 400);
+    }
     const created = await importPii(db, [{ split: "test", rows: [] }, { split: "train", rows: [] }], {
       projectName,
       dataset,
@@ -692,7 +826,17 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
         "running",
         0,
         trainProbe.rowCount + testProbe.rowCount,
-        JSON.stringify({ trainKey, testKey, trainRows: trainProbe.rowCount, testRows: testProbe.rowCount, overlap, split: "test" }),
+        JSON.stringify({
+          trainKey,
+          testKey,
+          trainRows: trainProbe.rowCount,
+          testRows: testProbe.rowCount,
+          trainSize: train.size,
+          testSize: test.size,
+          overlap,
+          split: "test",
+          doubleChecked
+        }),
         new Date().toISOString()
       ]
     );

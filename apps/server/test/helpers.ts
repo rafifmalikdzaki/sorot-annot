@@ -54,13 +54,14 @@ export async function createTestServer(dialect: "sqlite" | "postgres", files?: F
   const auth = createAuthService(db, authConfig);
   const app = createSorotApp({ db, authConfig, ...(files ? { files } : {}) });
 
+  const origin = "http://127.0.0.1:3000";
   const sendAs = (cookie: string) => async (path: string, init: RequestInit) =>
-    app.request(path, { ...init, headers: { cookie, ...(init.headers as Record<string, string> | undefined) } });
+    app.request(path, { ...init, headers: { cookie, origin, ...(init.headers as Record<string, string> | undefined) } });
 
   const client = (cookie: string) => async (method: string, path: string, body?: unknown) => {
     const res = await app.request(path, {
       method,
-      headers: { cookie, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
     const text = await res.text();

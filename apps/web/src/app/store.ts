@@ -719,24 +719,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   async loadFullProject() {
     const { store, activeProjectId, apiBaseUrl, items, itemTotal } = get();
     if (!store.capabilities.auth || !activeProjectId || items.length >= itemTotal) return;
-    const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind: "bundle" })
-    });
-    if (!started.ok) return;
-    const job = (await started.json()) as { id: string };
+    const collected: Item[] = [];
+    const collectedRevs: AnnotationRevision[] = [];
+    const collectedDecs: Decision[] = [];
+    let after = 0;
     for (let i = 0; i < 500; i += 1) {
-      const step = await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
-      if (!step.ok) return;
-      const body = (await step.json()) as { status: string };
-      if (body.status === "done") break;
+      const pageRes = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&after=${after}`, { credentials: "include" });
+      if (!pageRes.ok || get().activeProjectId !== activeProjectId) return;
+      const page = (await pageRes.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
+      collected.push(...page.items);
+      collectedRevs.push(...page.revisions);
+      collectedDecs.push(...page.decisions);
+      if (page.next == null) {
+        set({ items: collected, revisions: collectedRevs, decisions: collectedDecs, itemTotal: page.total });
+        return;
+      }
+      after = page.next;
     }
-    const done = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
-    if (!done.ok || get().activeProjectId !== activeProjectId) return;
-    const bundle = (await done.json()) as { items?: Item[]; revisions?: AnnotationRevision[]; decisions?: Decision[] };
-    if (bundle.items) set({ items: bundle.items, revisions: bundle.revisions ?? [], decisions: bundle.decisions ?? [], itemTotal: bundle.items.length });
   },
 
   async loadReviewPage() {

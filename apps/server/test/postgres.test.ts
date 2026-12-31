@@ -91,7 +91,7 @@ describe.skipIf(!adminUrl)("Postgres integration", () => {
           pools.map((pool, i) =>
             createSorotApp({ db: pool, authConfig }).request(`/api/verify/${projectId}${path}`, {
               method: "POST",
-              headers: { cookie: cookies[i]!, "content-type": "application/json" },
+              headers: { cookie: cookies[i]!, origin: "http://127.0.0.1:3000", "content-type": "application/json" },
               body: JSON.stringify(body(i))
             })
           )

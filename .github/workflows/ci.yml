@@ -54,4 +54,4 @@ jobs:
           python3 -m pip install --upgrade pip pytest fastapi httpx
           pytest clients/python services/agent skills -v
       - name: Security audit
-        run: pnpm audit --audit-level=high || true
+        run: pnpm audit --audit-level=high

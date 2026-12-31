@@ -53,7 +53,7 @@ describe.each(TEST_DIALECTS)("Paged rows, queues and jobs (%s)", (dialect) => {
     expect(refreshed.body.id).not.toBe(made.body.id);
     const old = await srv.app.request("/api/invitations/accept", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
       body: JSON.stringify({ token: made.body.token, username: "lama", password: "kopi tubruk malang pagi 2026", displayName: "Lama" })
     });
     expect(old.status).toBe(400);
@@ -96,6 +96,40 @@ describe.each(TEST_DIALECTS)("Paged rows, queues and jobs (%s)", (dialect) => {
     }
     const done = await admin.call("GET", `/api/jobs/${job.body.id}`);
     expect(done.body.status).toBe("done");
-    expect(done.body.items).toHaveLength(12);
+    expect(done.body.items).toBeUndefined();
+
+    const ani = await srv.member(projectId, "annotator", "ani");
+    expect((await ani.call("POST", `/api/projects/${projectId}/jobs`, { kind: "bundle" })).status).toBe(403);
+  });
+
+  it("keeps the same labeling hold on a second label-next", async () => {
+    const ani = await srv.member(projectId, "annotator", "tahan");
+    const first = await ani.call("POST", `/api/projects/${projectId}/label-next`, { claim: true });
+    expect(first.status).toBe(200);
+    const firstIds = ((await ani.call("GET", `/api/store/projects/${projectId}/assignments`)).body as Array<{ id: string }>).map((row) => row.id).sort();
+    expect(firstIds.length).toBeGreaterThan(0);
+    const second = await ani.call("POST", `/api/projects/${projectId}/label-next`, { claim: true });
+    expect(second.status).toBe(200);
+    const secondIds = ((await ani.call("GET", `/api/store/projects/${projectId}/assignments`)).body as Array<{ id: string }>).map((row) => row.id).sort();
+    expect(secondIds).toEqual(firstIds);
+    expect((second.body.items as Array<{ id: string }>).map((item) => item.id).sort()).toEqual(
+      (first.body.items as Array<{ id: string }>).map((item) => item.id).sort()
+    );
+  });
+
+  it("lets an existing account accept a second-project invite", async () => {
+    const other = createId();
+    await admin.call("PUT", `/api/store/projects/${other}`, projectBody(other));
+    const ani = await srv.member(projectId, "annotator", "ani");
+    const invite = await admin.call("POST", "/api/invitations", { projectId: other, role: "annotator" });
+    expect(invite.status).toBe(200);
+    const accepted = await ani.call("POST", "/api/invitations/accept", {
+      token: invite.body.token,
+      username: "ani",
+      password: "kopi tubruk malang pagi 2026"
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.projectId).toBe(other);
+    expect((await ani.call("GET", `/api/store/projects/${other}`)).status).toBe(200);
   });
 });

@@ -1,7 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   createId,
   RevisionConflictError,
@@ -27,6 +28,7 @@ import type { FileStorePort } from "./files/port.js";
 import {
   createAuthService,
   hashToken,
+  SESSION_POLICY,
   type AuthConfig,
   type SessionRecord,
   type UserRecord
@@ -89,19 +91,55 @@ function parseSessionCookie(cookieHeader: string | undefined): string | null {
 
 /** Prefer the address the host itself wrote, so a caller cannot pick their own rate-limit bucket. */
 function clientIp(c: Context): string {
-  for (const name of ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]) {
-    const value = c.req.header(name)?.split(",")[0]?.trim();
-    if (value) return value;
+  const trustProxy = Boolean(process.env.VERCEL) || process.env.TRUST_PROXY === "1";
+  if (trustProxy) {
+    for (const name of ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]) {
+      const value = c.req.header(name)?.split(",")[0]?.trim();
+      if (value) return value;
+    }
+  }
+  try {
+    const address = getConnInfo(c).remote.address;
+    if (address) return address;
+  } catch {
+    // Tests call the app without a socket.
   }
   return "127.0.0.1";
 }
 
-function cookieHeaderFor(token: string, publicUrl: string, clear = false): string {
-  const secure = publicUrl.startsWith("https://") ? "; Secure" : "";
-  if (clear) {
+function cookieHeaderFor(
+  token: string,
+  publicUrl: string,
+  options: { clear?: boolean; role?: Role; requestUrl?: string } = {}
+): string {
+  const secure =
+    publicUrl.startsWith("https://") || (options.requestUrl ?? "").startsWith("https://") ? "; Secure" : "";
+  if (options.clear) {
     return `sorot_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`;
   }
-  return `sorot_session=${token}; HttpOnly; SameSite=Lax; Path=/${secure}`;
+  const maxAge = options.role ? `; Max-Age=${SESSION_POLICY[options.role].maxMinutes * 60}` : "";
+  return `sorot_session=${token}; HttpOnly; SameSite=Lax; Path=/${maxAge}${secure}`;
+}
+
+function originOf(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+}
+
+function csrfTokenFor(secret: string, sessionToken: string): string {
+  return createHmac("sha256", secret).update(`csrf:${sessionToken}`).digest("hex");
+}
+
+function csrfMatches(secret: string, sessionToken: string, given: string): boolean {
+  if (!given) return false;
+  const expected = csrfTokenFor(secret, sessionToken);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export function createSorotApp(opts: SorotAppOptions): Hono {
@@ -138,7 +176,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       c.header("Access-Control-Allow-Origin", origin);
       c.header("Access-Control-Allow-Credentials", "true");
       c.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      c.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token");
       c.header("Vary", "Origin");
     }
 
@@ -153,8 +191,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       if (origin && !originAllowed) {
         return c.json({ error: "invalid_origin" }, 403);
       }
-      // Cross-site form posts can omit Origin, including unauthenticated sign-in.
       if (c.req.header("sec-fetch-site") === "cross-site") {
+        return c.json({ error: "invalid_origin" }, 403);
+      }
+      const refererOrigin = originOf(c.req.header("referer"));
+      const refererAllowed = Boolean(refererOrigin && allowedOrigins.has(refererOrigin));
+      const cookie = parseSessionCookie(c.req.header("cookie"));
+      const csrfHeader = c.req.header("x-csrf-token") ?? "";
+      const csrfOk = cookie ? csrfMatches(hmacKey, cookie, csrfHeader) : false;
+      const agentBearer = Boolean(c.req.header("authorization")?.startsWith("Bearer ")) && !cookie;
+      if (!originAllowed && !refererAllowed && !csrfOk && !agentBearer) {
         return c.json({ error: "invalid_origin" }, 403);
       }
     }
@@ -267,6 +313,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return smallBody(c, next);
   });
   app.use("/api/verify/import-files", bodyLimit({ maxSize: 512 * 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
+  app.use("/api/projects/:id/sources/upload", bodyLimit({ maxSize: 512 * 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
+  app.use("/api/store/items/bulk", bodyLimit({ maxSize: 32 * 1024 * 1024, onError: (c) => c.json({ error: "too_large" }, 413) }));
 
   app.get("/api/health", async (c) =>
     c.json({
@@ -321,6 +369,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         maySkipCurrentPassword: auth.maySkipCurrentPassword(verified.session),
         recentAuthValid: auth.hasRecentAuth(verified.session, 10)
       },
+      csrfToken: rawToken ? csrfTokenFor(hmacKey, rawToken) : null,
       projectIds
     });
   });
@@ -355,7 +404,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       },
       hmacKey
     );
-    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl));
+    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl, { role: res.user.role, requestUrl: c.req.url }));
     return c.json({
       ok: true,
       userId: res.user.id,
@@ -448,7 +497,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       },
       hmacKey
     );
-    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl));
+    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl, { role: res.user.role, requestUrl: c.req.url }));
     return c.json({
       ok: true,
       userId: res.user.id,
@@ -505,7 +554,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       },
       hmacKey
     );
-    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl));
+    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl, { role: res.user.role, requestUrl: c.req.url }));
     return c.json({
       ok: true,
       userId: res.user.id,
@@ -544,7 +593,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         hmacKey
       );
     }
-    c.header("Set-Cookie", cookieHeaderFor("", opts.authConfig.publicUrl, true));
+    c.header("Set-Cookie", cookieHeaderFor("", opts.authConfig.publicUrl, { clear: true, requestUrl: c.req.url }));
     return c.json({ ok: true });
   });
 
@@ -945,12 +994,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       displayName?: string;
       deviceLabel?: string;
     };
+    const rawToken = parseSessionCookie(c.req.header("cookie"));
+    const signedIn = rawToken ? await auth.verifySession(rawToken) : null;
     const res = await auth.acceptInvitation({
       token: body.token ?? "",
       username: body.username ?? "",
       password: body.password ?? "",
       ...(body.displayName ? { displayName: body.displayName } : {}),
-      deviceLabel: body.deviceLabel ?? "Browser"
+      deviceLabel: body.deviceLabel ?? "Browser",
+      ...(signedIn ? { signedInUserId: signedIn.user.id, sessionToken: rawToken ?? "", sessionId: signedIn.session.id } : {})
     });
     if (!res.ok) {
       return refusedLink(c, res.code, body);
@@ -969,7 +1021,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       },
       hmacKey
     );
-    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl));
+    c.header("Set-Cookie", cookieHeaderFor(res.sessionToken, opts.authConfig.publicUrl, { role: res.user.role, requestUrl: c.req.url }));
     return c.json({
       ok: true,
       userId: res.user.id,
@@ -1123,7 +1175,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     };
     const planted = plant(body.itemIds, body.keys, {
       every: body.every ?? 10,
-      user: body.user,
+      user: guard.actor?.id ?? body.user,
       project: projectId,
       seen: body.seen ?? []
     });
@@ -1622,7 +1674,6 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     }
     if (
       !authRes.bypassed &&
-      (await isVerification(r.project_id)) &&
       authRes.user.role !== "admin" &&
       authRes.user.role !== "organizer"
     ) {
@@ -1630,7 +1681,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         "SELECT id FROM assignments WHERE item_id = ? AND annotator_id = ?",
         [c.req.param("id"), authRes.user.id]
       );
-      if (!assigned) return c.json({ error: "not_found" }, 404);
+      const verifying = await isVerification(r.project_id);
+      const submitted = verifying
+        ? null
+        : await db.get<{ id: string }>(
+            "SELECT id FROM annotation_revisions WHERE item_id = ? AND submitted = 1 LIMIT 1",
+            [c.req.param("id")]
+          );
+      if (authRes.user.role === "annotator" && !assigned) return c.json({ error: "not_found" }, 404);
+      if (authRes.user.role === "reviewer" && !assigned && !submitted) return c.json({ error: "not_found" }, 404);
     }
     return c.json(JSON.parse(r.data_json));
   });
@@ -1639,18 +1698,26 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    const verifying = await isVerification(projectId);
     const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
-    const annotatorOnly = !!guard.actor && guard.actor.role === "annotator";
-    const rows =
-      (verifying && !manager) || annotatorOnly
+    const verifying = await isVerification(projectId);
+    const rows = manager
+      ? await db.all<{ data_json: string }>("SELECT data_json FROM items WHERE project_id = ?", [projectId])
+      : guard.actor?.role === "reviewer" && !verifying
         ? await db.all<{ data_json: string }>(
+            `SELECT i.data_json FROM items i
+             WHERE i.project_id = ?
+               AND (
+                 EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)
+                 OR EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.submitted = 1)
+               )`,
+            [projectId, guard.actor.id]
+          )
+        : await db.all<{ data_json: string }>(
             `SELECT i.data_json FROM items i
              JOIN assignments a ON a.item_id = i.id AND a.annotator_id = ?
              WHERE i.project_id = ?`,
             [guard.actor!.id, projectId]
-          )
-        : await db.all<{ data_json: string }>("SELECT data_json FROM items WHERE project_id = ?", [projectId]);
+          );
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
   });
 
@@ -1665,15 +1732,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    const verifying = await isVerification(projectId);
     const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
-    const rows =
-      verifying && !manager
-        ? await db.all<{ data_json: string }>(
-            "SELECT data_json FROM assignments WHERE project_id = ? AND annotator_id = ?",
-            [projectId, guard.actor!.id]
-          )
-        : await db.all<{ data_json: string }>("SELECT data_json FROM assignments WHERE project_id = ?", [projectId]);
+    const rows = manager
+      ? await db.all<{ data_json: string }>("SELECT data_json FROM assignments WHERE project_id = ?", [projectId])
+      : await db.all<{ data_json: string }>(
+          "SELECT data_json FROM assignments WHERE project_id = ? AND annotator_id = ?",
+          [projectId, guard.actor!.id]
+        );
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
   });
 
@@ -1690,6 +1755,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const row = await db.get<{ data_json: string }>("SELECT data_json FROM projects WHERE id = ?", [rev.projectId]);
       if (row && (JSON.parse(row.data_json) as Project).workflow === "pii_verify") {
         return c.json({ error: "use_verify_api" }, 409);
+      }
+      if (guard.actor.role === "annotator") {
+        const assigned = await db.get<{ id: string }>(
+          "SELECT id FROM assignments WHERE item_id = ? AND annotator_id = ?",
+          [rev.itemId, guard.actor.id]
+        );
+        if (!assigned) return c.json({ error: "not_found" }, 404);
       }
     }
     try {
@@ -2008,8 +2080,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   app.get("/api/store/projects/:id/quarantine", async (c) => {
     const projectId = c.req.param("id");
-    const verifying = await isVerification(projectId);
-    const guard = await enforceNeed(c, verifying ? "item.upload" : "annotation.read_own", { kind: "project", projectId });
+    const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
     const rows = await db.all<{ data_json: string }>(
       "SELECT data_json FROM quarantine_rows WHERE project_id = ?",

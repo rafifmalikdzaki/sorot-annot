@@ -24,6 +24,10 @@ export interface PiiImportOptions {
   /** Share of rows checked by two people. */
   overlap?: number;
   onProgress?: (done: number, total: number) => void;
+  /** First row position for this chunk. Chunked jobs pass the job cursor. */
+  startPosition?: number;
+  /** Record IDs that two people check, computed on the full split before any write. */
+  doubleChecked?: readonly string[];
 }
 
 export interface PiiImportResult {
@@ -98,7 +102,9 @@ export async function importPii(
   splits: readonly PiiImportSplit[],
   options: PiiImportOptions
 ): Promise<PiiImportResult> {
-  const rows = preparePiiRows(splits, options.overlap ?? 0.1);
+  const prepared = preparePiiRows(splits, options.overlap ?? 0.1);
+  const doubled = options.doubleChecked ? new Set(options.doubleChecked) : null;
+  const rows = doubled ? prepared.map((row) => ({ ...row, slots: doubled.has(row.recordId) ? 2 : 1 })) : prepared;
   const now = new Date().toISOString();
   const labels = [...new Set(rows.flatMap((r) => (r.content.entities as PiiEntity[]).map((e) => e.label)))].sort();
   const sourceRef = `${options.dataset}@${options.revision}`;
@@ -177,7 +183,7 @@ export async function importPii(
         createdAt: now
       };
       const search = `${r.recordId} ${typeof r.content.text === "string" ? r.content.text : ""}`.toLowerCase();
-      params.push(item.id, projectId, r.recordId, start + i, r.slots, r.split, search, JSON.stringify(item));
+      params.push(item.id, projectId, r.recordId, (options.startPosition ?? 0) + start + i, r.slots, r.split, search, JSON.stringify(item));
     });
     const res = await db.run(
       `INSERT INTO items (id, project_id, external_id, position, slots, split, search_text, data_json)

@@ -33,6 +33,16 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
       );
     }
 
+    if ((env.SOROT_SECRET ?? "").length < 32) {
+      return new Response(
+        JSON.stringify({
+          error: "secret_too_short",
+          message: "SOROT_SECRET must be at least 32 characters."
+        }),
+        { status: 503, headers: { "content-type": "application/json" } }
+      );
+    }
+
     if (!/^postgres(ql)?:\/\//i.test(env.DATABASE_URL!)) {
       return new Response(
         JSON.stringify({
