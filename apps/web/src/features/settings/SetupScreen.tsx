@@ -8,6 +8,7 @@ import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
 import { Connections, ProjectDetails } from "./ProjectPanels";
 import { SignOffSettings } from "../verify/VerifyOverview";
 import { Tabs } from "../../ui/Tabs";
+import { TagSettings } from "../tags/Tags";
 
 /** Project setup: labels, guideline, and the rest of how a batch is checked. */
 export function SetupScreen() {
@@ -31,7 +32,7 @@ export function SetupScreen() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [draftLabels, setDraftLabels] = useState<Label[]>(activeLabelSet?.labels ?? []);
-  const [draftFields, setDraftFields] = useState<SampleField[]>(activeLabelSet?.sampleFields ?? []);
+  const draftFields = activeLabelSet?.sampleFields ?? [];
   const [guidelineText, setGuidelineText] = useState(activeGuideline?.markdown ?? "");
   const [tplJson, setTplJson] = useState(() => (activeTemplate ? JSON.stringify(activeTemplate, null, 2) : ""));
   const [tplMsg, setTplMsg] = useState<string | null>(null);
@@ -171,7 +172,7 @@ export function SetupScreen() {
           <p style={{ fontWeight: 600, marginBottom: "8px" }}>{t("settings:guidelineVersion", { version: activeGuideline?.version ?? 1 })}</p>
           <textarea className="sorot-input" rows={10} value={guidelineText} onChange={(e) => setGuidelineText(e.target.value)} />
           <div style={{ marginTop: "10px" }}>
-            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText).then(() => setStale(false), () => setStale(true))}>
+            <Button variant="primary" onClick={() => void saveNewGuideline(guidelineText, activeGuideline?.version ?? 0).then(() => setStale(false), () => setStale(true))}>
               {t("settings:saveNewVersion")}
             </Button>
             {stale && (
@@ -183,35 +184,7 @@ export function SetupScreen() {
         </Card>
       )}
 
-      {tab === "tags" && (
-        <Card>
-          {draftFields.map((f, idx) => (
-            <div key={f.id} style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
-              <input
-                className="sorot-input"
-                style={{ maxWidth: "180px" }}
-                value={f.name}
-                onChange={(e) => setDraftFields(draftFields.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))}
-              />
-              <Badge>{f.kind}</Badge>
-              <Badge>{f.filledBy}</Badge>
-              <label style={{ fontSize: "13px", display: "flex", alignItems: "center", gap: "4px" }}>
-                <input
-                  type="checkbox"
-                  checked={f.visibleToAnnotator}
-                  onChange={(e) =>
-                    setDraftFields(draftFields.map((x, i) => (i === idx ? { ...x, visibleToAnnotator: e.target.checked } : x)))
-                  }
-                />
-                {t("settings:tagVisible")}
-              </label>
-            </div>
-          ))}
-          <Button variant="primary" onClick={() => void saveNewLabelSet(draftLabels, draftFields)}>
-            {t("settings:saveNewVersion")}
-          </Button>
-        </Card>
-      )}
+      {tab === "tags" && <TagSettings key={activeProjectId} />}
 
       {tab === "template" && (
         <Card>

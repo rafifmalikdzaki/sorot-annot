@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createId } from "@sorot/core";
 import { instantiateTemplate } from "@sorot/template";
-import { buildExport, type SorotBundle } from "../src/index.js";
+import { buildExport, exportSorotJson, importSorotJson, type SorotBundle } from "../src/index.js";
 
 function makeSampleBundle(): SorotBundle {
   const now = "2026-12-30T07:00:00.000Z";
@@ -117,5 +117,33 @@ describe("tabular export build()", () => {
     const parsed = JSON.parse(jsonRes.files[0]!.content) as Record<string, unknown>;
     expect(parsed.format_version).toBe(1);
     expect(parsed.position_unit).toBe("unicode_code_point");
+  });
+
+  it("adds tags from organizers and from each answer, by name, and keeps them with formulas and rules in a .sorot.json", () => {
+    const base = makeSampleBundle();
+    const [item] = base.items;
+    const field = (id: string, name: string, kind: "one" | "many" | "number", filledBy: "annotator" | "organizer") => ({
+      id, name, meaning: "", kind, filledBy, options: kind === "number" ? [] : [{ id: "x1", name: "Sulit", archived: false }, { id: "x2", name: "Lucu", archived: false }],
+      required: false, visibleToAnnotator: true, inAgreement: false, order: 0, archived: false
+    });
+    const now = "2026-12-30T07:00:00.000Z";
+    const projectId = base.project.id;
+    const threadId = createId();
+    const bundle: SorotBundle = {
+      ...base,
+      project: { ...base.project, formulas: [{ id: createId(), projectId, name: "Beda", language: "lod", source: "AVG([differs])", view: {} }] },
+      labelSetVersions: [{ id: createId(), projectId, version: 1, labels: [], createdAt: now, sampleFields: [field("f1", "Tingkat", "one", "organizer"), field("f2", "Sifat", "many", "annotator"), field("f3", "Yakin", "number", "annotator")] }],
+      sampleFieldRevisions: ["x2", "x1"].map((value) => ({ id: createId(), projectId, itemId: item!.id, fieldId: "f1", actorId: "org", value, createdAt: now })),
+      revisions: [{
+        id: createId(), projectId, itemId: item!.id, actorId: "ani", parentId: null, kind: "submit", labelSetVersion: 1, guidelineVersion: 1, seconds: 3, flags: [], skipReason: null,
+        payload: [{ type: "class", label: "pos", origin: "human" }, { type: "sample_tags", values: { f2: ["x1", "x2"], f3: 0 } }], submittedAt: now, createdAt: now
+      }],
+      threads: [{ id: threadId, projectId, itemId: item!.id, segment: null, doneAt: now, rule: { version: 2 }, createdAt: now, comments: [{ id: createId(), threadId, authorId: "ani", kind: "tanya", body: "?", createdAt: now }] }]
+    };
+    const rows = JSON.parse(buildExport(bundle, { format: "json", scope: "annotations" }).files[0]!.content).rows;
+    expect(rows[0].tags).toMatchObject({ Tingkat: "Sulit", Sifat: "Sulit, Lucu", Yakin: "0" });
+    expect(buildExport(bundle, { format: "csv", scope: "annotations" }).files[0]!.content.split("\r\n")[0]).toMatch(/tag_Sifat.*tag_Tingkat.*tag_Yakin/);
+    const back = importSorotJson(exportSorotJson(bundle)).bundle;
+    expect(back).toMatchObject({ project: { formulas: [{ name: "Beda" }] }, threads: [{ doneAt: now, rule: { version: 2 } }] });
   });
 });

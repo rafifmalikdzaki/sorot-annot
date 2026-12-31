@@ -4,10 +4,14 @@ import {
   createAppendRevision,
   createId,
   extractQuote,
+  isEmptyTag,
+  labellerFields,
+  missingTags,
   toCodePoints,
   type AnswerPayload,
   type Item,
-  type RevisionFlag
+  type RevisionFlag,
+  type TagValues
 } from "@sorot/core";
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
@@ -19,6 +23,8 @@ import { LabelPalette, useLabelOrder } from "../labeling/LabelPalette";
 import { RowRail } from "../labeling/RowRail";
 import { Shortcuts, isTyping } from "../labeling/Shortcuts";
 import { AudioStage, PdfStage, VideoStage, type TimedSegment, type VideoBox } from "../media/MediaStages";
+import { RowThreads } from "../discuss/Discussion";
+import { TagInput } from "../tags/Tags";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
   const out: Array<{ word: string; start: number; end: number }> = [];
@@ -93,7 +99,8 @@ export function TextWorkbench() {
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [submitting, setSubmitting] = useState(false);
-  const [tagValues, setTagValues] = useState<Record<string, string>>({});
+  const [tagValues, setTagValues] = useState<TagValues>({});
+  const [unsent, setUnsent] = useState(false);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   const [page, setPage] = useState(1);
@@ -155,7 +162,8 @@ export function TextWorkbench() {
     const fields = saved.find((p) => p.type === "fields");
     setFieldValues(fields?.type === "fields" ? Object.fromEntries(Object.entries(fields.entries).map(([k, v]) => [k, v.value])) : {});
     const tags = saved.find((p) => p.type === "sample_tags");
-    setTagValues(tags?.type === "sample_tags" ? Object.fromEntries(Object.entries(tags.values).map(([k, v]) => [k, String(v ?? "")])) : {});
+    setTagValues(tags?.type === "sample_tags" ? tags.values : {});
+    setUnsent(false);
     const scale = saved.find((p) => p.type === "scale");
     setScaleVal(scale?.type === "scale" ? scale.value : 3);
     setSaveStatus("idle");
@@ -211,7 +219,7 @@ export function TextWorkbench() {
         entries: Object.fromEntries(Object.entries(fieldValues).map(([k, value]) => [k, { value }]))
       });
     }
-    if (Object.values(tagValues).some((v) => v.trim())) out.push({ type: "sample_tags", values: tagValues });
+    if (Object.values(tagValues).some((v) => !isEmptyTag(v))) out.push({ type: "sample_tags", values: tagValues });
     return out;
   };
 
@@ -321,13 +329,9 @@ export function TextWorkbench() {
 
   const handleSubmit = async (skipped = false) => {
     if (!item || !project || submitting) return;
-    const reqTags = (activeLabelSet?.sampleFields ?? []).filter((f) => f.filledBy === "annotator" && f.required && !f.archived);
-    for (const f of reqTags) {
-      if (!tagValues[f.id]?.trim()) {
-        setWarningMsg(t("work:missingRequiredTag"));
-        return;
-      }
-    }
+    if (unsent) return setWarningMsg(t("discuss:unsent"));
+    // A skipped row has no answer, so its tags may stay empty.
+    if (!skipped && missingTags(activeLabelSet?.sampleFields ?? [], tagValues).length > 0) return setWarningMsg(t("work:missingRequiredTag"));
     setSubmitting(true);
     try {
       const flags: RevisionFlag[] = [];
@@ -658,12 +662,19 @@ export function TextWorkbench() {
         <Button variant="primary" style={{ width: "100%" }} disabled={submitting} onClick={() => void handleSubmit(false)}>{t("work:submitNext")}</Button>
       </div>
       <p style={{ fontSize: "12px", marginTop: "8px" }}>{t(advanced ? "work:media.shortcuts" : "work:shortcuts")}</p>
-      {(activeLabelSet?.sampleFields ?? []).filter((f) => f.filledBy === "annotator" && f.visibleToAnnotator && !f.archived).map((f) => (
-        <label key={f.id} style={{ display: "block", fontSize: "13px", marginTop: "6px" }}>
-          {f.name}
-          <input className="sorot-input" value={tagValues[f.id] ?? ""} onChange={(e) => { setTagValues({ ...tagValues, [f.id]: e.target.value }); touch(); }} />
-        </label>
+      {labellerFields(activeLabelSet?.sampleFields ?? []).map((f) => (
+        <div key={f.id} style={{ marginTop: "10px" }}>
+          <TagInput
+            field={f}
+            value={tagValues[f.id]}
+            onChange={(value) => {
+              setTagValues({ ...tagValues, [f.id]: value });
+              touch();
+            }}
+          />
+        </div>
       ))}
+      {item && <RowThreads key={item.id} itemId={item.id} text={itemText} range={null} onUnsent={setUnsent} />}
       {!advanced && <p style={{ fontSize: "13px", whiteSpace: "pre-wrap", marginTop: "12px" }}>{activeGuideline?.markdown ?? ""}</p>}
     </>
   );

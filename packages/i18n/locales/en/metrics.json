@@ -10,7 +10,6 @@
     "single": "Example: only one label"
   },
   "other": "Other labels",
-  "unmarked": "Not marked",
   "exampleLabel": "Label {name}",
   "tableTitle": "Rows: first person. Columns: second person.",
   "tableEmpty": "This fills in once two people have checked the same rows. Try an example meanwhile.",
@@ -118,5 +117,6 @@
       "careful": "This is accuracy, not agreement."
     }
   },
-  "reading": "Landis and Koch (1977) call 0.61 to 0.80 substantial and above 0.80 almost perfect. Krippendorff suggests alpha of at least 0.80, or 0.667 for tentative conclusions. These are conventions: agree on yours before labelling."
+  "reading": "Landis and Koch (1977) call 0.61 to 0.80 substantial and above 0.80 almost perfect. Krippendorff suggests alpha of at least 0.80, or 0.667 for tentative conclusions. These are conventions: agree on yours before labelling.",
+  "unmarked": "Not marked"
 }

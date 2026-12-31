@@ -99,7 +99,8 @@ export interface StorePort {
 
   // Append-only AnnotationRevisions
   appendRevision(revision: AnnotationRevision): Promise<void>;
-  listRevisions(projectId: string, itemId?: string): Promise<AnnotationRevision[]>;
+  /** With `since`, only what was created at or after that time. */
+  listRevisions(projectId: string, itemId?: string, since?: string): Promise<AnnotationRevision[]>;
   listVisibleRevisions(
     projectId: string,
     itemId: string,
@@ -108,7 +109,7 @@ export interface StorePort {
 
   // Append-only Decisions (enforces self-review prohibition)
   appendDecision(decision: Decision): Promise<void>;
-  listDecisions(projectId: string, itemId?: string): Promise<Decision[]>;
+  listDecisions(projectId: string, itemId?: string, since?: string): Promise<Decision[]>;
 
   // SampleFieldRevisions (append-only organizer tag values)
   appendSampleFieldRevision(rev: SampleFieldRevision): Promise<void>;

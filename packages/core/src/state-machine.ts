@@ -86,6 +86,11 @@ function canonicalPayloadKey(payload: AnswerPayload[]): string {
   );
 }
 
+/** Whether two answers say the same thing, by the rule that decides if a row needs a decision. Tags don't count. */
+export function sameAnswer(a: AnswerPayload[], b: AnswerPayload[]): boolean {
+  return canonicalPayloadKey(a) === canonicalPayloadKey(b);
+}
+
 /**
  * Computes item status deterministically from append-only revisions and decisions.
  * Status is derived from history rather than stored as a separate source of truth.

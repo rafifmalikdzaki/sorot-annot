@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { busiestPair, deriveItemStatus, latestSubmitted, type AnnotationRevision } from "@sorot/core";
 import {
   buildCocoJson,
   buildConllBio,
@@ -18,18 +17,16 @@ import {
   type TabularFormat
 } from "@sorot/format";
 import { createHuggingFaceDestination, createZenodoDraftDestination } from "@sorot/destinations";
-import { bootstrapCI, cohenKappa, evaluateFormula } from "@sorot/metrics";
+import { bootstrapCI, cohenKappa } from "@sorot/metrics";
 import { formatNumber } from "@sorot/i18n";
-import { agreementSet, watch } from "@sorot/quality";
+import { watch } from "@sorot/quality";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { buildPyodideSandboxConfig } from "../formulas/PyodideSandbox";
-
-const FORMULA_LANG_OPTIONS = [
-  { id: "lod", label: "LoD" },
-  { id: "latex", label: "LaTeX" },
-  { id: "python", label: "Python (Pyodide)" }
-] as const;
+import { Tabs } from "../../ui/Tabs";
+import { useLabels, useRows } from "../overview/hooks";
+import { MetricCalculator, MetricPicker } from "./MetricTools";
+import { FormulaStudio } from "./FormulaStudio";
+import { usePairedRows } from "./pairs";
 
 const SCOPE_OPTIONS: Array<{ id: ExportScope; label: string }> = [
   { id: "annotations", label: "annotations" },
@@ -73,6 +70,7 @@ const CONVERT_SAMPLE_FORMATS = [
 
 export function ResultsScreen() {
   const { t } = useTranslation();
+  const [tab, setTab] = useState<"agreement" | "calculator" | "picker" | "studio">("agreement");
   const {
     activeProjectId,
     projects,
@@ -94,9 +92,6 @@ export function ResultsScreen() {
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
-  const [formulaInput, setFormulaInput] = useState("{FIXED [fakultas] : KAPPA([A],[B])}");
-  const [formulaLang, setFormulaLang] = useState<"lod" | "latex" | "python">("lod");
-  const [formulaOut, setFormulaOut] = useState<string | null>(null);
   const [scope, setScope] = useState<ExportScope>("annotations");
   const [format, setFormat] = useState<
     | TabularFormat
@@ -119,35 +114,10 @@ export function ResultsScreen() {
   const [deliveryCheckSummary, setDeliveryCheckSummary] = useState<string | null>(null);
 
   // Pre-randomized fixed agreement set (never test/training items)
-  const fixedAgreementIds = useMemo(() => {
-    if (!project) return new Set<string>();
-    const ids = items.filter((i) => i.inAgreementSet).map((i) => i.id);
-    return agreementSet(ids, { size: Math.max(ids.length, 1), project: project.id });
-  }, [items, project]);
-
-  const pairedRows = useMemo(() => {
-    const answered = items
-      .filter((item) => fixedAgreementIds.has(item.id))
-      .map((item) => ({ item, latest: latestSubmitted(revisions.filter((r) => r.itemId === item.id)) }));
-    const pair = busiestPair(answered.map((x) => x.latest.map((r) => r.actorId)));
-    const out: Array<{ itemId: string; A: string; B: string; fakultas: string; gVer: number }> = [];
-    if (!pair) return out;
-    const labelOf = (rev: AnnotationRevision) =>
-      rev.payload.find((p) => p.type === "class" || p.type === "span")?.label ?? "__empty__";
-    for (const { item, latest } of answered) {
-      const a = latest.find((r) => r.actorId === pair[0]);
-      const b = latest.find((r) => r.actorId === pair[1]);
-      if (!a || !b) continue;
-      out.push({
-        itemId: item.id,
-        A: labelOf(a),
-        B: labelOf(b),
-        fakultas: String(item.datasetTags.fakultas ?? "unknown"),
-        gVer: Math.max(a.guidelineVersion, b.guidelineVersion)
-      });
-    }
-    return out;
-  }, [items, revisions, fixedAgreementIds]);
+  const { fixed: fixedAgreementIds, pairs: pairedRows } = usePairedRows();
+  const rows = useRows();
+  const labels = useLabels();
+  const shownLabel = (id: string) => (id === "__empty__" ? t("overview:noLabel") : labels.name(id));
 
   const kappaMetric = useMemo(
     () =>
@@ -172,13 +142,7 @@ export function ResultsScreen() {
     [pairedRows]
   );
 
-  const statuses = items.map((item) =>
-    deriveItemStatus(
-      revisions.filter((r) => r.itemId === item.id),
-      decisions.filter((d) => d.itemId === item.id)
-    )
-  );
-  const approvedCount = statuses.filter((s) => s === "approved").length;
+  const approvedCount = rows.filter((r) => r.state === "done").length;
   const watchSample = watch(approvedCount, Math.max(items.length, 0));
 
   if (!project || !workspace || !activeTemplate) {
@@ -247,24 +211,6 @@ export function ResultsScreen() {
     }
   };
 
-  const handleEvaluateFormula = () => {
-    if (formulaLang === "python") {
-      const cfg = buildPyodideSandboxConfig(typeof window !== "undefined" ? window.location.origin : "https://sorot.app");
-      setFormulaOut(`sandbox="${cfg.sandbox}" (${cfg.timeoutMs}ms) — ${t("results:pythonNotice")}`);
-      return;
-    }
-    try {
-      const res = evaluateFormula(formulaInput, pairedRows, formulaLang);
-      setFormulaOut(
-        res.defined
-          ? String(typeof res.value === "number" ? formatNumber(res.value, locale, { maximumFractionDigits: 4 }) : res.value)
-          : t("results:metricUndefined", { reason: res.reason ?? "unknown" })
-      );
-    } catch (err) {
-      setFormulaOut(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleCheckDelivery = async () => {
     const dest =
       deliveryTarget === "huggingface"
@@ -315,9 +261,25 @@ export function ResultsScreen() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <Tabs
+        label={t("results:title")}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "agreement" as const, name: t("metrics:tabAgreement") },
+          { key: "calculator" as const, name: t("metrics:tabCalculator") },
+          { key: "studio" as const, name: t("studio:title") },
+          { key: "picker" as const, name: t("metrics:tabPicker") }
+        ]}
+      />
+      {tab === "calculator" && <MetricCalculator answers={pairedRows.map((r) => ({ A: shownLabel(r.A), B: shownLabel(r.B) }))} />}
+      {tab === "studio" && <FormulaStudio key={project.id} />}
+      {tab === "picker" && <MetricPicker />}
+      {tab === "agreement" && (
+        <>
       <h1 style={{ fontSize: "26px" }}>{t("results:title")}</h1>
 
-      <Card className="sorot-on-label" style={{ background: "var(--sorot-active)" }}>
+      <Card style={{ background: "var(--sorot-active)" }}>
         <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("results:agreementTitle")}</h2>
         <p style={{ fontSize: "16px", fontWeight: 600 }}>
           {kappaMetric.defined
@@ -341,7 +303,7 @@ export function ResultsScreen() {
             return (
               <span
                 key={row.itemId}
-                title={`#${idx + 1} (${row.fakultas}) G${row.gVer}`}
+                title={`#${idx + 1} G${row.gVer}`}
                 style={{
                   width: "16px",
                   height: "16px",
@@ -354,35 +316,6 @@ export function ResultsScreen() {
             );
           })}
         </div>
-      </Card>
-
-      <Card>
-        <h2 style={{ fontSize: "18px", marginBottom: "8px" }}>{t("results:customFormula")}</h2>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
-          <select
-            className="sorot-input"
-            style={{ width: "auto" }}
-            value={formulaLang}
-            onChange={(e) => setFormulaLang(e.target.value as "lod" | "latex" | "python")}
-          >
-            {FORMULA_LANG_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <input
-            className="sorot-input"
-            style={{ flex: 1, minWidth: "220px", fontFamily: "monospace" }}
-            value={formulaInput}
-            onChange={(e) => setFormulaInput(e.target.value)}
-            aria-label={t("results:formulaInput")}
-          />
-          <Button variant="primary" onClick={handleEvaluateFormula}>
-            {t("results:formulaEval")}
-          </Button>
-        </div>
-        {formulaOut && <Badge bg="var(--sorot-paper)">{formulaOut}</Badge>}
       </Card>
 
       <Card>
@@ -508,6 +441,8 @@ export function ResultsScreen() {
           {"python tools/sorot-convert/convert.py export project.sorot.json coco_instances out/"}
         </pre>
       </Card>
+        </>
+      )}
     </div>
   );
 }

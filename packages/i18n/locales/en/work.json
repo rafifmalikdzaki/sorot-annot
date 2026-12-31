@@ -49,6 +49,9 @@
   "next": "Next",
   "lastSeen": "Last seen",
   "rowNav": "Move between rows",
+  "saveDirty": "Not saved yet",
+  "saveSaving": "Saving…",
+  "saveError": "Couldn't save. Your answer is still on this page.",
   "mode": {
     "title": "Labeling screen",
     "simple": "Simple",

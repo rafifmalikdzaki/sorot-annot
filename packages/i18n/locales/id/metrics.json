@@ -10,7 +10,6 @@
     "single": "Contoh: satu label saja"
   },
   "other": "Label lain",
-  "unmarked": "Tidak ditandai",
   "exampleLabel": "Label {name}",
   "tableTitle": "Baris: orang pertama. Kolom: orang kedua.",
   "tableEmpty": "Terisi setelah dua orang mengecek baris yang sama. Sementara itu, coba contohnya.",
@@ -118,5 +117,6 @@
       "careful": "Ini akurasi, bukan kesepakatan."
     }
   },
-  "reading": "Landis dan Koch (1977) menyebut 0,61 sampai 0,80 substantial dan di atas 0,80 almost perfect. Krippendorff menyarankan alpha minimal 0,80, atau 0,667 untuk kesimpulan sementara. Ini konvensi: sepakati ambangmu sebelum melabeli."
+  "reading": "Landis dan Koch (1977) menyebut 0,61 sampai 0,80 substantial dan di atas 0,80 almost perfect. Krippendorff menyarankan alpha minimal 0,80, atau 0,667 untuk kesimpulan sementara. Ini konvensi: sepakati ambangmu sebelum melabeli.",
+  "unmarked": "Tidak ditandai"
 }

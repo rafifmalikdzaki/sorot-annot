@@ -15,6 +15,7 @@ import idVerify from "../locales/id/verify.json" with { type: "json" };
 import idDiscuss from "../locales/id/discuss.json" with { type: "json" };
 import idTags from "../locales/id/tags.json" with { type: "json" };
 import idStudio from "../locales/id/studio.json" with { type: "json" };
+import idOverview from "../locales/id/overview.json" with { type: "json" };
 import idMetrics from "../locales/id/metrics.json" with { type: "json" };
 import idWork from "../locales/id/work.json" with { type: "json" };
 
@@ -32,6 +33,7 @@ import enVerify from "../locales/en/verify.json" with { type: "json" };
 import enDiscuss from "../locales/en/discuss.json" with { type: "json" };
 import enTags from "../locales/en/tags.json" with { type: "json" };
 import enStudio from "../locales/en/studio.json" with { type: "json" };
+import enOverview from "../locales/en/overview.json" with { type: "json" };
 import enMetrics from "../locales/en/metrics.json" with { type: "json" };
 import enWork from "../locales/en/work.json" with { type: "json" };
 
@@ -52,6 +54,7 @@ export const RESOURCES = {
     errors: idErrors,
     verify: idVerify,
     metrics: idMetrics,
+    overview: idOverview,
     discuss: idDiscuss,
     tags: idTags,
     studio: idStudio
@@ -70,6 +73,7 @@ export const RESOURCES = {
     errors: enErrors,
     verify: enVerify,
     metrics: enMetrics,
+    overview: enOverview,
     discuss: enDiscuss,
     tags: enTags,
     studio: enStudio
@@ -92,6 +96,7 @@ const NAMESPACES: Namespace[] = [
   "errors",
   "verify",
   "metrics",
+  "overview",
   "discuss",
   "tags",
   "studio"

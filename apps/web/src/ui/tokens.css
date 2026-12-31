@@ -914,6 +914,41 @@ button.sorot-map-cell {
   background: var(--sorot-active);
 }
 
+.sorot-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid var(--sorot-border);
+  background: var(--sorot-surface);
+  color: var(--sorot-ink);
+  font-size: 14px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sorot-choice[aria-pressed="true"] {
+  border-color: var(--sorot-ink);
+  background: var(--sorot-active);
+}
+
+.sorot-split,
+.sorot-two-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .sorot-split,
+  .sorot-two-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .sorot-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

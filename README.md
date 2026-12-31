@@ -57,7 +57,9 @@
 - **Personal-data mask verification** — Reviewers read a sentence, fix its marks by selecting text to the exact character, see the masked result live, and answer two questions: were the marks right, and is the sentence right? A random share of rows goes to two people who cannot see each other's answers. Changed or disputed rows go to someone else for a decision. People can discuss a row or part of it (others' messages stay hidden until you have answered), organizers can turn a proposal into the next guideline, add sample tags, and write their own agreement formulas. See [Verify a PII dataset](#verify-a-pii-dataset).
 - **26 Annotation Payload Types & 23 Bilingual Templates** — Overlapping/nested text spans, classification, relations, pairwise preferences, QA, OCR transcription, document fields, hierarchical trees, bounding boxes, rotated boxes (OBB), polygons with holes, pose keypoints, COCO RLE masks, PDF regions, overlapping audio segments, video tracks, medical slices (research only), and 3D cuboids.
 - **Blind Mode & Unbiased Quality Control** — Annotators never see teammates' labels before (or after, in blind mode) submission; reviewers cannot adjudicate items they annotated themselves; hidden test questions (`forBrowser` strips `test` flags server-side); pre-randomized agreement sets so Kappa is never biased by active-learning order.
-- **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox.
+- **Team Dashboard & Live Results** — Organizers see progress, answers per day, common labels, and a table per person on Home; Review shows answers and decisions as they come in (names stay hidden from reviewers in blind projects); Data has numbered pages, typo-tolerant search, status and label filters, and a details panel for each row.
+- **Discussions, Sample Tags & Own Formulas** — People discuss a row or one highlight, and organizers turn proposals into the next guideline version; extra tags per row can be required, filtered, and exported as `tag_` columns; organizers write, save, and split their own agreement formulas
+- **Publication-Ready Metrics & Zero-`eval` Formulas** — Percent agreement, Cohen/Weighted/Fleiss Kappa, Krippendorff Alpha, Gwet AC1, PABAK, ICC, Bland-Altman, Span/Box/Relation/Event F1, Dice/IoU, CER/WER, chrF/ROUGE-L, bootstrap 95% CIs, Dawid-Skene, plus a built-in LoD / LaTeX AST evaluator and isolated Pyodide iframe sandbox. **Results** includes an agreement calculator and a guide to choosing a metric.
 - **Automatic Deterministic Schema Inference** — Infers column types, PII defaults (`do_not_import`), leading-zero text, UTF-16 vs Unicode code-point offsets, and ambiguous box formats with zero AI or network calls, plus quarantine & drift detection.
 - **63 Two-Way Formats & Direct Delivery** — Native in-browser exports (`.sorot.json`, CSV, Excel-safe CSV with `=+-@` neutralization, TSV, JSON, JSONL, CoNLL BIO, spaCy, Parquet, COCO, YOLO, Pascal VOC, TRL Chat, DPO, FUNSD, PaddleOCR, PAGE XML, SQuAD 2, WebVTT, Praat TextGrid, RTTM, MOTChallenge, OpenPCDet, PDF report), 63-format `sorot-convert`, and private-by-default direct delivery to Hugging Face Hub & Zenodo drafts.
 - **Zero-Config Self-Hosting (PocketBase-Style)** — Single command (`sorot start`) or single Docker container serves both the Web UI and Hono API over built-in SQLite (`node:sqlite`) with zero required environment variables, or scales to Postgres 14+ and S3/R2 storage.
@@ -239,6 +241,8 @@ node --experimental-strip-types e2e/stage2.spec.ts     # 2 annotators x 50 items
 node --experimental-strip-types e2e/stage5.spec.ts     # Landing page 390px & 1280px (ID + EN + /app/)
 node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Admin TOTP + Invite + RBAC
 node --experimental-strip-types e2e/verify.spec.ts     # 2 reviewers + admin verify a PII dataset
+node --experimental-strip-types e2e/overview.spec.ts   # Dashboard, live results and Data page on a real server
+node --experimental-strip-types e2e/extras.spec.ts     # Comments, sample tags and own formulas, without and with a server
 node --experimental-strip-types e2e/account.spec.ts # Password reset and email codes
 node --experimental-strip-types e2e/verify-features.spec.ts # Every verification control, 320-1920px
 node --experimental-strip-types e2e/dark.spec.ts # Text contrast of every screen in dark mode
@@ -255,6 +259,7 @@ uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 - [ADR 0003: Metrics & Formula Interpreter](docs/adr/0003-metrics-formula-interpreter.md)
 - [ADR 0004: Dual-DB Server, Auth & Audit Log](docs/adr/0004-server-dual-db-auth-audit.md)
 - [ADR 0005: Multimodal, Big Data, Sandbox & Agent](docs/adr/0005-multimodal-sandbox-and-agent.md)
+- [ADR 0006: Large Datasets Stay in Parquet (proposed)](docs/adr/0006-large-datasets-stay-in-parquet.md)
 
 ---
 

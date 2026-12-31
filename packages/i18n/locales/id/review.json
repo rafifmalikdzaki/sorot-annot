@@ -9,15 +9,11 @@
   "decideApprove": "Setujui",
   "decideRevision": "Minta revisi",
   "decisionReason": "Alasan keputusan",
-  "comments": "Komentar",
-  "commentPlaceholder": "Tulis pertanyaan, alasan, atau usul aturan…",
   "commentKind": {
     "tanya": "Tanya",
     "alasan": "Alasan",
     "usul_aturan": "Usul aturan"
   },
-  "turnIntoRule": "Jadikan aturan",
-  "ruleAdded": "Ditambahkan ke draf guideline.",
   "history": "Riwayat versi",
   "freeTextTitle": "Review teks bebas (tanpa Kappa)",
   "checklist": {

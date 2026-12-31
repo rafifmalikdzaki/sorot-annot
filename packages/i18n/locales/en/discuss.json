@@ -2,22 +2,12 @@
   "tab": "Discussion",
   "title": "Discuss this row",
   "blind": "You'll see what others wrote after you submit this row.",
-  "open": "You can now read and answer everyone's messages on this row.",
   "about": "About",
   "wholeRow": "the whole row",
-  "useWholeRow": "Whole row instead",
   "placeholder": "What are you unsure about, or which rule is missing?",
   "sendAs": "Send as:",
-  "kind": {
-    "tanya": "Question",
-    "alasan": "Reason",
-    "usul_aturan": "Rule proposal"
-  },
-  "commentPart": "Discuss this part",
   "unsent": "You wrote a message but haven't sent it. Send it or clear it first.",
   "you": "You",
-  "organizer": "Organizer",
-  "reviewer": "Reviewer {number}",
   "reply": "Write a reply",
   "send": "Reply",
   "finish": "Mark as done",
@@ -27,15 +17,27 @@
   "dropRule": "Remove from draft",
   "inGuideline": "In the guideline",
   "draftTitle": "Draft for the next guideline",
-  "draftBody": "Edit the wording first. Reviewers see nothing until you publish.",
+  "draftBody": "Edit the wording first. Labellers see nothing until you publish.",
   "ruleText": "Rule text",
   "publish": "Publish new guideline",
-  "published": "Published. Reviewers get it the next time they open Sorot.",
+  "published": "Published. Labellers get it the next time they open Sorot.",
   "show": {
     "open": "Open",
     "done": "Done",
     "all": "All"
   },
-  "none": "No discussions here yet. Reviewers can start one while they label.",
-  "noneDone": "Nothing has been marked as done yet."
+  "none": "No discussions here yet. Labellers can start one while they label.",
+  "noneDone": "Nothing has been marked as done yet.",
+  "mine": "Your discussions",
+  "pickPart": "Press a highlight below to discuss just that part.",
+  "open": "You can now read and answer everyone's messages on this row.",
+  "useWholeRow": "Whole row instead",
+  "kind": {
+    "tanya": "Question",
+    "alasan": "Reason",
+    "usul_aturan": "Rule proposal"
+  },
+  "commentPart": "Discuss this part",
+  "organizer": "Organizer",
+  "reviewer": "Reviewer {number}"
 }

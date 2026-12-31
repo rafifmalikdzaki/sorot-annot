@@ -1,7 +1,6 @@
 {
   "title": "Sample tags",
-  "about": "Facts about a row, separate from the answers being checked.",
-  "rowsTab": "Rows",
+  "about": "Facts about a row, separate from the answers themselves.",
   "add": "Add tag",
   "none": "No tags yet. Add one to record something extra about each row, such as its topic or difficulty.",
   "pick": "Pick a tag to change it, or add one.",
@@ -21,27 +20,25 @@
   "removeOption": "Remove choice {name}",
   "whoFills": "Who fills it in",
   "filler": {
-    "dataset": "From the dataset",
     "organizer": "Organizer",
-    "annotator": "Reviewer"
+    "annotator": "Labeller",
+    "dataset": "From the dataset"
   },
   "by": {
     "dataset": "from the dataset",
     "organizer": "filled in by organizers",
-    "annotator": "filled in by reviewers"
+    "annotator": "filled in by labellers"
   },
-  "column": "Dataset column",
-  "pickColumn": "Choose a column",
   "fixed": "Who fills it in and how can't change after saving, so earlier answers keep their meaning.",
   "required": "required",
   "mustFill": "Must be filled in",
-  "mustFillHint": "Reviewers can't submit a row while it is empty.",
-  "visible": "Reviewers see it while checking",
+  "mustFillHint": "Labellers can't submit a row while it is empty.",
+  "visible": "Labellers see it while labelling",
   "save": "Save tag",
   "saved": "Saved.",
   "turnOff": "Turn off",
   "turnOn": "Turn on again",
-  "preview": "What reviewers see",
+  "preview": "What labellers see",
   "previewEmpty": "Nothing yet.",
   "locked": "shown, can't be changed",
   "uses": "What tags are for",
@@ -49,6 +46,10 @@
   "useSplit": "Split your own formulas in Results.",
   "useExport": "Extra tag_ columns in the download.",
   "anyTag": "All tags",
+  "nameTaken": "Another tag already has this name.",
+  "rowsTab": "Rows",
+  "column": "Dataset column",
+  "pickColumn": "Choose a column",
   "pageTitle": "Tag every row on this page",
   "pickTag": "Choose a tag",
   "apply": "Tag these rows ({count})",

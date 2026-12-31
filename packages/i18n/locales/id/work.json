@@ -49,6 +49,9 @@
   "next": "Berikutnya",
   "lastSeen": "Terakhir dilihat",
   "rowNav": "Pindah baris",
+  "saveDirty": "Belum tersimpan",
+  "saveSaving": "Menyimpan…",
+  "saveError": "Gagal menyimpan. Jawabanmu masih ada di halaman ini.",
   "mode": {
     "title": "Tampilan pelabelan",
     "simple": "Sederhana",

@@ -1,7 +1,6 @@
 {
   "title": "Tag sampel",
   "about": "Info tentang sampelnya, bukan jawaban yang dinilai.",
-  "rowsTab": "Baris",
   "add": "Tambah tag",
   "none": "Belum ada tag. Tambahkan untuk mencatat hal lain tentang tiap baris, misalnya topik atau tingkat kesulitan.",
   "pick": "Pilih tag untuk mengubahnya, atau tambah yang baru.",
@@ -21,27 +20,25 @@
   "removeOption": "Hapus pilihan {name}",
   "whoFills": "Siapa yang mengisi",
   "filler": {
-    "dataset": "Dari dataset",
     "organizer": "Organizer",
-    "annotator": "Reviewer"
+    "annotator": "Annotator",
+    "dataset": "Dari dataset"
   },
   "by": {
     "dataset": "dari dataset",
     "organizer": "diisi organizer",
-    "annotator": "diisi reviewer"
+    "annotator": "diisi annotator"
   },
-  "column": "Kolom dataset",
-  "pickColumn": "Pilih kolom",
   "fixed": "Pengisi dan bentuk isian tidak bisa diubah setelah disimpan, supaya arti jawaban lama tetap sama.",
   "required": "wajib",
   "mustFill": "Wajib diisi",
   "mustFillHint": "Baris tidak bisa dikirim kalau ini kosong.",
-  "visible": "Terlihat oleh reviewer saat memeriksa",
+  "visible": "Terlihat oleh annotator saat melabeli",
   "save": "Simpan tag",
   "saved": "Tersimpan.",
   "turnOff": "Matikan",
   "turnOn": "Nyalakan lagi",
-  "preview": "Yang dilihat reviewer",
+  "preview": "Yang dilihat annotator",
   "previewEmpty": "Belum ada.",
   "locked": "terlihat, tidak bisa diubah",
   "uses": "Tag bisa dipakai untuk",
@@ -49,6 +46,10 @@
   "useSplit": "Memecah rumus sendiri di Hasil.",
   "useExport": "Kolom tambahan tag_ di unduhan.",
   "anyTag": "Semua tag",
+  "nameTaken": "Sudah ada tag dengan nama ini.",
+  "rowsTab": "Baris",
+  "column": "Kolom dataset",
+  "pickColumn": "Pilih kolom",
   "pageTitle": "Beri tag semua baris di halaman ini",
   "pickTag": "Pilih tag",
   "apply": "Beri tag baris ini ({count})",

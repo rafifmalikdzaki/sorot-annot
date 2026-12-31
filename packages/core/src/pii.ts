@@ -1,5 +1,6 @@
 import { createId } from "./ids.js";
 import type { AnswerPayload } from "./payloads.js";
+import type { TagValues } from "./tags.js";
 import { toCodePoints } from "./unicode.js";
 
 export type PiiAction = "mask" | "retain";
@@ -12,10 +13,6 @@ export interface PiiEntity {
   text: string;
   action: PiiAction;
 }
-
-export type TagValue = string | number | string[] | null;
-/** Sample tag values by tag id. */
-export type TagValues = Record<string, TagValue>;
 
 export interface PiiAnswer {
   entities: PiiEntity[];
