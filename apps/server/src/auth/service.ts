@@ -245,7 +245,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
       return [
         { id: "password", available: true },
         { id: "email", available: Boolean(cfg.mailSender) },
-        { id: "passkey", available: false },
+        { id: "passkey", available: true },
         { id: "sso", available: false }
       ];
     },

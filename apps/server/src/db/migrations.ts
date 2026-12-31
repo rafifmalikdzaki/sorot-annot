@@ -49,6 +49,10 @@ const ALL_TABLES = [
   "webhook_outbox",
   "activity_events",
   "auth_meta",
+  "search_rows",
+  "gold_results",
+  "passkeys",
+  "passkey_challenges"
 ];
 
 const MIGRATIONS: Migration[] = [
@@ -544,6 +548,41 @@ const MIGRATIONS: Migration[] = [
             FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
               IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
                 EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'gold_results', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
+  },
+  {
+    version: 11,
+    name: "passkeys",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS passkeys (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          public_key TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )`,
+        `CREATE TABLE IF NOT EXISTS passkey_challenges (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          challenge TEXT NOT NULL,
+          expires_at TEXT NOT NULL
+        )`
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE passkeys ENABLE ROW LEVEL SECURITY");
+        stmts.push("ALTER TABLE passkey_challenges ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'passkeys', r);
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'passkey_challenges', r);
               END IF;
             END LOOP;
           END $$`

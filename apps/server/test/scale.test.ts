@@ -1,14 +1,20 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createId } from "@sorot/core";
+import { createDiskFileStore } from "../src/files/disk.js";
 import { TEST_DIALECTS, createTestServer, itemBody, projectBody, type TestUser } from "./helpers.js";
 
 describe.each(TEST_DIALECTS)("Paged rows, queues and jobs (%s)", (dialect) => {
   let srv: Awaited<ReturnType<typeof createTestServer>>;
   let admin: TestUser;
   let projectId: string;
+  let dir: string;
 
   beforeEach(async () => {
-    srv = await createTestServer(dialect);
+    dir = mkdtempSync(join(tmpdir(), "sorot-scale-"));
+    srv = await createTestServer(dialect, createDiskFileStore(dir));
     admin = await srv.admin();
     projectId = createId();
     await admin.call("PUT", `/api/store/projects/${projectId}`, projectBody(projectId));
@@ -18,7 +24,10 @@ describe.each(TEST_DIALECTS)("Paged rows, queues and jobs (%s)", (dialect) => {
       Array.from({ length: 12 }, () => itemBody(projectId))
     );
   });
-  afterEach(() => srv.close());
+  afterEach(async () => {
+    await srv.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   it("returns one page of rows and a search hit", async () => {
     const page = await admin.call("GET", `/api/store/projects/${projectId}/item-page?limit=5&after=0`);
@@ -131,5 +140,17 @@ describe.each(TEST_DIALECTS)("Paged rows, queues and jobs (%s)", (dialect) => {
     expect(accepted.status).toBe(200);
     expect(accepted.body.projectId).toBe(other);
     expect((await ani.call("GET", `/api/store/projects/${other}`)).status).toBe(200);
+  });
+
+  it("exports with the asked format, scope, and anonymize flag", async () => {
+    const job = await admin.call("POST", `/api/projects/${projectId}/jobs`, { kind: "export", format: "csv", scope: "annotations", anonymize: true });
+    expect(job.status).toBe(200);
+    const step = await admin.call("POST", `/api/jobs/${job.body.id}/step`);
+    expect(step.body.status).toBe("done");
+    const done = await admin.call("GET", `/api/jobs/${job.body.id}`);
+    expect(done.body.download).toBeTruthy();
+    const file = await admin.call("GET", `/api/jobs/${job.body.id}/file`);
+    expect(file.status).toBe(200);
+    expect(file.text.length).toBeGreaterThan(0);
   });
 });

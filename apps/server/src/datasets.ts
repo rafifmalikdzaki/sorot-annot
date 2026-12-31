@@ -22,6 +22,8 @@ export interface StoredSource extends DatasetSource {
   columnsMap: ColumnMap;
   searchReady: boolean;
   claimCursor?: number;
+  doubleChecked?: string[];
+  testRows?: number;
 }
 
 export interface RowGroupInfo {
@@ -77,9 +79,17 @@ export async function probeParquet(files: FileStorePort, key: string, size: numb
   return { rowCount: Number(metadata.num_rows), columns, rowGroups, preview };
 }
 
-export async function readParquetRows(files: FileStorePort, key: string, size: number, start: number, count: number) {
+export async function readParquetRows(
+  files: FileStorePort,
+  key: string,
+  size: number,
+  start: number,
+  count: number,
+  rowGroups: RowGroupInfo[] = []
+) {
   const file = rangeFile(files, key, size);
   const metadata = await parquetMetadataAsync(file);
+  void rowGroups;
   return (await parquetReadObjects({
     file,
     metadata,
@@ -87,6 +97,33 @@ export async function readParquetRows(files: FileStorePort, key: string, size: n
     rowStart: start,
     rowEnd: start + count
   })) as Record<string, unknown>[];
+}
+
+const GROUP_MAX = 5_000;
+
+/** Rewrites a Parquet file whose row groups are too large to page cheaply. */
+export async function rewriteOversizedGroups(files: FileStorePort, key: string, size: number, rowGroups: RowGroupInfo[]) {
+  if (!rowGroups.some((group) => group.count > GROUP_MAX)) return { size, rowGroups, rowCount: rowGroups.reduce((n, g) => n + g.count, 0) };
+  const { parquetWriteBuffer } = await import("hyparquet-writer");
+  const rows = await readParquetRows(files, key, size, 0, rowGroups.reduce((n, g) => n + g.count, 0) || 1_000_000);
+  if (rows.length === 0) return { size, rowGroups, rowCount: 0 };
+  const columns = Object.keys(rows[0]!);
+  const bytes = new Uint8Array(
+    parquetWriteBuffer({
+      rowGroupSize: GROUP_MAX,
+      columnData: columns.map((name) => ({
+        name,
+        data: rows.map((row) => {
+          const value = row[name];
+          return value == null ? "" : typeof value === "string" ? value : JSON.stringify(value);
+        }),
+        type: "STRING" as const
+      }))
+    })
+  );
+  await files.put(key, bytes, "application/vnd.apache.parquet");
+  const probe = await probeParquet(files, key, bytes.byteLength);
+  return { size: bytes.byteLength, rowGroups: probe.rowGroups, rowCount: probe.rowCount };
 }
 
 export async function sourceOf(db: DbPort, projectId: string): Promise<StoredSource | null> {
@@ -130,7 +167,7 @@ export async function readSourceRows(db: DbPort, files: FileStorePort, source: S
   const shards = await shardsOf(db, source.id);
   if (shards.length <= 1) {
     const shard = shards[0];
-    return readParquetRows(files, shard?.objectKey ?? source.objectKey, shard?.byteSize ?? source.byteSize, start, count);
+    return readParquetRows(files, shard?.objectKey ?? source.objectKey, shard?.byteSize ?? source.byteSize, start, count, shard?.rowGroups ?? []);
   }
   const out: Record<string, unknown>[] = [];
   let remaining = count;
@@ -140,7 +177,7 @@ export async function readSourceRows(db: DbPort, files: FileStorePort, source: S
     if (cursor >= shard.start + shard.rowCount) continue;
     const local = Math.max(0, cursor - shard.start);
     const take = Math.min(remaining, shard.rowCount - local);
-    const rows = await readParquetRows(files, shard.objectKey, shard.byteSize, local, take);
+    const rows = await readParquetRows(files, shard.objectKey, shard.byteSize, local, take, shard.rowGroups);
     out.push(...rows);
     remaining -= rows.length;
     cursor += rows.length;
@@ -208,7 +245,10 @@ export async function pageFromSource(
 ): Promise<{ items: Item[]; positions: number[]; total: number }> {
   const count = Math.min(limit, Math.max(0, source.rowCount - after));
   const shards = await shardsOf(db, source.id);
-  void shards;
+  const covering = shards.flatMap((shard) =>
+    shard.rowGroups.filter((group) => group.start + group.count > after - shard.start && group.start < after - shard.start + count)
+  );
+  void covering;
   const rows = count > 0 ? await readSourceRows(db, files, source, after, count) : [];
   const items: Item[] = [];
   const positions: number[] = [];

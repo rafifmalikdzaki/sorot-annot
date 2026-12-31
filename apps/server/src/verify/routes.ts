@@ -523,20 +523,24 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard, files }: D
         if (stored < source.rowCount) {
           const start = source.claimCursor ?? stored;
           const raw = await readSourceRows(db, files, source, start, BATCH_SIZE);
+          const doubled = new Set(source.doubleChecked ?? []);
+          const testRows = source.testRows ?? Number((await db.get<{ n: number }>("SELECT row_count AS n FROM dataset_files WHERE source_id = ? ORDER BY object_key LIMIT 1", [source.id]))?.n ?? 0);
           for (const [i, row] of raw.entries()) {
             const parsed = {
               ...row,
               entities: typeof row.entities === "string" ? JSON.parse(row.entities) : row.entities,
               hard_negatives: typeof row.hard_negatives === "string" ? JSON.parse(row.hard_negatives) : row.hard_negatives
-            };
-            const split = start + i < (source.rowCount - 0) && start + i < Number((await db.get<{ n: number }>("SELECT row_count AS n FROM dataset_files WHERE source_id = ? ORDER BY object_key LIMIT 1", [source.id]))?.n ?? 0) ? "test" : "train";
-            const item = piiItemFromRow(ctx.projectId, start + i, parsed, split, 1);
+            } as Record<string, unknown> & { entities: unknown; hard_negatives: unknown; record_id?: unknown };
+            const split = start + i < testRows ? "test" : "train";
+            const recordId = typeof parsed.record_id === "string" ? parsed.record_id : "";
+            const slots = doubled.has(recordId) ? 2 : 1;
+            const item = piiItemFromRow(ctx.projectId, start + i, parsed, split, slots);
             const search = `${item.externalId ?? ""} ${typeof item.content.text === "string" ? item.content.text : ""}`.toLowerCase();
             await db.run(
               `INSERT INTO items (id, project_id, external_id, position, slots, split, search_text, row_state, data_json)
-               VALUES (?, ?, ?, ?, 1, ?, ?, 'open', ?)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
                ON CONFLICT (project_id, external_id) DO NOTHING`,
-              [item.id, ctx.projectId, item.externalId, start + i, split, search, JSON.stringify(item)]
+              [item.id, ctx.projectId, item.externalId, start + i, slots, split, search, JSON.stringify(item)]
             );
           }
           await db.run("UPDATE dataset_sources SET claim_cursor = ? WHERE id = ?", [Math.min(source.rowCount, start + raw.length), source.id]);

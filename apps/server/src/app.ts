@@ -43,6 +43,7 @@ import { registerVerifyRoutes } from "./verify/routes.js";
 import { registerScaleRoutes } from "./scale.js";
 import { refreshItemState } from "./row-state.js";
 import { dispatchPendingWebhooks, enqueueWebhookTx, signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
+import { registerPasskeyRoutes, userHasPasskey } from "./passkeys.js";
 
 export interface SorotAppOptions {
   db: DbPort;
@@ -269,6 +270,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!options.allowPendingTotp && auth.needsSecondStep(verified.user, verified.session)) {
       return { ok: false, response: c.json({ error: "totp_required" }, 403) };
     }
+    if (!options.allowPendingTotp && (verified.session.aal ?? 1) < 2 && (await userHasPasskey(db, verified.user.id))) {
+      return { ok: false, response: c.json({ error: "passkey_required" }, 403) };
+    }
     const projectIds = await resolveActorProjectIds(verified.user.id);
     const actor: Actor = {
       id: verified.user.id,
@@ -369,7 +373,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       session: {
         id: verified.session.id,
         aal: verified.session.aal,
-        requiresTotp: auth.needsSecondStep(verified.user, verified.session),
+        requiresTotp: auth.needsSecondStep(verified.user, verified.session) || ((verified.session.aal ?? 1) < 2 && (await userHasPasskey(db, verified.user.id))),
         maySkipCurrentPassword: auth.maySkipCurrentPassword(verified.session),
         recentAuthValid: auth.hasRecentAuth(verified.session, 10)
       },
@@ -2138,6 +2142,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
   });
+
+  registerPasskeyRoutes(
+    app,
+    db,
+    async (c) => {
+      const authRes = await requireAuth(c, { allowPendingTotp: true });
+      if (!authRes.ok || authRes.bypassed || !authRes.user || !authRes.session) return null;
+      return { userId: authRes.user.id, sessionId: authRes.session.id };
+    },
+    opts.authConfig.publicUrl
+  );
 
   registerScaleRoutes(app, {
     db,

@@ -456,6 +456,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     expect((await submit(cici, task)).status).toBe(200);
     const [fromAni, fromBudi] = [comment("dari ani"), comment("dari budi")];
     await ani.call("POST", `${base}/items/${id}/threads`, fromAni);
+    await new Promise((resolve) => setTimeout(resolve, 2));
     await budi.call("POST", `${base}/items/${id}/threads`, fromBudi);
     await ani.call("POST", `${base}/threads/${fromAni.id}/done`, { done: true });
     const numbers = async (path: string) =>
@@ -557,6 +558,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     const fill = (value: unknown) => admin.call("POST", `${base}/tags`, { itemIds: [items[0].id, items[1].id], fieldId: wave.id, value });
     expect((await ani.call("POST", `${base}/tags`, { itemIds: [items[0].id], fieldId: wave.id, value: wave.options[0]!.id })).status).toBe(403);
     await fill(wave.options[0]!.id);
+    await new Promise((resolve) => setTimeout(resolve, 2));
     expect((await fill(wave.options[1]!.id)).status).toBe(200);
     const total = async (id: string, value: string) => (await admin.call("GET", `${base}/items?tag=${encodeURIComponent(`${id}|${value}`)}`)).body.total;
     expect([await total(wave.id, wave.options[0]!.id), await total(wave.id, wave.options[1]!.id), await total("dataset:domain", "ecommerce")]).toEqual([0, 2, 3]);
