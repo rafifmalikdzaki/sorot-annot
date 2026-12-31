@@ -227,6 +227,12 @@ importers:
       hono:
         specifier: 5.0.6
         version: 5.0.6
+      hyparquet:
+        specifier: 1.35.3
+        version: 1.35.3
+      hyparquet-compressors:
+        specifier: 1.1.5
+        version: 1.1.5
       nodemailer:
         specifier: 11.4.1
         version: 11.4.1
@@ -249,6 +255,9 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      hyparquet-writer:
+        specifier: 0.18.12
+        version: 0.18.12
 
   apps/site:
     dependencies:

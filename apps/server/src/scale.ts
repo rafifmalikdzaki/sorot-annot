@@ -9,8 +9,21 @@ import {
 } from "@sorot/core";
 import type { Context, Hono } from "hono";
 import type { DbPort } from "./db/port.js";
+import type { FileStorePort } from "./files/port.js";
 import { importPii, type PiiImportSplit } from "./verify/import.js";
 import { ensureRowStates } from "./row-state.js";
+import {
+  COPY_MAX_BYTES,
+  COPY_MAX_ROWS,
+  datasetKey,
+  materializeRow,
+  pageFromSource,
+  probeParquet,
+  saveSource,
+  sourceOf,
+  type ColumnMap,
+  type StoredSource
+} from "./datasets.js";
 
 const PAGE = 50;
 const BATCH = 20;
@@ -26,6 +39,7 @@ interface Deps {
   guard: (c: Context, action: "annotation.read_own" | "annotation.submit" | "item.upload" | "project.manage" | "label.manage_project", projectId: string) => Promise<Guard>;
   signedInManager: (c: Context) => Promise<Guard>;
   addMember: (projectId: string, actor: Actor) => Promise<void>;
+  files?: FileStorePort;
 }
 
 const parse = <T>(row: { data_json: string }) => JSON.parse(row.data_json) as T;
@@ -36,7 +50,7 @@ async function projectOf(db: DbPort, projectId: string): Promise<Project | null>
 }
 
 /** Pages, queues, gold rows, browser PII import, and chunked jobs for general projects. */
-export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, addMember }: Deps): void {
+export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, addMember, files }: Deps): void {
   app.get("/api/store/projects/:id/item-page", async (c) => {
     const projectId = c.req.param("id");
     const g = await guard(c, "annotation.read_own", projectId);
@@ -51,6 +65,38 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     const tag = c.req.query("tag") ?? "";
     const split = c.req.query("split") ?? "";
     const manager = !g.actor || g.actor.role === "admin" || g.actor.role === "organizer" || g.actor.role === "reviewer";
+    const source = await sourceOf(db, projectId);
+    if (source && files && manager && !q && !state && !label && !tag && !split) {
+      const limit = Math.min(100, Math.max(1, Number(c.req.query("limit") ?? PAGE) || PAGE));
+      const after = Number(c.req.query("after") ?? 0);
+      const offset = Number.isSafeInteger(after) && after > 0 ? after : 0;
+      const page = await pageFromSource(db, files, projectId, source, offset, limit);
+      const ids = page.items.map((item) => item.id);
+      const revisions = ids.length
+        ? (await db.all<{ data_json: string }>(
+            `SELECT data_json FROM annotation_revisions WHERE item_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at`,
+            ids
+          )).map((r) => parse<AnnotationRevision>(r))
+        : [];
+      const decisions = ids.length
+        ? (await db.all<{ data_json: string }>(
+            `SELECT data_json FROM decisions WHERE item_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at`,
+            ids
+          )).map((r) => parse<Decision>(r))
+        : [];
+      return c.json({
+        items: page.items,
+        positions: page.positions,
+        revisions,
+        decisions,
+        next: offset + page.items.length < page.total ? offset + page.items.length : null,
+        total: page.total,
+        searchReady: source.searchReady
+      });
+    }
+    if (source && q && !source.searchReady) {
+      return c.json({ items: [], revisions: [], decisions: [], next: null, total: 0, searchReady: false });
+    }
     await ensureRowStates(db, projectId);
     const params: Array<string | number> = [projectId];
     let where = "i.project_id = ?";
@@ -128,13 +174,16 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       [projectId]
     );
     const counts = { open: 0, partial: 0, decision: 0, done: 0 };
-    let total = 0;
+    let stored = 0;
     for (const row of grouped) {
       const n = Number(row.n);
-      total += n;
+      stored += n;
       const key = row.row_state === "partial" || row.row_state === "decision" || row.row_state === "done" ? row.row_state : "open";
       counts[key] += n;
     }
+    const source = await sourceOf(db, projectId);
+    const total = source ? source.rowCount : stored;
+    if (source) counts.open += Math.max(0, source.rowCount - stored);
     return c.json({
       total,
       ...counts,
@@ -199,7 +248,41 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       [projectId, me, me, BATCH]
     );
     let items = held.map((r) => parse<Item>(r));
-    if (items.length === 0 && body.claim !== false) {
+    const source = await sourceOf(db, projectId);
+    if (items.length === 0 && body.claim !== false && source && files) {
+      const taken = new Set(
+        (
+          await db.all<{ position: number }>(
+            `SELECT i.position FROM items i WHERE i.project_id = ?
+               AND (
+                 (SELECT COUNT(*) FROM assignments a WHERE a.item_id = i.id) >= ?
+                 OR EXISTS (SELECT 1 FROM assignments a WHERE a.item_id = i.id AND a.annotator_id = ?)
+                 OR EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = i.id AND r.actor_id = ? AND r.submitted = 1)
+               )`,
+            [projectId, project.annotatorsPerItem, me, me]
+          )
+        ).map((r) => Number(r.position))
+      );
+      const claimed: Item[] = [];
+      for (let rowIndex = 0; rowIndex < source.rowCount && claimed.length < BATCH; rowIndex += 1) {
+        if (taken.has(rowIndex)) continue;
+        claimed.push(await materializeRow(db, files, projectId, source, rowIndex));
+      }
+      const now = new Date().toISOString();
+      if (claimed.length > 0) {
+        const params: string[] = [];
+        for (const item of claimed) {
+          const assignmentId = createId();
+          params.push(assignmentId, projectId, item.id, me, JSON.stringify({ id: assignmentId, projectId, itemId: item.id, annotatorId: me, createdAt: now }));
+        }
+        await db.run(
+          `INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES ${claimed.map(() => "(?, ?, ?, ?, ?)").join(", ")}
+           ON CONFLICT (item_id, annotator_id) DO NOTHING`,
+          params
+        );
+      }
+      items = claimed;
+    } else if (items.length === 0 && body.claim !== false) {
       const free = await db.all<{ id: string }>(
         `SELECT i.id FROM items i WHERE i.project_id = ?
            AND (SELECT COUNT(*) FROM assignments a WHERE a.item_id = i.id) < ?
@@ -382,5 +465,99 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       total: job.total,
       ...(job.status === "done" ? parse<object>({ data_json: job.data_json }) : {})
     });
+  });
+
+  app.post("/api/projects/:id/sources/upload", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "item.upload", projectId);
+    if (!g.ok) return g.response;
+    if (!files) return c.json({ error: "files_not_configured" }, 503);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.byteLength === 0) return c.json({ error: "invalid_request" }, 400);
+    const sourceId = createId();
+    const key = datasetKey(projectId, sourceId);
+    await files.put(key, bytes, "application/vnd.apache.parquet");
+    const probe = await probeParquet(files, key, bytes.byteLength);
+    return c.json({
+      sourceId,
+      objectKey: key,
+      byteSize: bytes.byteLength,
+      rowCount: probe.rowCount,
+      columns: probe.columns,
+      preview: probe.preview,
+      copyIntoDatabase: bytes.byteLength <= COPY_MAX_BYTES && probe.rowCount <= COPY_MAX_ROWS
+    });
+  });
+
+  app.post("/api/projects/:id/sources", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "item.upload", projectId);
+    if (!g.ok) return g.response;
+    if (!files) return c.json({ error: "files_not_configured" }, 503);
+    const body = (await c.req.json()) as {
+      sourceId?: string;
+      kind?: StoredSource["kind"];
+      ref?: string;
+      revision?: string;
+      split?: string;
+      columnsMap?: ColumnMap;
+      token?: string;
+    };
+    if (!body.kind || !body.ref || !body.revision || !body.columnsMap?.text) return c.json({ error: "invalid_request" }, 400);
+    let sourceId = body.sourceId ?? createId();
+    let key = datasetKey(projectId, sourceId);
+    let byteSize = 0;
+    if (body.kind === "huggingface") {
+      const headers = body.token ? { Authorization: `Bearer ${body.token}` } : undefined;
+      const list = await fetch(
+        `https://datasets-server.huggingface.co/parquet?dataset=${encodeURIComponent(body.ref)}&split=${encodeURIComponent(body.split ?? "train")}`,
+        headers ? { headers } : undefined
+      );
+      if (!list.ok) return c.json({ error: "huggingface_unavailable" }, 502);
+      const listed = (await list.json()) as { parquet_files?: Array<{ url: string }> };
+      const url = listed.parquet_files?.[0]?.url;
+      if (!url) return c.json({ error: "no_parquet" }, 400);
+      const file = await fetch(url, headers ? { headers } : undefined);
+      if (!file.ok) return c.json({ error: "huggingface_unavailable" }, 502);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      byteSize = bytes.byteLength;
+      await files.put(key, bytes, "application/vnd.apache.parquet");
+    } else {
+      const stored = await files.get(key);
+      if (!stored) return c.json({ error: "not_found" }, 404);
+      byteSize = stored.totalSize;
+    }
+    const probe = await probeParquet(files, key, byteSize);
+    const source: StoredSource = {
+      id: sourceId,
+      projectId,
+      kind: body.kind,
+      ref: body.ref,
+      revision: body.revision,
+      config: null,
+      split: body.split ?? null,
+      columns: probe.columns,
+      sampling: "head",
+      seed: 1,
+      license: null,
+      createdAt: new Date().toISOString(),
+      objectKey: key,
+      rowCount: probe.rowCount,
+      byteSize,
+      columnsMap: body.columnsMap,
+      searchReady: false
+    };
+    await saveSource(db, source, probe.rowGroups);
+    return c.json({ id: source.id, rowCount: source.rowCount, searchReady: false });
+  });
+
+  app.get("/api/projects/:id/sources", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "annotation.read_own", projectId);
+    if (!g.ok) return g.response;
+    const source = await sourceOf(db, projectId);
+    if (!source) return c.json(null);
+    const { objectKey: _key, ...safe } = source;
+    return c.json(safe);
   });
 }

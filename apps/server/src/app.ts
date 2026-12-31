@@ -2025,6 +2025,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       }
       return { ok: true, actor: authRes.actor };
     },
+    ...(opts.files ? { files: opts.files } : {}),
     addMember: async (projectId, actor) => {
       const existing = await db.get("SELECT id FROM members WHERE project_id = ? AND data_json LIKE ?", [projectId, `%"userId":"${actor.id}"%`]);
       if (existing) return;
