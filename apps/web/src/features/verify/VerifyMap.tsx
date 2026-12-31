@@ -156,7 +156,8 @@ function MapCell(props: { cell: Cell; colors: Map<string, string>; selected: boo
       : cell.worst?.differences.find((x) => !x.a || !x.b || x.a.action !== x.b.action);
   const letters = (cell.kind === "label" || cell.kind === "mark") && d;
   const paint = (side: PiiDifference["a"]) => ({
-    background: side && side.action === "mask" ? (colors.get(side.label) ?? "var(--sorot-active)") : "var(--sorot-surface)"
+    background: side && side.action === "mask" ? (colors.get(side.label) ?? "var(--sorot-active)") : "var(--sorot-surface)",
+    color: side && side.action === "mask" ? "var(--sorot-on-label)" : "var(--sorot-ink)"
   });
   return (
     <button

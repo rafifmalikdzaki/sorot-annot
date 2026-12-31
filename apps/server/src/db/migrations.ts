@@ -341,6 +341,40 @@ const MIGRATIONS: Migration[] = [
          AND NOT EXISTS (SELECT 1 FROM users o WHERE o.email = users.username)`
       ];
     }
+  },
+  {
+    version: 4,
+    name: "item_split_column",
+    sql() {
+      return [
+        "ALTER TABLE items ADD COLUMN split TEXT",
+        `UPDATE items SET split = CASE WHEN data_json LIKE '%"batch":"test"%' THEN 'test' ELSE 'train' END WHERE split IS NULL`,
+        "CREATE INDEX idx_items_split ON items (project_id, split)"
+      ];
+    }
+  },
+  {
+    version: 5,
+    name: "item_search_text",
+    sql(dialect) {
+      const text =
+        dialect === "sqlite"
+          ? "lower(COALESCE(external_id, '') || ' ' || COALESCE(json_extract(data_json, '$.content.text'), ''))"
+          : "lower(COALESCE(external_id, '') || ' ' || COALESCE(data_json::jsonb -> 'content' ->> 'text', ''))";
+      const stmts = [
+        "ALTER TABLE items ADD COLUMN search_text TEXT",
+        `UPDATE items SET search_text = ${text} WHERE search_text IS NULL`
+      ];
+      if (dialect === "postgres") {
+        stmts.push(`DO $$ BEGIN
+          CREATE EXTENSION IF NOT EXISTS pg_trgm;
+          CREATE INDEX IF NOT EXISTS idx_items_search_trgm ON items USING gin (search_text gin_trgm_ops);
+        EXCEPTION WHEN OTHERS THEN
+          NULL;
+        END $$`);
+      }
+      return stmts;
+    }
   }
 ];
 

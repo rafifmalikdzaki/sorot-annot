@@ -278,7 +278,7 @@ function Rows() {
                       <td>
                         <span style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
                           {r.labels.slice(0, 3).map((l) => (
-                            <span key={l} className="sorot-chip" style={{ background: colors.get(l) ?? "var(--sorot-active)" }}>
+                            <span key={l} className="sorot-chip sorot-on-label" style={{ background: colors.get(l) ?? "var(--sorot-active)" }}>
                               {l}
                             </span>
                           ))}

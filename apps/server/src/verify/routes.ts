@@ -203,9 +203,8 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   const splitsOf = (projectId: string) =>
     oncePerImport(projectId, "splits", async () => {
       const rows = await db.all<Split>(
-        `SELECT name, COUNT(*) AS count, MIN(position) AS "from", MAX(position) AS "to" FROM (
-           SELECT position, CASE WHEN data_json LIKE '%"batch":"test"%' THEN 'test' ELSE 'train' END AS name FROM items WHERE project_id = ?
-         ) x GROUP BY name ORDER BY MIN(position)`,
+        `SELECT COALESCE(split, 'train') AS name, COUNT(*) AS count, MIN(position) AS "from", MAX(position) AS "to"
+         FROM items WHERE project_id = ? GROUP BY COALESCE(split, 'train') ORDER BY MIN(position)`,
         [projectId]
       );
       return rows.map((r) => ({ name: r.name, count: Number(r.count), from: Number(r.from), to: Number(r.to) }));
@@ -214,7 +213,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
   function inSplit(split: Split | undefined): { sql: string; params: SqlParam[] } {
     if (!split) return { sql: "1 = 0", params: [] };
     if (split.to - split.from + 1 === split.count) return { sql: "i.position BETWEEN ? AND ?", params: [split.from, split.to] };
-    return { sql: `i.data_json ${split.name === "test" ? "" : "NOT "}LIKE '%"batch":"test"%'`, params: [] };
+    return { sql: "COALESCE(i.split, 'train') = ?", params: [split.name] };
   }
 
   route("get", "/summary", "annotation.read_own", async (c, ctx) => {
@@ -303,7 +302,11 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       ),
       db.get<{ n: number }>(
         `SELECT COUNT(*) AS n FROM assignments a WHERE a.project_id = ? AND a.annotator_id = ?
-           AND NOT EXISTS (SELECT 1 FROM annotation_revisions r WHERE r.item_id = a.item_id AND r.actor_id = a.annotator_id AND r.submitted = 1)`,
+           AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = a.item_id AND d.action = 'approve')
+           AND NOT EXISTS (
+             SELECT 1 FROM annotation_revisions r WHERE r.item_id = a.item_id AND r.actor_id = a.annotator_id AND r.submitted = 1
+               AND r.created_at > COALESCE((SELECT MAX(d.created_at) FROM decisions d
+                 WHERE d.item_id = a.item_id AND d.action = 'request_revision'), ''))`,
         me
       ),
       db.all<{ mine: string; item: string }>(
@@ -802,7 +805,7 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
       params.push(like(`"label":${JSON.stringify(label)}`));
     }
     if (search) {
-      where.push("LOWER(i.data_json) LIKE ? ESCAPE '!'");
+      where.push("COALESCE(i.search_text, LOWER(i.data_json)) LIKE ? ESCAPE '!'");
       params.push(like(search));
     }
     if (tagField && tagValue) {

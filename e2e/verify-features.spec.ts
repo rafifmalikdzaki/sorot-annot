@@ -215,7 +215,7 @@ async function run() {
 
     await admin.getByRole("button", { name: "Disagreement map" }).click();
     await admin.getByText("Nothing to compare yet").waitFor();
-    await nav(admin, "Settings");
+    await nav(admin, "Setup");
     await admin.getByRole("button", { name: "Sign-off" }).click();
     expect((await admin.getByLabel("Reviewers per row").inputValue()) === "1", "The minimum does not start at 1");
     await admin.getByLabel("Reviewers per row").selectOption("2");
@@ -260,13 +260,19 @@ async function run() {
     expect(hotline?.masked_text === "Layanan 1500-123 dihubungi [PERSON].", `Wrong result: ${hotline?.masked_text}`);
     expect(hotline.entities[0].action === "retain", "Keep visible was not exported");
 
-    await nav(admin, "Settings");
+    await nav(admin, "Team");
+    await fits(admin, "team");
+    await nav(admin, "Setup");
     const tabs = admin.locator("main button");
-    for (const tab of ["Team & Invites", "Labels", "Guideline"]) {
+    for (const tab of ["Labels", "Guideline"]) {
       const found = tabs.filter({ hasText: tab }).first();
       if (await found.count()) await found.click();
-      await fits(admin, `settings-${tab.split(" ")[0]!.toLowerCase()}`);
+      await fits(admin, `setup-${tab.toLowerCase()}`);
     }
+    await nav(admin, "Settings");
+    await admin.getByRole("main").getByRole("button", { name: "Dark", exact: true }).click();
+    await fits(admin, "settings-dark");
+    await admin.getByRole("main").getByRole("button", { name: "Light", exact: true }).click();
     await nav(admin, "Home");
     await admin.getByRole("button", { name: "ID", exact: true }).click();
     await admin.getByRole("heading", { name: "Baris dicek per hari" }).waitFor();

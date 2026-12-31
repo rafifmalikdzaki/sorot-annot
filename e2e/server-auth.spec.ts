@@ -113,8 +113,7 @@ async function run() {
     await adminPage.getByRole("heading", { name: "Data" }).waitFor();
 
     // 3. Admin creates a 7-day annotator invite link
-    await adminPage.getByRole("button", { name: "Settings" }).click();
-    await adminPage.getByRole("button", { name: "Team & Invites" }).click();
+    await adminPage.getByRole("button", { name: "Team" }).click();
     await adminPage.getByRole("button", { name: "Create 7-day invite link" }).click();
     const inviteUrl = (await adminPage.getByTestId("invite-url").textContent())!.trim();
     if (!inviteUrl.includes("/undang#token=")) {

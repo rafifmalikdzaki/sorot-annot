@@ -317,7 +317,7 @@ export function ResultsScreen() {
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <h1 style={{ fontSize: "26px" }}>{t("results:title")}</h1>
 
-      <Card style={{ background: "var(--sorot-active)" }}>
+      <Card className="sorot-on-label" style={{ background: "var(--sorot-active)" }}>
         <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t("results:agreementTitle")}</h2>
         <p style={{ fontSize: "16px", fontWeight: 600 }}>
           {kappaMetric.defined

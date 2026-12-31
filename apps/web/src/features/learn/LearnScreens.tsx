@@ -224,7 +224,7 @@ export function PracticeScreen() {
                 { id: "negatif", bg: "var(--sorot-label-2)" }
               ] as const
             ).map((opt) => (
-              <Button key={opt.id} onClick={() => pick(opt.id)} style={{ background: opt.bg }}>
+              <Button key={opt.id} className="sorot-on-label" onClick={() => pick(opt.id)} style={{ background: opt.bg }}>
                 {opt.id}
               </Button>
             ))}

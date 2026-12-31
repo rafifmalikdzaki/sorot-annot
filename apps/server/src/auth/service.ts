@@ -21,7 +21,7 @@ export interface AuthProvider {
   readonly available: boolean;
 }
 
-const MIN_PASSWORD_LENGTH = 8;
+const MIN_PASSWORD_LENGTH = 15;
 /** The first ones anybody would try. */
 const LOCAL_BREACHED_PASSWORDS = new Set([
   "12345678",
@@ -603,7 +603,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
     },
 
     /** Counts a try before checking it, so parallel guesses cannot slip past the limit. */
-    async allowTry(kind: "2fa" | "pwchange" | "resetreq", who: string): Promise<boolean> {
+    async allowTry(kind: "2fa" | "pwchange" | "resetreq" | "login" | "invite", who: string, max = MAX_TRIES): Promise<boolean> {
       const now = Date.now();
       const row = await db.get<{ count: number }>(
         `INSERT INTO rate_counters (key, count, window_start) VALUES (?, 1, ?)
@@ -618,7 +618,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           new Date(now - TRY_WINDOW_MS).toISOString()
         ]
       );
-      return Number(row?.count ?? 0) <= MAX_TRIES;
+      return Number(row?.count ?? 0) <= max;
     },
 
     async clearTries(kind: "2fa" | "pwchange", userId: string): Promise<void> {

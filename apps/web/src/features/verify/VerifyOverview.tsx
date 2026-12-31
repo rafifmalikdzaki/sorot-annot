@@ -13,7 +13,15 @@ import { useLoaded } from "./useLoaded";
 
 function Waiting({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
   const { t } = useTranslation();
-  if (!failed) return <Card>{t("verify:loading")}</Card>;
+  if (!failed) {
+    return (
+      <Card>
+        <div className="sorot-wait" role="status">
+          <p>{t("verify:loading")}</p>
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card role="alert">
       <p style={{ marginBottom: "8px" }}>{t("verify:loadFailed")}</p>
@@ -54,6 +62,7 @@ function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }
     return { at, n: perDay.get(dayOf(at)) ?? 0 };
   });
   const most = Math.max(1, ...days.map((d) => d.n));
+  const empty = days.every((d) => d.n === 0);
   const week = days.slice(-7);
   const first = week.findIndex((d) => d.n > 0);
   const sum = week.reduce((total, d) => total + d.n, 0);
@@ -61,15 +70,23 @@ function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }
   return (
     <Card>
       <h2 style={{ fontSize: "18px", marginBottom: "10px" }}>{t(open === undefined ? "verify:myDaily" : "verify:dailyTitle")}</h2>
-      <ol className="sorot-days">
-        {days.map((d) => (
-          <li key={d.at.toISOString()} title={`${formatDate(d.at, locale)}: ${formatNumber(d.n, locale)}`}>
-            <span>{d.n > 0 ? formatNumber(d.n, locale) : ""}</span>
-            <span aria-hidden="true" style={{ height: `${(70 * d.n) / most}px` }} />
-            <small>{d.at.getDate()}</small>
-          </li>
-        ))}
-      </ol>
+      {empty ? (
+        <p className="sorot-muted">{t("verify:dailyEmpty")}</p>
+      ) : (
+        <ol className="sorot-days">
+          {days.map((d) => (
+            <li key={d.at.toISOString()} title={`${formatDate(d.at, locale)}: ${formatNumber(d.n, locale)}`}>
+              <span>{d.n > 0 ? formatNumber(d.n, locale) : ""}</span>
+              <span
+                aria-hidden="true"
+                data-empty={d.n === 0 ? "true" : undefined}
+                style={{ height: d.n > 0 ? `${(70 * d.n) / most}px` : "10px" }}
+              />
+              <small>{d.at.getDate()}</small>
+            </li>
+          ))}
+        </ol>
+      )}
       {open !== undefined && <p className="sorot-muted" style={{ marginTop: "8px" }}>
         {open === 0
           ? t("verify:paceDone")
@@ -142,7 +159,7 @@ function MyHome({ data }: { data: Summary }) {
   const mark = (m: { label: string; action: string } | null) => (m ? `${m.label}, ${t(m.action === "mask" ? "verify:myMasked" : "verify:myVisible")}` : t("verify:mapUnmarked"));
   return (
     <>
-      <Card style={{ background: "var(--sorot-active)" }}>
+      <Card className="sorot-on-label" style={{ background: "var(--sorot-active)" }}>
         <h2 style={{ fontSize: "28px" }}>
           {my.waiting > 0 ? t("verify:myBatchLeft", { count: num(my.waiting) }) : t(done === 0 ? "verify:batchFirst" : "verify:myBatchNew")}
         </h2>
@@ -301,7 +318,7 @@ function Dashboard({ data, team, onReload }: { data: Summary; team: NonNullable<
             {idle > 0 && <li>{t("verify:attentionIdle", { count: idle })}</li>}
             {data.decision + resets + idle === 0 && <li>{t("verify:attentionNone")}</li>}
           </ul>
-          <Button variant="ink" onClick={() => setRoute("work")}>
+          <Button variant="primary" onClick={() => setRoute("work")}>
             {t("verify:startWork")}
           </Button>
         </Card>

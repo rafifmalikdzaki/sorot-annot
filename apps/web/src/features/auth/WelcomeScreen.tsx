@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LanguageSwitch } from "../../app/Shell";
+import { AppearanceSwitch } from "../../ui/AppearanceSwitch";
 import { useAppStore } from "../../app/store";
 import { Button, Card } from "../../ui/primitives";
 import { LoginScreen } from "./LoginAndActivity";
@@ -25,7 +26,8 @@ export function WelcomeScreen() {
     <div className="sorot-welcome">
       <header>
         <span className="sorot-brand-mark">{t("common:appName")}</span>
-        <div style={{ width: "110px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", width: "150px" }}>
+          <AppearanceSwitch />
           <LanguageSwitch />
         </div>
       </header>

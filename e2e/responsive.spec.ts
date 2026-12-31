@@ -41,7 +41,7 @@ async function run() {
     await click("Next");
     await click("Next");
     await click("Create project");
-    for (const name of ["Home", "Data", "Label", "Review", "Results", "Settings", "Learn", "My account"]) {
+    for (const name of ["Home", "Data", "Label", "Review", "Results", "Setup", "Settings", "Learn", "My account"]) {
       await page.getByRole("complementary").getByRole("button", { name, exact: true }).click();
       await fits(page, `app-${name.replace(" ", "-").toLowerCase()}`);
     }

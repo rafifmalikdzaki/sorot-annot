@@ -21,6 +21,7 @@ import {
 import { createAuthClient, type Person, type WelcomeText, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
+import { applyTheme, readTheme, type Theme } from "../ui/theme";
 
 export type RouteKey =
   | "home"
@@ -28,6 +29,8 @@ export type RouteKey =
   | "work"
   | "review"
   | "results"
+  | "team"
+  | "setup"
   | "settings"
   | "learn"
   | "tour"
@@ -43,6 +46,7 @@ export interface AppState {
   emailSignIn: boolean;
   welcome: WelcomeText | null;
   locale: SupportedLocale;
+  theme: Theme;
   role: Role;
   actorId: string;
   actorName: string;
@@ -65,6 +69,7 @@ export interface AppState {
   ready: boolean;
 
   setLocale: (locale: SupportedLocale) => void;
+  setTheme: (theme: Theme) => void;
   setRole: (role: Role) => void;
   setActorName: (name: string) => void;
   setRoute: (route: RouteKey) => void;
@@ -180,6 +185,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     readStorage(LANG_KEY),
     typeof navigator !== "undefined" ? navigator.language : "id"
   ),
+  theme: readTheme(),
   role: "organizer",
   actorId: "local-user-1",
   actorName: "Anonim",
@@ -207,6 +213,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       document.documentElement.lang = locale;
     }
     set({ locale });
+  },
+
+  setTheme(theme) {
+    applyTheme(theme);
+    set({ theme });
   },
 
   setRole(role) {
@@ -255,23 +266,30 @@ export const useAppStore = create<AppState>((set, get) => ({
         authState: me,
         actorId: me.user.id,
         actorName: me.user.displayName ?? me.user.username ?? me.user.email ?? me.user.id,
-        role: me.user.role
+        role: me.user.role,
+        // Until the project is known the menu would be the wrong one, so keep the loading screen up.
+        ...(!me.session?.requiresTotp && get().projects.length === 0 ? { ready: false } : {})
       });
       if (!me.session?.requiresTotp) {
-        const { store } = get();
-        const workspaces = await store.listWorkspaces();
-        let ws = workspaces[0] ?? null;
-        if (!ws && (me.user.role === "admin" || me.user.role === "organizer")) {
-          ws = { id: createId(), name: "Sorot Server", createdAt: new Date().toISOString() };
-          await store.putWorkspace(ws);
+        try {
+          const { store } = get();
+          const workspaces = await store.listWorkspaces();
+          let ws = workspaces[0] ?? null;
+          if (!ws && (me.user.role === "admin" || me.user.role === "organizer")) {
+            ws = { id: createId(), name: "Sorot Server", createdAt: new Date().toISOString() };
+            await store.putWorkspace(ws);
+          }
+          const projects = await store.listProjects(ws?.id);
+          if (projects[0]) {
+            set({ projects });
+            await get().selectProject(projects[0].id);
+          }
+          if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
+          set({ workspace: ws, projects, route: startRoute(me.user.role, projects[0]), ready: true });
+        } catch {
+          // Never leave someone on the loading screen: say the server failed and offer another try.
+          set({ serverDown: true, ready: true });
         }
-        const projects = await store.listProjects(ws?.id);
-        if (projects[0]) {
-          set({ projects });
-          await get().selectProject(projects[0].id);
-        }
-        if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
-        set({ workspace: ws, projects, route: startRoute(me.user.role, projects[0]), ready: true });
         return;
       }
       set({ ready: true });

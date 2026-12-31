@@ -11,6 +11,7 @@ function PersonRow({ person }: { person: Person }) {
   const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const url = link?.url;
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const request = person.resetRequest;
 
   const createLink = async () => {
@@ -48,14 +49,19 @@ function PersonRow({ person }: { person: Person }) {
             </p>
           )}
         </div>
-        {person.mayReset && (
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <Button variant={request ? "primary" : "default"} onClick={() => void createLink()}>
-              {t("settings:resetPassword")}
-            </Button>
-            {request && <Button onClick={() => void dismiss()}>{t("settings:dismiss")}</Button>}
-          </div>
-        )}
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          {person.mayReset && (
+            <>
+              <Button variant={request ? "primary" : "default"} onClick={() => void createLink()}>
+                {t("settings:resetPassword")}
+              </Button>
+              {request && <Button onClick={() => void dismiss()}>{t("settings:dismiss")}</Button>}
+            </>
+          )}
+          {person.mayRemove && !confirmRemove && (
+            <Button onClick={() => setConfirmRemove(true)}>{t("settings:removePerson")}</Button>
+          )}
+        </div>
       </div>
       {url && (
         <div style={{ marginTop: "8px", fontSize: "13px" }}>
@@ -64,6 +70,27 @@ function PersonRow({ person }: { person: Person }) {
             {url}
           </code>
           <Button onClick={() => void copy()}>{t("settings:copyLink")}</Button>
+        </div>
+      )}
+      {confirmRemove && (
+        <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+          <p style={{ fontSize: "13px", fontWeight: 600 }}>{t("settings:removeConfirm", { name: person.name })}</p>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <Button
+              variant="ink"
+              onClick={async () => {
+                const res = await createAuthClient(apiBaseUrl).removePerson(activeProjectId!, person.id);
+                if (!res.ok) {
+                  setMessage(t("settings:removeFailed"));
+                  return;
+                }
+                await loadPeople();
+              }}
+            >
+              {t("settings:removePerson")}
+            </Button>
+            <Button onClick={() => setConfirmRemove(false)}>{t("common:cancel")}</Button>
+          </div>
         </div>
       )}
       {message && (
@@ -85,14 +112,14 @@ function PeopleList({ people }: { people: Person[] }) {
   );
 }
 
-/** Who is on the project, with a one-time reset link for anyone who forgot their password. */
+/** Who is on the project, with a reset link and a way to remove someone who should leave. */
 export function PeoplePanel() {
   const { t } = useTranslation();
   const people = useAppStore((s) => s.people);
   return (
     <Card>
       <h2 style={{ fontSize: "17px", marginBottom: "4px" }}>{t("settings:people")}</h2>
-      <p style={{ fontSize: "13px", marginBottom: "8px" }}>{t("settings:resetHint")}</p>
+      <p style={{ fontSize: "13px", marginBottom: "8px" }}>{t("settings:peopleHint")}</p>
       {people.length === 0 && <p>{t("settings:peopleEmpty")}</p>}
       <PeopleList people={people} />
     </Card>

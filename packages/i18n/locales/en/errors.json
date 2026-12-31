@@ -4,7 +4,7 @@
   "invalidCredentials": "Account or password did not match.",
   "revisionConflict": "This item changed in another tab or device. Reload the latest version.",
   "selfReview": "Reviewers cannot decide an item they annotated themselves.",
-  "passwordShort": "Password must be at least 8 characters.",
+  "passwordShort": "Password must be at least 15 characters.",
   "passwordBreached": "This password appeared in a breach. Choose a different phrase.",
   "passwordContainsName": "Password cannot include your username or Sorot.",
   "brokenQuote": "Span quote does not match the text. Review manually without shifting offsets.",

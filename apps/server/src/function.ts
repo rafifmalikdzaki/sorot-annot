@@ -15,9 +15,9 @@ export interface FunctionContext {
  */
 export function createFunctionHandler(env: Record<string, string | undefined> = process.env) {
   let cachedApp: Promise<ReturnType<typeof createSorotApp>> | null = null;
-  let currentWaitUntil: ((p: Promise<unknown>) => void) | undefined;
+  const pending = new Set<Promise<unknown>>();
 
-  return async function handle(req: Request, ctx?: FunctionContext): Promise<Response> {
+  return async function handle(req: Request, _ctx?: FunctionContext): Promise<Response> {
     const missing: string[] = [];
     if (!env.SOROT_URL) missing.push("SOROT_URL");
     if (!env.SOROT_SECRET) missing.push("SOROT_SECRET");
@@ -43,8 +43,6 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
         { status: 503, headers: { "content-type": "application/json" } }
       );
     }
-
-    currentWaitUntil = ctx?.waitUntil;
 
     const boot = async () => {
       const db = openPostgresDb(env.DATABASE_URL!, postgresOptionsFromEnv(env, { max: 1, ssl: true }));
@@ -86,7 +84,8 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
           adminSecondStep: env.SOROT_ADMIN_2FA !== "off"
         },
         waitUntil: (p) => {
-          if (currentWaitUntil) currentWaitUntil(p);
+          pending.add(p);
+          void p.finally(() => pending.delete(p));
         }
       });
     };
@@ -96,6 +95,9 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
       cachedApp = null;
       throw err;
     });
-    return (await cachedApp).fetch(req);
+    const response = await (await cachedApp).fetch(req);
+    // Keep the invocation alive until background writes finish, even when the host never passed waitUntil.
+    if (pending.size > 0) await Promise.allSettled([...pending]);
+    return response;
   };
 }

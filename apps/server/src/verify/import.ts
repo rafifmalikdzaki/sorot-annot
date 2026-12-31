@@ -176,11 +176,12 @@ export async function importPii(
         inAgreementSet: r.slots > 1,
         createdAt: now
       };
-      params.push(item.id, projectId, r.recordId, start + i, r.slots, JSON.stringify(item));
+      const search = `${r.recordId} ${typeof r.content.text === "string" ? r.content.text : ""}`.toLowerCase();
+      params.push(item.id, projectId, r.recordId, start + i, r.slots, r.split, search, JSON.stringify(item));
     });
     const res = await db.run(
-      `INSERT INTO items (id, project_id, external_id, position, slots, data_json)
-       VALUES ${batch.map(() => "(?, ?, ?, ?, ?, ?)").join(", ")}
+      `INSERT INTO items (id, project_id, external_id, position, slots, split, search_text, data_json)
+       VALUES ${batch.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}
        ON CONFLICT (project_id, external_id) DO NOTHING`,
       params
     );

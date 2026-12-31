@@ -83,6 +83,15 @@ function parseSessionCookie(cookieHeader: string | undefined): string | null {
   return null;
 }
 
+/** Prefer the address the host itself wrote, so a caller cannot pick their own rate-limit bucket. */
+function clientIp(c: Context): string {
+  for (const name of ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]) {
+    const value = c.req.header(name)?.split(",")[0]?.trim();
+    if (value) return value;
+  }
+  return "127.0.0.1";
+}
+
 function cookieHeaderFor(token: string, publicUrl: string, clear = false): string {
   const secure = publicUrl.startsWith("https://") ? "; Secure" : "";
   if (clear) {
@@ -138,6 +147,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
     if (method !== "GET" && method !== "HEAD") {
       if (origin && !originAllowed) {
+        return c.json({ error: "invalid_origin" }, 403);
+      }
+      // Cross-site form posts can omit Origin, including unauthenticated sign-in.
+      if (c.req.header("sec-fetch-site") === "cross-site") {
         return c.json({ error: "invalid_origin" }, 403);
       }
     }
@@ -228,7 +241,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (options.requireRecentAuth && !auth.hasRecentAuth(authRes.session, 10)) {
       return { ok: false, response: c.json({ error: "recent_auth_required" }, 403) };
     }
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    const ip = clientIp(c);
     const check = await need(db, hmacKey, authRes.actor, action, resource, {
       sessionId: authRes.session.id,
       ip
@@ -344,12 +357,13 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   app.post("/api/auth/request-link", async (c) => {
     const body = (await c.req.json()) as { email?: string; deviceLabel?: string };
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    const ip = clientIp(c);
     // Answered before the lookup finishes, so neither timing nor mail errors reveal who has an account.
     const sending = auth
       .requestEmailChallenge(body.email ?? "", body.deviceLabel ?? "Browser", ip)
       .catch((err: unknown) => console.error("Sign-in email failed:", err));
     if (opts.waitUntil) opts.waitUntil(sending);
+    else await sending;
     const logPromise = recordActivity(
       db,
       {
@@ -371,13 +385,14 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   app.post("/api/auth/request-reset", async (c) => {
     const body = (await c.req.json()) as { email?: string };
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    const ip = clientIp(c);
     if (!(await auth.allowTry("resetreq", ip))) return c.json({ error: "too_many_requests" }, 429);
-    // Answered before the lookup finishes, so the reply never reveals who has an account.
-    const saving = auth
-      .requestPasswordReset(String(body.email ?? ""))
-      .catch((err: unknown) => console.error("Password reset request failed:", err));
-    if (opts.waitUntil) opts.waitUntil(saving);
+    // Same answer whether or not the email exists. The write must finish before a serverless instance freezes.
+    try {
+      await auth.requestPasswordReset(String(body.email ?? ""));
+    } catch (err) {
+      console.error("Password reset request failed:", err);
+    }
     return c.json({ ok: true });
   });
 
@@ -436,7 +451,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   type SignIn = { username?: string; password?: string; deviceLabel?: string };
 
   async function passwordSignIn(c: Context, body: SignIn): Promise<Response> {
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0] ?? "127.0.0.1";
+    const ip = clientIp(c);
+    if (!(await auth.allowTry("login", ip, 30))) return c.json({ error: "too_many_requests" }, 429);
     const res = await auth.signInWithPassword(
       body.username ?? "",
       body.password ?? "",
@@ -641,6 +657,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
           email: p.username,
           role: p.role,
           mayReset: allowed,
+          mayRemove: allowed,
           resetRequest: allowed ? (requests.get(p.id) ?? null) : null
         };
       })
@@ -671,6 +688,50 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!r.ok) return r.response;
     await auth.dismissResetRequest(r.target.id);
     await accountEvent(r.user, "password.reset_request_dismissed", true, r.sessionId, r.target.id);
+    return c.json({ ok: true });
+  });
+
+  /** Same rule as a password reset: an organizer may remove reviewers, an admin may remove anyone except themselves. */
+  app.delete("/api/projects/:id/people/:uid", async (c) => {
+    const r = await resetTarget(c);
+    if (!r.ok) return r.response;
+    const projectId = c.req.param("id");
+    const { target } = r;
+    const outcome = await db.tx(function* (q) {
+      if (target.role === "admin") {
+        const admins = (yield q.get<{ c: number }>("SELECT COUNT(*) as c FROM users WHERE role = 'admin' AND active = 1")) as { c: number };
+        if (Number(admins.c) <= 1) return "last_admin" as const;
+      }
+      const members = (yield q.all("SELECT id, project_id, data_json FROM members WHERE project_id IS NOT NULL")) as Array<{
+        id: string;
+        project_id: string;
+        data_json: string;
+      }>;
+      const mine = members.filter((m) => (JSON.parse(m.data_json) as { userId?: string }).userId === target.id);
+      const here = mine.filter((m) => m.project_id === projectId);
+      if (here.length === 0) return "not_found" as const;
+      // Detached, not deleted: the row holds the name shown on this person's past checks.
+      for (const row of here) yield q.run("UPDATE members SET project_id = NULL WHERE id = ?", [row.id]);
+      yield q.run(
+        `DELETE FROM assignments WHERE project_id = ? AND annotator_id = ? AND NOT EXISTS (
+           SELECT 1 FROM annotation_revisions rev WHERE rev.item_id = assignments.item_id
+             AND rev.actor_id = assignments.annotator_id AND rev.submitted = 1
+             AND rev.created_at > COALESCE((SELECT MAX(d.created_at) FROM decisions d
+               WHERE d.item_id = assignments.item_id AND d.action = 'request_revision'), ''))`,
+        [projectId, target.id]
+      );
+      if (mine.length === here.length) {
+        // The suffix frees the email, so the same person can be invited again.
+        const off = (name: string | null) => (name === null ? null : `${name}#off#${target.id}`);
+        yield q.run("UPDATE users SET active = 0, username = ?, email = ? WHERE id = ?", [off(target.username), off(target.email), target.id]);
+        yield q.run("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", [new Date().toISOString(), target.id]);
+        yield q.run("DELETE FROM auth_meta WHERE key = ?", [`resetreq:${target.id}`]);
+      }
+      return "removed" as const;
+    });
+    if (outcome === "last_admin") return c.json({ error: outcome }, 409);
+    if (outcome === "not_found") return c.json({ error: outcome }, 404);
+    await accountEvent(r.user, "user.removed", true, r.sessionId, r.target.id);
     return c.json({ ok: true });
   });
 
@@ -818,6 +879,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   app.post("/api/invitations/accept", async (c) => {
+    const ip = clientIp(c);
+    if (!(await auth.allowTry("invite", ip, 20))) return c.json({ error: "too_many_requests" }, 429);
     const body = (await c.req.json()) as {
       token?: string;
       username?: string;
@@ -1195,10 +1258,16 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (res.changes !== 1) throw new WrongProjectError();
   }
 
-  async function saveInProject(c: Context, table: string, rows: ProjectRow[], extra?: Record<string, SqlParam>) {
+  async function saveInProject(
+    c: Context,
+    table: string,
+    rows: ProjectRow[],
+    extra?: Record<string, SqlParam>,
+    extraFor?: (row: ProjectRow) => Record<string, SqlParam>
+  ) {
     try {
       await db.tx(function* (q) {
-        for (const row of rows) yield* upsertInProject(q, table, row, extra);
+        for (const row of rows) yield* upsertInProject(q, table, row, extraFor ? extraFor(row) : extra);
       });
       return c.json({ ok: true });
     } catch (err) {
@@ -1368,7 +1437,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const rows = await db.all<{ data_json: string }>("SELECT data_json FROM members WHERE project_id = ?", [
       projectId
     ]);
-    return c.json(rows.map((r) => JSON.parse(r.data_json)));
+    const members = rows.map((r) => JSON.parse(r.data_json) as { email?: string | null });
+    const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
+    return c.json(manager ? members : members.map((m) => ({ ...m, email: null })));
   });
 
   app.put("/api/store/label-sets/:id", async (c) => {
@@ -1443,7 +1514,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const guard = await enforceNeed(c, "item.upload", { kind: "project", projectId });
       if (!guard.ok) return guard.response;
     }
-    return saveInProject(c, "items", rows);
+    return saveInProject(
+      c,
+      "items",
+      rows,
+      undefined,
+      (row) => {
+        const item = row as ProjectRow & { externalId?: string | null; content?: { text?: unknown } };
+        const text = typeof item.content?.text === "string" ? item.content.text : "";
+        return { search_text: `${item.externalId ?? ""} ${text}`.toLowerCase() };
+      }
+    );
   });
 
   app.get("/api/store/items/:id", async (c) => {
@@ -1457,6 +1538,18 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     if (!authRes.bypassed && authRes.user.role !== "admin" && !authRes.actor.projectIds.includes(r.project_id)) {
       return c.json({ error: "not_found" }, 404);
     }
+    if (
+      !authRes.bypassed &&
+      (await isVerification(r.project_id)) &&
+      authRes.user.role !== "admin" &&
+      authRes.user.role !== "organizer"
+    ) {
+      const assigned = await db.get<{ id: string }>(
+        "SELECT id FROM assignments WHERE item_id = ? AND annotator_id = ?",
+        [c.req.param("id"), authRes.user.id]
+      );
+      if (!assigned) return c.json({ error: "not_found" }, 404);
+    }
     return c.json(JSON.parse(r.data_json));
   });
 
@@ -1464,9 +1557,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    const rows = await db.all<{ data_json: string }>("SELECT data_json FROM items WHERE project_id = ?", [
-      projectId
-    ]);
+    const verifying = await isVerification(projectId);
+    const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
+    const rows =
+      verifying && !manager
+        ? await db.all<{ data_json: string }>(
+            `SELECT i.data_json FROM items i
+             JOIN assignments a ON a.item_id = i.id AND a.annotator_id = ?
+             WHERE i.project_id = ?`,
+            [guard.actor!.id, projectId]
+          )
+        : await db.all<{ data_json: string }>("SELECT data_json FROM items WHERE project_id = ?", [projectId]);
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
   });
 
@@ -1481,10 +1582,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const projectId = c.req.param("id");
     const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
-    const rows = await db.all<{ data_json: string }>(
-      "SELECT data_json FROM assignments WHERE project_id = ?",
-      [projectId]
-    );
+    const verifying = await isVerification(projectId);
+    const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
+    const rows =
+      verifying && !manager
+        ? await db.all<{ data_json: string }>(
+            "SELECT data_json FROM assignments WHERE project_id = ? AND annotator_id = ?",
+            [projectId, guard.actor!.id]
+          )
+        : await db.all<{ data_json: string }>("SELECT data_json FROM assignments WHERE project_id = ?", [projectId]);
     return c.json(rows.map((r) => JSON.parse(r.data_json)));
   });
 
@@ -1781,7 +1887,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   app.get("/api/store/projects/:id/recipes", async (c) => {
     const projectId = c.req.param("id");
-    const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
+    const verifying = await isVerification(projectId);
+    const guard = await enforceNeed(c, verifying ? "schema.manage" : "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
     const rows = await db.all<{ data_json: string }>(
       "SELECT data_json FROM import_recipes WHERE project_id = ? ORDER BY version ASC",
@@ -1804,7 +1911,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
 
   app.get("/api/store/projects/:id/quarantine", async (c) => {
     const projectId = c.req.param("id");
-    const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId });
+    const verifying = await isVerification(projectId);
+    const guard = await enforceNeed(c, verifying ? "item.upload" : "annotation.read_own", { kind: "project", projectId });
     if (!guard.ok) return guard.response;
     const rows = await db.all<{ data_json: string }>(
       "SELECT data_json FROM quarantine_rows WHERE project_id = ?",
@@ -1836,16 +1944,20 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       // Guard against path traversal outside staticRoot
       if (candidate.startsWith(staticRoot + sep) && existsSync(candidate) && statSync(candidate).isFile()) {
         const mime = MIME_BY_EXT[extname(candidate).toLowerCase()] ?? "application/octet-stream";
+        const hashed = rel.startsWith("assets/");
         return new Response(readFileSync(candidate), {
           status: 200,
-          headers: { "content-type": mime }
+          headers: {
+            "content-type": mime,
+            "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache"
+          }
         });
       }
       const fallback = join(staticRoot, "index.html");
       if (existsSync(fallback)) {
         return new Response(readFileSync(fallback), {
           status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" }
+          headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }
         });
       }
       return c.json({ error: "not_found" }, 404);

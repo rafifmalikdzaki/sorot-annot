@@ -66,9 +66,9 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
   });
 
   it("validates password policy (15-128 chars, emoji ok, breached & username rejected)", () => {
-    expect(validatePasswordPolicy("7 chars", "rani").code).toBe("passwordShort");
-    expect(validatePasswordPolicy("8 chars!", "rani").ok).toBe(true);
-    expect(validatePasswordPolicy("Password123", "rani").code).toBe("passwordBreached");
+    expect(validatePasswordPolicy("fourteen chars", "rani").code).toBe("passwordShort");
+    expect(validatePasswordPolicy("fifteen chars!!", "rani").ok).toBe(true);
+    expect(validatePasswordPolicy("password1234567", "rani").code).toBe("passwordBreached");
     expect(validatePasswordPolicy("123456789012345", "rani").code).toBe("passwordBreached");
     expect(validatePasswordPolicy("my-sorot-passphrase-123", "rani").code).toBe("passwordContainsName");
     expect(validatePasswordPolicy("kopi malang pagi 🌅 enak sekali", "rani").ok).toBe(true);

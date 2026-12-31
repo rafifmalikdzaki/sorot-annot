@@ -212,8 +212,19 @@ export interface Person {
   email: string | null;
   role: "admin" | "organizer" | "annotator" | "reviewer";
   mayReset: boolean;
+  mayRemove: boolean;
   /** Set only for people this viewer may reset. */
   resetRequest: { at: string; linkCreated: boolean } | null;
+}
+
+export interface InvitationRow {
+  id: string;
+  email: string | null;
+  role: "admin" | "organizer" | "annotator" | "reviewer";
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
 }
 
 export interface AuthMeResponse {
@@ -318,6 +329,11 @@ export function createAuthClient(
         `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-link`,
         { method: "POST" }
       ),
+    removePerson: (projectId: string, userId: string) =>
+      call<{ ok?: boolean; error?: string }>(
+        `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}`,
+        { method: "DELETE" }
+      ),
     logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
     setupTotp: () => call<{ secretHex: string; recoveryCodes: string[] }>("/api/auth/totp/setup", { method: "POST" }),
     verifyTotp: (code: string) =>
@@ -341,6 +357,13 @@ export function createAuthClient(
         method: "POST",
         body: JSON.stringify(body)
       }),
+    listInvitations: (projectId: string) =>
+      call<{ invitations: InvitationRow[] }>(`/api/invitations?projectId=${encodeURIComponent(projectId)}`),
+    revokeInvitation: (projectId: string, id: string) =>
+      call<{ ok?: boolean; error?: string }>(
+        `/api/invitations/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId)}`,
+        { method: "DELETE" }
+      ),
     acceptInvitation: (body: {
       token: string;
       username: string;

@@ -149,8 +149,7 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
 
 
   const invite = async (username: string, role = "reviewer") => {
-    await nav(admin, "Settings");
-    await admin.getByRole("button", { name: "Team & Invites" }).click();
+    await nav(admin, "Team");
     await admin.getByTestId("invite-role").selectOption(role);
     await admin.getByRole("button", { name: "Create 7-day invite link" }).click();
     const url = (await admin.getByTestId("invite-url").textContent())!.trim();

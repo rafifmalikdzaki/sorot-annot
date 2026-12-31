@@ -2,6 +2,7 @@
   "title": "Periksa kalimat",
   "left": "Sisa {count} baris",
   "loading": "Memuat…",
+  "dailyEmpty": "Belum ada baris yang dicek dalam dua minggu terakhir.",
   "empty": "Tidak ada baris yang menunggu kamu sekarang.",
   "loadFailed": "Gagal memuat data.",
   "retry": "Coba lagi",

@@ -7,6 +7,7 @@ import { computeTotpCode } from "../src/auth/service.js";
 import { createDiskFileStore } from "../src/files/disk.js";
 import { validateWebhookUrl } from "../src/webhooks.js";
 import { importPii } from "../src/verify/import.js";
+import { memberNames } from "../src/members.js";
 import { readWelcome } from "../src/welcome.js";
 import { runMigrations } from "../src/db/migrations.js";
 import { TEST_DIALECTS, createTestServer, type TestUser } from "./helpers.js";
@@ -68,6 +69,22 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     expect((await rina.call("GET", `/api/verify/${other}/summary`)).status).toBe(404);
   });
 
+  it("does not let a reviewer download unassigned verification rows through the store API", async () => {
+    const rina = await srv.member(pid, "reviewer", "rina");
+    const dumped = await rina.call("GET", `/api/store/projects/${pid}/items`);
+    expect(dumped.status).toBe(200);
+    expect(dumped.body).toEqual([]);
+    const itemId = (await srv.db.get<{ id: string }>("SELECT id FROM items WHERE project_id = ?", [pid]))!.id;
+    expect((await rina.call("GET", `/api/store/items/${itemId}`)).status).toBe(404);
+    expect((await rina.call("GET", `/api/store/projects/${pid}/assignments`)).body).toEqual([]);
+    expect((await rina.call("GET", `/api/store/projects/${pid}/quarantine`)).status).toBe(403);
+    expect((await rina.call("GET", `/api/store/projects/${pid}/recipes`)).status).toBe(403);
+    expect((await admin.call("GET", `/api/store/projects/${pid}/items`)).body).toHaveLength(1);
+    expect((await admin.call("GET", `/api/store/projects/${pid}/recipes`)).status).toBe(200);
+    const members = (await rina.call("GET", `/api/store/projects/${pid}/members`)).body as Array<{ email: string | null }>;
+    expect(members.every((m) => m.email == null)).toBe(true);
+  });
+
   it("treats injected SQL as plain text", async () => {
     const before = await srv.db.all("SELECT * FROM users");
     for (const text of INJECTIONS) {
@@ -78,6 +95,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
       expect((await post("/api/auth/login", { username: text, password: text })).status).toBe(401);
       expect((await post("/api/invitations/accept", { token: text, username: "eve", password: PASSWORD })).status).toBe(400);
     }
+    expect((await admin.call("GET", `/api/verify/${pid}/items?q=sari`)).body.items).toHaveLength(1);
     for (const after of ["1; DROP TABLE items", "NaN", "1e99"]) {
       expect((await admin.call("GET", `/api/verify/${pid}/items?after=${encodeURIComponent(after)}`)).body.items).toHaveLength(1);
     }
@@ -169,7 +187,7 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
 
     // Using the link closes the request.
     const url = (await lead.call("POST", `/api/projects/${pid}/people/${rina.id}/reset-link`)).body.url as string;
-    await post("/api/auth/reset-password", { token: decodeURIComponent(url.split("#token=")[1]!), password: "sambal matah" });
+    await post("/api/auth/reset-password", { token: decodeURIComponent(url.split("#token=")[1]!), password: "sambal matah enak" });
     expect(await waiting(lead)).toEqual([]);
 
     let last = 200;
@@ -185,15 +203,15 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
       const res = await post("/api/invitations/accept", { token, username, password, displayName: "Budi" });
       return { status: res.status, error: ((await res.json()) as { error?: string }).error, cookie: res.headers.get("set-cookie") };
     };
-    expect((await join("rina@uji.test", "teh-t4wr!")).error).toBe("username_taken");
+    expect((await join("rina@uji.test", "teh tawar hangat pagi")).error).toBe("username_taken");
     expect((await join("budi@uji.test", "pendek")).error).toBe("passwordShort");
-    expect((await join("budi@uji.test", "teh-t4wr!")).status).toBe(200);
-    const again = await join("budi@uji.test", "teh-t4wr!");
+    expect((await join("budi@uji.test", "teh tawar hangat pagi")).status).toBe(200);
+    const again = await join("budi@uji.test", "teh tawar hangat pagi");
     expect([again.status, !!again.cookie]).toEqual([200, true]);
     // A used link opens nothing by itself.
-    const stolen = await join("budi@uji.test", "bukan-ini-1");
+    const stolen = await join("budi@uji.test", "bukan kata sandi ini");
     expect([stolen.error, stolen.cookie]).toEqual(["already_used", null]);
-    expect((await join("lain@uji.test", "teh-t4wr!")).error).toBe("already_used");
+    expect((await join("lain@uji.test", "teh tawar hangat pagi")).error).toBe("already_used");
   });
 
   it("changes your own password only with the current one", async () => {
@@ -233,6 +251,24 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
 
   it("refuses other sites, broken or huge requests, and leaks no internals", async () => {
     expect((await post("/api/auth/login", {}, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await post("/api/auth/login", {}, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    let limited = 0;
+    for (let i = 0; i < 31; i += 1) {
+      limited = (await post("/api/auth/login", { username: "nobody", password: "wrong-password-xx" }, { "x-vercel-forwarded-for": "203.0.113.9" })).status;
+    }
+    expect(limited).toBe(429);
+    const signedIn = await post("/api/auth/login", { username: "labadmin", password: PASSWORD });
+    const cookie = signedIn.headers.get("set-cookie")?.split(";")[0];
+    expect(cookie).toBeTruthy();
+    expect(
+      (
+        await srv.app.request("/api/auth/logout", {
+          method: "POST",
+          headers: { cookie: cookie!, "content-type": "application/json", "sec-fetch-site": "cross-site" },
+          body: "{}"
+        })
+      ).status
+    ).toBe(403);
     const broken = await post("/api/auth/login", "{nope");
     expect([broken.status, await broken.json()]).toEqual([400, { error: "invalid_request" }]);
     expect((await post("/api/auth/login", { username: "x".repeat(2_000_000) })).status).toBe(413);
@@ -241,6 +277,28 @@ describe.each(TEST_DIALECTS)("Attacks (%s)", (dialect) => {
     expect(res.headers.get("content-security-policy")).toContain("base-uri 'none'");
     const login = await post("/api/auth/login", { username: "labadmin", password: PASSWORD });
     expect(login.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Lax/);
+  });
+
+  it("lets an organizer remove a reviewer, and ends that person's access", async () => {
+    const lead = await srv.member(pid, "organizer", "ketua@uji.test");
+    const rina = await srv.member(pid, "reviewer", "rina@uji.test");
+    const other = await srv.member(pid, "organizer", "kedua@uji.test");
+    const remove = (by: TestUser, id: string) => by.call("DELETE", `/api/projects/${pid}/people/${id}`);
+    expect((await remove(rina, lead.id)).status).toBe(403);
+    expect((await remove(lead, lead.id)).status).toBe(403);
+    expect((await remove(lead, other.id)).status).toBe(403);
+    expect((await remove(lead, admin.id)).status).toBe(404);
+    expect((await remove(lead, rina.id)).status).toBe(200);
+    expect((await rina.call("GET", `/api/verify/${pid}/summary`)).status).toBe(401);
+    const login = await post("/api/auth/login", { username: "rina@uji.test", password: "kopi tubruk malang pagi 2026" });
+    expect(login.status).toBe(401);
+    const people = (await lead.call("GET", `/api/projects/${pid}/people`)).body.people as { email: string }[];
+    expect(people.map((p) => p.email)).not.toContain("rina@uji.test");
+    // Their name stays on past checks.
+    expect((await memberNames(srv.db)).get(rina.id)).toBe("rina@uji.test");
+    expect((await remove(lead, rina.id)).status).toBe(404);
+    const again = await srv.member(pid, "reviewer", "rina@uji.test");
+    expect((await again.call("GET", `/api/verify/${pid}/me`)).status).toBe(200);
   });
 });
 

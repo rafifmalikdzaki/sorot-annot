@@ -142,7 +142,7 @@ pnpm sorot import-pii train.parquet test.parquet \
 - If a sentence is wrong, the reviewer can propose a corrected one. The original text never changes; an approved proposal is exported as `verification.suggested_text`.
 - Reviewers work in batches of 20 rows and ask for the next batch when they are ready.
 - Signed-out visitors see only the welcome and sign-in screen. Organizers start on the dashboard, reviewers on their batch.
-- Forgotten password: the person sends a request from the sign-in page, and it appears on the dashboard of everyone allowed to reset them (organizers for reviewers, admins for organizers). They create a one-time link there or in Settings > Team & Invites, and the person chooses the new password. With `SMTP_URL` and `MAIL_FROM` set, people can also sign in with an 8-digit code by email.
+- Forgotten password: the person sends a request from the sign-in page, and it appears on the dashboard of everyone allowed to reset them (organizers for reviewers, admins for organizers). They create a one-time link there or on Team, and the person chooses the new password. With `SMTP_URL` and `MAIL_FROM` set, people can also sign in with an 8-digit code by email.
 - Reviewers can add a label the dataset lacks; everyone in the project can then use it.
 - Rows accepted unchanged are done. Any change, complaint or disagreement needs a decision from someone who did not check that row.
 - **Results** shows agreement once 20 rows have two answers, and exports JSONL with corrected marks, masked text and comments. Reviewer names become `R1`, `R2`.
@@ -172,7 +172,7 @@ In **Browser-Only** mode, roles are local UI labels (explicitly noted on the Acc
 
 | Role | Onboarding | Login Methods | 2FA (TOTP) | Session (Idle / Max) | Access |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`admin`** | CLI / 1-hour setup link | Password (8–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes, unless `SOROT_ADMIN_2FA=off` | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
+| **`admin`** | CLI / 1-hour setup link | Password (15–128 chars) or Magic Link + 8-digit OTP | **Mandatory (`aal = 2`)** + 10 recovery codes, unless `SOROT_ADMIN_2FA=off` | `30m` / `12h` | Full workspace, users, agent tokens, audit log |
 | **`organizer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Recommended | `12h` / `7d` | Own projects, data, labels, invites, webhooks, exports |
 | **`reviewer`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Anonymized review (`A1`/`A2`), no self-review, no raw export |
 | **`annotator`** | 7-day project invite | Password or Magic Link + 8-digit OTP | Optional | `24h` / `30d` | Own items only, server-enforced blind mode, hidden test Qs |
@@ -241,6 +241,7 @@ node --experimental-strip-types e2e/server-auth.spec.ts # Live sorot start + Adm
 node --experimental-strip-types e2e/verify.spec.ts     # 2 reviewers + admin verify a PII dataset
 node --experimental-strip-types e2e/account.spec.ts # Password reset and email codes
 node --experimental-strip-types e2e/verify-features.spec.ts # Every verification control, 320-1920px
+node --experimental-strip-types e2e/dark.spec.ts # Text contrast of every screen in dark mode
 node --experimental-strip-types e2e/responsive.spec.ts # Site and browser-only app, 320-1920px
 node --experimental-strip-types e2e/workbench.spec.ts  # Drafts, undo and submissions
 SOROT_TEST_DATABASE_URL=postgres://… pnpm test         # Also run the server suites on Postgres

@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { Role } from "@sorot/core";
+import { createAuthClient, type InvitationRow } from "@sorot/store-server";
+import { useAppStore, useIsVerifyProject } from "../../app/store";
+import { Badge, Button, Card } from "../../ui/primitives";
+import { PeoplePanel } from "./PeoplePanel";
+
+const INVITE_ROLES: readonly Role[] = ["annotator", "reviewer", "organizer"];
+
+function openInvite(invite: InvitationRow) {
+  return !invite.acceptedAt && !invite.revokedAt && invite.expiresAt > new Date().toISOString();
+}
+
+/** Who can sign in, who has been invited, and how to add or remove them. */
+export function TeamScreen() {
+  const { t } = useTranslation();
+  const { apiBaseUrl, activeProjectId } = useAppStore();
+  const isVerify = useIsVerifyProject();
+  const client = createAuthClient(apiBaseUrl);
+  const [inviteRole, setInviteRole] = useState<Role>(isVerify ? "reviewer" : "annotator");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState<string | null>(null);
+  const [serverMsg, setServerMsg] = useState<string | null>(null);
+  const [invites, setInvites] = useState<InvitationRow[]>([]);
+
+  const loadInvites = async () => {
+    if (!activeProjectId) return;
+    const res = await client.listInvitations(activeProjectId);
+    if (res.ok) setInvites(res.data.invitations.filter(openInvite));
+  };
+
+  useEffect(() => {
+    void loadInvites();
+  }, [activeProjectId]);
+
+  if (!activeProjectId) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        <h1 style={{ fontSize: "26px" }}>{t("settings:teamTitle")}</h1>
+        <p>{t("settings:teamNoProject")}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <h1 style={{ fontSize: "26px" }}>{t("settings:teamTitle")}</h1>
+      <p style={{ fontSize: "15px", maxWidth: "62ch" }}>{t("settings:teamLead")}</p>
+      <PeoplePanel />
+      <Card>
+        <h2 style={{ fontSize: "17px", marginBottom: "4px" }}>{t("settings:addPerson")}</h2>
+        <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("settings:addPersonHint")}</p>
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "460px" }}>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("settings:inviteRole")}
+            <select
+              className="sorot-input"
+              data-testid="invite-role"
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value as Role)}
+            >
+              {INVITE_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {t(`common:roles.${r}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ fontSize: "13px", fontWeight: 600 }}>
+            {t("settings:inviteEmail")}
+            <input type="email" className="sorot-input" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
+          </label>
+          <Button
+            variant="primary"
+            onClick={async () => {
+              setServerMsg(null);
+              const res = await client.createInvitation({
+                projectId: activeProjectId,
+                role: inviteRole,
+                email: inviteEmail.trim() || null
+              });
+              if (res.ok && res.data.inviteUrl) {
+                setCreatedInviteUrl(res.data.inviteUrl);
+                await loadInvites();
+              } else {
+                setServerMsg(res.data.error ?? "error");
+              }
+            }}
+          >
+            {t("settings:createInvite")}
+          </Button>
+          {createdInviteUrl && (
+            <div style={{ fontSize: "12px", background: "var(--sorot-paper)", padding: "8px", borderRadius: "8px" }}>
+              <div>{t("settings:copyOnceNotice")}</div>
+              <code data-testid="invite-url" style={{ wordBreak: "break-all" }}>
+                {createdInviteUrl}
+              </code>
+            </div>
+          )}
+          {serverMsg && <Badge bg="var(--sorot-unsure)">{serverMsg}</Badge>}
+        </div>
+      </Card>
+      <Card>
+        <h2 style={{ fontSize: "17px", marginBottom: "8px" }}>{t("settings:openInvites")}</h2>
+        {invites.length === 0 && <p>{t("settings:openInvitesEmpty")}</p>}
+        <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          {invites.map((invite) => (
+            <li
+              key={invite.id}
+              style={{
+                padding: "10px 0",
+                borderTop: "1px solid var(--sorot-border)",
+                display: "flex",
+                justifyContent: "space-between",
+                gap: "10px",
+                flexWrap: "wrap",
+                alignItems: "center"
+              }}
+            >
+              <div>
+                <strong>{invite.email || t("settings:inviteAnyone")}</strong>
+                <p style={{ fontSize: "13px" }}>
+                  {t(`common:roles.${invite.role}`)} · {t("settings:inviteUntil", { time: new Date(invite.expiresAt).toLocaleString() })}
+                </p>
+              </div>
+              <Button
+                onClick={async () => {
+                  await client.revokeInvitation(activeProjectId, invite.id);
+                  await loadInvites();
+                }}
+              >
+                {t("settings:revokeInvite")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}

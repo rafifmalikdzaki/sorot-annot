@@ -2,19 +2,20 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Role } from "@sorot/core";
 import { useAppStore, useIsVerifyProject, type RouteKey } from "./store";
+import { AppearanceSwitch } from "../ui/AppearanceSwitch";
 
 const NAV_BY_ROLE: Record<Role, RouteKey[]> = {
   annotator: ["home", "work"],
   reviewer: ["home", "review", "results"],
-  organizer: ["home", "data", "work", "review", "results", "settings"],
-  admin: ["home", "data", "work", "review", "results", "settings"]
+  organizer: ["home", "data", "work", "review", "results", "team", "setup", "settings"],
+  admin: ["home", "data", "work", "review", "results", "team", "setup", "settings"]
 };
 
 const VERIFY_NAV_BY_ROLE: Record<Role, RouteKey[]> = {
   annotator: ["home", "work"],
   reviewer: ["home", "work", "review", "results"],
-  organizer: ["home", "data", "work", "review", "results", "settings"],
-  admin: ["home", "data", "work", "review", "results", "settings"]
+  organizer: ["home", "data", "work", "review", "results", "team", "setup", "settings"],
+  admin: ["home", "data", "work", "review", "results", "team", "setup", "settings"]
 };
 
 const ROUTE_LABEL_KEY: Record<RouteKey, string> = {
@@ -23,6 +24,8 @@ const ROUTE_LABEL_KEY: Record<RouteKey, string> = {
   work: "nav:label",
   review: "nav:review",
   results: "nav:results",
+  team: "nav:team",
+  setup: "nav:setup",
   settings: "nav:settings",
   learn: "nav:learn",
   tour: "learn:tourTitle",
@@ -50,6 +53,7 @@ export function LanguageSwitch() {
           borderRadius: "6px",
           border: "1px solid var(--sorot-line)",
           background: locale === "id" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          color: locale === "id" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
           fontWeight: 700,
           cursor: "pointer"
         }}
@@ -66,6 +70,7 @@ export function LanguageSwitch() {
           borderRadius: "6px",
           border: "1px solid var(--sorot-line)",
           background: locale === "en" ? "var(--sorot-active)" : "var(--sorot-surface)",
+          color: locale === "en" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
           fontWeight: 700,
           cursor: "pointer"
         }}
@@ -90,7 +95,9 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [loadPeople, activeProjectId, role, route === "home"]);
 
   const isVerify = useIsVerifyProject();
-  const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role];
+  const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role].filter(
+    (r) => r !== "team" || store.capabilities.auth
+  );
 
   const navigate = (r: RouteKey) => {
     setRoute(r);
@@ -130,7 +137,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   borderRadius: "8px",
                   border: 0,
                   background: active ? "var(--sorot-active)" : "transparent",
-                  color: "var(--sorot-ink)",
+                  color: active ? "var(--sorot-on-active)" : "var(--sorot-ink)",
                   fontWeight: 600,
                   cursor: "pointer",
                   fontSize: "15px"
@@ -165,6 +172,7 @@ export function Shell({ children }: { children: ReactNode }) {
               padding: "6px 10px",
               borderRadius: "8px",
               background: route === "learn" ? "var(--sorot-active)" : "transparent",
+              color: route === "learn" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
               border: "none",
               cursor: "pointer",
               fontWeight: 600
@@ -181,6 +189,7 @@ export function Shell({ children }: { children: ReactNode }) {
               padding: "6px 10px",
               borderRadius: "8px",
               background: route === "account" ? "var(--sorot-active)" : "transparent",
+              color: route === "account" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
               border: "none",
               cursor: "pointer",
               fontWeight: 600
@@ -217,9 +226,19 @@ export function Shell({ children }: { children: ReactNode }) {
             </label>
           )}
 
+          <AppearanceSwitch />
           <LanguageSwitch />
         </div>
       </aside>
+
+      {menuOpen && (
+        <button
+          type="button"
+          className="sorot-scrim md:hidden"
+          aria-label={t("nav:closeMenu")}
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
 
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <header
@@ -246,9 +265,7 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
         </header>
 
-        <main style={{ flex: 1, padding: "20px", maxWidth: "1480px", width: "100%" }}>
-          {children}
-        </main>
+        <main className="sorot-main">{children}</main>
       </div>
     </div>
   );

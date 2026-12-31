@@ -340,6 +340,7 @@ describe.each(TEST_DIALECTS)("PII verification (%s)", (dialect) => {
     await budi.call("POST", `${base}/items/${a.item.id}/decision`, {
       id: createId(), action: "request_revision", reason: "cek lagi", basedOn: d.answers.map((x: any) => x.id)
     });
+    expect((await ani.call("GET", `${base}/me`)).body.waiting).toBe(1);
     const [again] = await next(ani);
     expect(again.returnedReason).toBe("cek lagi");
     expect((await submit(ani, again)).status).toBe(200);

@@ -2,6 +2,7 @@
   "title": "Check sentences",
   "left": "{count} rows left",
   "loading": "Loading…",
+  "dailyEmpty": "No rows have been checked in the last two weeks.",
   "empty": "No rows are waiting for you right now.",
   "loadFailed": "Couldn't load the data.",
   "retry": "Try again",

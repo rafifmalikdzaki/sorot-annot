@@ -14,6 +14,8 @@ const VerifyData = lazy(() => import("../features/verify/VerifyData").then((m) =
 const HomeScreen = lazy(() => import("../features/home/HomeScreen").then((m) => ({ default: m.HomeScreen })));
 const DataScreen = lazy(() => import("../features/data/DataScreen").then((m) => ({ default: m.DataScreen })));
 const SettingsScreen = lazy(() => import("../features/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
+const SetupScreen = lazy(() => import("../features/settings/SetupScreen").then((m) => ({ default: m.SetupScreen })));
+const TeamScreen = lazy(() => import("../features/settings/TeamScreen").then((m) => ({ default: m.TeamScreen })));
 const TextWorkbench = lazy(() => import("../features/work/TextWorkbench").then((m) => ({ default: m.TextWorkbench })));
 const AccountScreen = lazy(() => import("../features/account/AccountScreen").then((m) => ({ default: m.AccountScreen })));
 const ReviewScreen = lazy(() => import("../features/review/ReviewScreen").then((m) => ({ default: m.ReviewScreen })));
@@ -31,10 +33,23 @@ export function App() {
     void hydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    if (!ready || !authState?.authenticated) return;
+    void import("../features/verify/VerifyData");
+    void import("../features/verify/VerifyReview");
+    void import("../features/verify/VerifyResults");
+    void import("../features/settings/SettingsScreen");
+    void import("../features/settings/SetupScreen");
+    void import("../features/settings/TeamScreen");
+    void import("../features/account/AccountScreen");
+    void import("../features/learn/LearnScreens");
+  }, [ready, authState?.authenticated]);
+
   if (!ready) {
     return (
-      <div style={{ padding: "40px", textAlign: "center", fontWeight: 600 }}>
-        {t("common:loading")}
+      <div className="sorot-boot" role="status">
+        <span className="sorot-brand-mark">{t("common:appName")}</span>
+        <p>{t("common:loading")}</p>
       </div>
     );
   }
@@ -45,11 +60,19 @@ export function App() {
 
   return (
     <Shell>
-      <Suspense fallback={<p style={{ fontWeight: 600 }}>{t("common:loading")}</p>}>
+      <Suspense
+        fallback={
+          <div className="sorot-wait" role="status">
+            <p>{t("common:loading")}</p>
+          </div>
+        }
+      >
       {route === "home" && <ResetInbox />}
       {route === "home" && (isVerify ? <VerifyHome key={activeProjectId} /> : <HomeScreen />)}
       {route === "data" && (isVerify ? <VerifyData key={activeProjectId} /> : <DataScreen />)}
       {route === "work" && (isVerify ? <VerifyWorkbench key={activeProjectId} /> : <TextWorkbench />)}
+      {route === "team" && <TeamScreen />}
+      {route === "setup" && <SetupScreen />}
       {route === "settings" && <SettingsScreen />}
       {route === "learn" && <LearnScreen />}
       {route === "tour" && <TourScreen />}

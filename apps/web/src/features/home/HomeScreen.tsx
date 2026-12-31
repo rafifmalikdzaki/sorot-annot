@@ -254,7 +254,7 @@ export function HomeScreen() {
         </div>
       ) : activeProject ? (
         <>
-          <Card style={{ background: heroBg }}>
+          <Card className="sorot-on-label" style={{ background: heroBg }}>
             <h2 style={{ fontSize: "24px", marginBottom: "6px" }}>
               {role === "annotator"
                 ? t("home:annotatorHeading", { remaining })

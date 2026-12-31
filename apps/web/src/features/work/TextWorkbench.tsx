@@ -568,7 +568,7 @@ export function TextWorkbench() {
                         padding: "2px 6px",
                         cursor: "pointer",
                         background: lbl?.color ?? (isAnchor ? "var(--sorot-active)" : "transparent"),
-                        color: "var(--sorot-ink)",
+                        color: lbl || isAnchor ? "var(--sorot-on-label)" : "var(--sorot-ink)",
                         fontSize: "20px"
                       }}
                     >
@@ -656,6 +656,7 @@ export function TextWorkbench() {
                             ? "2px solid var(--sorot-ink)"
                             : "1px solid var(--sorot-border)",
                           background: labels.find((l) => l.id === s.label)?.color ?? "var(--sorot-paper)",
+                          color: labels.some((l) => l.id === s.label) ? "var(--sorot-on-label)" : "var(--sorot-ink)",
                           fontSize: "13px"
                         }}
                       >
@@ -740,6 +741,7 @@ export function TextWorkbench() {
                       borderRadius: "10px",
                       border: active ? "3px solid var(--sorot-ink)" : "2px solid var(--sorot-ink)",
                       background: lbl.color,
+                      color: "var(--sorot-on-label)",
                       fontWeight: 700,
                       cursor: "pointer",
                       transform: active ? "translateY(-2px)" : "none"

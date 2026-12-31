@@ -53,6 +53,7 @@ export function Badge({
         borderRadius: "999px",
         border: "1px solid var(--sorot-ink)",
         background: bg,
+        color: bg === "var(--sorot-paper)" ? "var(--sorot-ink)" : "var(--sorot-on-label)",
         fontSize: "12px",
         fontWeight: 600
       }}

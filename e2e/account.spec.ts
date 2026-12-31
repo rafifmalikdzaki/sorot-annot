@@ -115,6 +115,24 @@ async function run() {
     await bima.getByLabel("Repeat password").fill("gudeg jogja manis sekali 2026");
     await bima.getByRole("button", { name: "Save new password" }).click();
     await bima.getByText(/Password saved/).waitFor();
+
+    // Removing someone signs them out; the same email can be invited again.
+    await nav(admin, "Team");
+    const bimaRow = admin.getByRole("listitem").filter({ hasText: "bima@uji.test" });
+    await bimaRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await admin.getByText(/Remove bima\?/).waitFor();
+    await fits(admin, "team-remove");
+    await bimaRow.getByRole("button", { name: "Cancel", exact: true }).click();
+    await bimaRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await bimaRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await bimaRow.waitFor({ state: "detached" });
+    await bima.reload({ waitUntil: "networkidle" });
+    await bima.getByRole("heading", { name: "Sign in to Sorot" }).waitFor();
+    await invite("bima");
+    await nav(admin, "Team");
+    await admin.getByRole("button", { name: "Create 7-day invite link" }).click();
+    await admin.getByRole("button", { name: "Cancel invite" }).click();
+    await admin.getByText("No unused invite links.").waitFor();
     expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);
     console.log("Password reset and email code E2E passed.");
     failed = false;

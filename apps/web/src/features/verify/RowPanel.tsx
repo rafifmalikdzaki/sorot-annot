@@ -28,7 +28,7 @@ export function MarkedText({ text, entities, colors, cut }: { text: string; enti
       <mark
         key={e.start}
         title={e.label}
-        className={e.action === "retain" ? "sorot-read-mark sorot-read-keep" : "sorot-read-mark"}
+        className={`${e.action === "retain" ? "sorot-read-mark sorot-read-keep" : "sorot-read-mark"} sorot-on-label`}
         style={{ background: colors.get(e.label) ?? "var(--sorot-active)" }}
       >
         {chars.slice(e.start, e.end).join("")}
