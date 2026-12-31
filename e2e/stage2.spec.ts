@@ -65,10 +65,8 @@ async function run() {
       throw new Error("Expected <html lang='id'> after switch");
     }
 
-    // Create project via 3-step wizard (without sample data so we import exact 50 items)
+    // Create project on the New project page (without sample data so we import exact 50 items)
     await page1.getByLabel("Tambahkan data contoh (10 baris)").uncheck();
-    await page1.getByRole("button", { name: "Lanjut" }).click();
-    await page1.getByRole("button", { name: "Lanjut" }).click();
     await page1.getByRole("button", { name: "Buat project", exact: true }).click();
 
     // Import 50-item CSV

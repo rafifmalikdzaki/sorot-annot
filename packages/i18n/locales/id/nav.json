@@ -1,6 +1,6 @@
 {
   "menuLabel": "Menu utama",
-  "home": "Beranda",
+  "home": "Ringkasan",
   "data": "Data",
   "label": "Label",
   "review": "Review",
@@ -13,5 +13,7 @@
   "viewAs": "Lihat sebagai",
   "menuRoleNote": "Menu di kiri ikut peran. Yang tidak boleh dibuka tidak ditampilkan.",
   "openMenu": "Buka menu",
-  "closeMenu": "Tutup menu"
+  "closeMenu": "Tutup menu",
+  "projects": "Project",
+  "allProjects": "← Semua project"
 }

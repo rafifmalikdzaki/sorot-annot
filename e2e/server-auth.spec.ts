@@ -45,13 +45,15 @@ async function run() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  // Never let a database from the shell in: this test starts from an empty one.
+  const { DATABASE_URL: _db, DATABASE_CA_CERT: _ca, SOROT_SECRET: _secret, SMTP_URL: _smtp, ...localEnv } = process.env;
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "apps/server/bin/sorot.mjs", "start"],
     {
       cwd: process.cwd(),
       env: {
-        ...process.env,
+        ...localEnv,
         SOROT_DATA: tmp,
         HOST: "127.0.0.1",
         PORT: String(port),
@@ -64,7 +66,10 @@ async function run() {
   let stdoutBuf = "";
   let setupUrl = "";
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Server boot timed out. Output:\n${stdoutBuf}`)), 15_000);
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`Server boot timed out. Output:\n${stdoutBuf}`));
+    }, 15_000);
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutBuf += chunk.toString("utf8");
       const m = /(http:\/\/127\.0\.0\.1:\d+\/setup-admin#token=\S+)/.exec(stdoutBuf);
@@ -105,10 +110,9 @@ async function run() {
     await adminPage.getByRole("button", { name: "Confirm" }).click();
     await adminPage.getByRole("navigation").waitFor();
 
-    // 2. Admin creates a project (wizard opens automatically when no projects exist)
-    await adminPage.getByRole("button", { name: "Home" }).click();
-    await adminPage.getByRole("button", { name: "Next" }).click();
-    await adminPage.getByRole("button", { name: "Next" }).click();
+    // 2. Admin creates a project from the empty Projects page
+    await adminPage.getByRole("button", { name: "New project" }).first().click();
+    await adminPage.getByLabel("Load sample dataset (10 rows)").check();
     await adminPage.getByRole("button", { name: "Create project", exact: true }).last().click();
     await adminPage.getByRole("heading", { name: "Data" }).waitFor();
 

@@ -5,6 +5,7 @@ import { validateTemplate } from "@sorot/template";
 import { useAppStore, useIsVerifyProject } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
 import { areColorsTooCloseInDeutan, contrastRatio } from "./color";
+import { Connections, ProjectDetails } from "./ProjectPanels";
 import { SignOffSettings } from "../verify/VerifyOverview";
 import { Tabs } from "../../ui/Tabs";
 
@@ -19,11 +20,12 @@ export function SetupScreen() {
     templates,
     saveNewLabelSet,
     saveNewGuideline,
-    saveTemplate
+    saveTemplate,
+    store
   } = useAppStore();
   const [stale, setStale] = useState(false);
   const isVerify = useIsVerifyProject();
-  const [tab, setTab] = useState<"labels" | "signoff" | "guideline" | "tags" | "template">("labels");
+  const [tab, setTab] = useState<"labels" | "signoff" | "guideline" | "tags" | "template" | "project" | "connections">("labels");
   const activeLabelSet = labelSets[labelSets.length - 1];
   const activeGuideline = guidelines[guidelines.length - 1];
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
@@ -92,7 +94,9 @@ export function SetupScreen() {
           ...(isVerify ? [{ key: "signoff" as const, name: t("verify:signOffTab") }] : []),
           { key: "guideline" as const, name: t("settings:tabGuideline") },
           ...(isVerify ? [] : [{ key: "tags" as const, name: t("settings:tabTags") }]),
-          { key: "template" as const, name: t("settings:tabTemplate") }
+          { key: "template" as const, name: t("settings:tabTemplate") },
+          { key: "project" as const, name: t("settings:tabProject") },
+          ...(store.capabilities.auth ? [{ key: "connections" as const, name: t("settings:tabConnections") }] : [])
         ]}
       />
 
@@ -228,6 +232,8 @@ export function SetupScreen() {
         </Card>
       )}
 
+      {tab === "project" && <ProjectDetails />}
+      {tab === "connections" && <Connections />}
       {tab === "signoff" && isVerify && <SignOffSettings key={activeProjectId} />}
     </div>
   );

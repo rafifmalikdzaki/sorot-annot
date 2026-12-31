@@ -37,5 +37,12 @@
   "tableText": "Content",
   "tableStatus": "Status",
   "tableTags": "Tags",
-  "tableEmpty": "No items yet. Import a file or load sample data."
+  "tableEmpty": "No items yet. Import a file or load sample data.",
+  "importMedia": "Add pictures, sound, video or PDF",
+  "importMediaHint": "PNG, JPEG, WebP, GIF, sound, MP4, WebM or PDF. Each file becomes one row. 4 MB at most.",
+  "mediaWorking": "Adding {done} of {total}…",
+  "mediaAdded": "Added {count} files.",
+  "mediaNoStore": "This server has nowhere to keep files. Ask an admin to set up file storage.",
+  "mediaTooBig": "That file is larger than 4 MB.",
+  "mediaBad": "That file is not a picture, sound, video or PDF the app can use."
 }

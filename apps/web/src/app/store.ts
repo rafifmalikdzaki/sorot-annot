@@ -21,21 +21,11 @@ import {
 import { createAuthClient, type Person, type WelcomeText, createServerStore, type AuthMeResponse } from "@sorot/store-server";
 import { instantiateTemplate, validateTemplate, type BuiltinTemplateId, type ProjectTemplate } from "@sorot/template";
 import { detectInitialLocale, type SupportedLocale } from "@sorot/i18n";
+import { readLabelMode, saveLabelMode, type LabelMode } from "../ui/labelMode";
 import { applyTheme, readTheme, type Theme } from "../ui/theme";
+import { addressOf, isLobby, isManager, isProjectRoute, mayOpen, readAddress, startRoute, type RouteKey, type Viewer } from "./routes";
 
-export type RouteKey =
-  | "home"
-  | "data"
-  | "work"
-  | "review"
-  | "results"
-  | "team"
-  | "setup"
-  | "settings"
-  | "learn"
-  | "tour"
-  | "practice"
-  | "account";
+export type { RouteKey } from "./routes";
 
 export interface AppState {
   store: StorePort;
@@ -47,6 +37,7 @@ export interface AppState {
   welcome: WelcomeText | null;
   locale: SupportedLocale;
   theme: Theme;
+  labelMode: LabelMode;
   role: Role;
   actorId: string;
   actorName: string;
@@ -67,9 +58,13 @@ export interface AppState {
   quarantineRows: QuarantineRow[];
   members: Member[];
   ready: boolean;
+  /** A project is being fetched; its screens would be empty until then. */
+  opening: boolean;
+  openFailed: boolean;
 
   setLocale: (locale: SupportedLocale) => void;
   setTheme: (theme: Theme) => void;
+  setLabelMode: (mode: LabelMode) => void;
   setRole: (role: Role) => void;
   setActorName: (name: string) => void;
   setRoute: (route: RouteKey) => void;
@@ -80,7 +75,14 @@ export interface AppState {
   people: Person[];
   loadPeople: () => Promise<void>;
   refreshAuth: (early?: Awaited<ReturnType<ReturnType<typeof createAuthClient>["me"]>>) => Promise<void>;
-  selectProject: (projectId: string) => Promise<void>;
+  /** Loads a project's data. False when another project was opened meanwhile, so this one was dropped. */
+  selectProject: (projectId: string) => Promise<boolean>;
+  /** Goes to a project, on the asked screen when this person has it. */
+  openProject: (projectId: string, route?: RouteKey, replace?: boolean) => Promise<void>;
+  /** Shows what the address asks for, or this person's own starting place. */
+  followAddress: () => Promise<void>;
+  /** Changes the open project's name, description or archived state. */
+  updateProject: (patch: Partial<Pick<Project, "name" | "description" | "archivedAt">>) => Promise<void>;
   createProject: (input: {
     name: string;
     description: string;
@@ -89,7 +91,6 @@ export interface AppState {
     perItem: number;
     blindMode: boolean;
     loadSamples: boolean;
-    teammateName?: string;
   }) => Promise<Project>;
   appendItems: (newItems: Item[], newQuarantine?: QuarantineRow[], recipe?: ImportRecipe) => Promise<void>;
   appendRevision: (rev: AnnotationRevision) => Promise<void>;
@@ -161,16 +162,31 @@ function makeHash(text: string): string {
   return `fnv:${(h >>> 0).toString(16)}`;
 }
 
-const SIGNED_OUT = {
-  people: [],
-  projects: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
-  guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: [], ready: true
+const NO_PROJECT = {
+  people: [], activeProjectId: null, items: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: []
 } satisfies Partial<AppState>;
 
-/** Where each role starts: managers on the dashboard, everyone else on their own work. */
-function startRoute(role: Role, project: Project | undefined): RouteKey {
-  if (role === "admin" || role === "organizer") return "home";
-  return role === "annotator" || project?.workflow === "pii_verify" ? "work" : "review";
+const SIGNED_OUT = {
+  ...NO_PROJECT, projects: [], route: "projects", opening: false, openFailed: false, ready: true
+} satisfies Partial<AppState>;
+
+/** Counts project switches, so a slow reply for one project never lands in another. */
+let turn = 0;
+
+function viewer(state: AppState, projectId: string | null): Viewer {
+  return {
+    role: state.role,
+    online: state.store.capabilities.auth,
+    verifying: state.projects.find((p) => p.id === projectId)?.workflow === "pii_verify"
+  };
+}
+
+function showAddress(state: AppState, replace = false): void {
+  if (typeof window === "undefined") return;
+  const next = addressOf(state.route, state.activeProjectId);
+  if (window.location.hash === next) return;
+  window.history[replace ? "replaceState" : "pushState"](null, "", next);
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -186,10 +202,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     typeof navigator !== "undefined" ? navigator.language : "id"
   ),
   theme: readTheme(),
+  labelMode: readLabelMode(),
   role: "organizer",
   actorId: "local-user-1",
   actorName: "Anonim",
-  route: "home",
+  route: "projects",
   tourCompleted: readStorage(TOUR_KEY) === "1",
   workspace: null,
   projects: [],
@@ -206,6 +223,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   quarantineRows: [],
   members: [],
   ready: false,
+  opening: false,
+  openFailed: false,
 
   setLocale(locale) {
     writeStorage(LANG_KEY, locale);
@@ -220,6 +239,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ theme });
   },
 
+  setLabelMode(labelMode) {
+    saveLabelMode(labelMode);
+    set({ labelMode });
+  },
+
   setRole(role) {
     set({ role });
   },
@@ -230,8 +254,58 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ actorName: trimmed, actorId: id });
   },
 
-  setRoute(route) {
-    set({ route });
+  setRoute(wanted) {
+    const route = isProjectRoute(wanted) && !get().activeProjectId ? "projects" : wanted;
+    if (isLobby(route)) {
+      turn += 1;
+      set({ ...NO_PROJECT, route, opening: false, openFailed: false });
+    } else {
+      set({ route });
+    }
+    showAddress(get());
+  },
+
+  async openProject(projectId, wanted, replace = false) {
+    const who = viewer(get(), projectId);
+    const route = wanted && mayOpen(wanted, who) ? wanted : startRoute(who);
+    set({ opening: true, openFailed: false });
+    try {
+      if (!(await get().selectProject(projectId))) return;
+      set({ route, opening: false });
+    } catch {
+      set({ ...NO_PROJECT, route: "projects", opening: false, openFailed: true });
+    }
+    showAddress(get(), replace);
+  },
+
+  async followAddress() {
+    const { projects, activeProjectId, store, role } = get();
+    const asked = readAddress(window.location.hash);
+    if (asked?.projectId && projects.some((p) => p.id === asked.projectId)) {
+      if (asked.projectId !== activeProjectId) return get().openProject(asked.projectId, asked.route, true);
+      const who = viewer(get(), activeProjectId);
+      turn += 1;
+      set({ route: mayOpen(asked.route, who) ? asked.route : startRoute(who), opening: false });
+      return showAddress(get(), true);
+    }
+    const current = projects.filter((p) => !p.archivedAt);
+    if (asked && !asked.projectId && mayOpen(asked.route, viewer(get(), null))) {
+      get().setRoute(asked.route);
+    } else if (!isManager(role) && current.length === 1) {
+      await get().openProject(current[0]!.id, undefined, true);
+    } else {
+      set({ ...NO_PROJECT, route: !store.capabilities.auth && projects.length === 0 ? "new-project" : "projects" });
+      showAddress(get(), true);
+    }
+  },
+
+  async updateProject(patch) {
+    const { store, activeProjectId, projects } = get();
+    const project = projects.find((p) => p.id === activeProjectId);
+    if (!project) return;
+    const updated = { ...project, ...patch };
+    await store.putProject(updated);
+    set({ projects: get().projects.map((p) => (p.id === updated.id ? updated : p)) });
   },
 
   completeTour() {
@@ -241,7 +315,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   resetTour() {
     writeStorage(TOUR_KEY, "0");
-    set({ tourCompleted: false, route: "tour" });
+    set({ tourCompleted: false });
+    get().setRoute("tour");
   },
 
   people: [],
@@ -255,9 +330,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   async refreshAuth(early) {
     const { apiBaseUrl } = get();
     const client = createAuthClient(apiBaseUrl);
+    const signOut = (authState: AuthMeResponse) => {
+      turn += 1;
+      // The next person on this device starts in their own place. An expired session keeps the address instead.
+      if (get().authState?.authenticated) window.history.replaceState(null, "", window.location.pathname);
+      set({ ...SIGNED_OUT, authState });
+    };
     const meRes = early ?? (await client.me());
     if (!meRes.ok) {
-      set(meRes.status >= 500 ? { serverDown: true, ready: true } : { ...SIGNED_OUT, authState: { authenticated: false } });
+      if (meRes.status >= 500) set({ serverDown: true, ready: true });
+      else signOut({ authenticated: false });
       return;
     }
     const me = meRes.data;
@@ -280,12 +362,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             await store.putWorkspace(ws);
           }
           const projects = await store.listProjects(ws?.id);
-          if (projects[0]) {
-            set({ projects });
-            await get().selectProject(projects[0].id);
-          }
           if (/^\/(masuk|setup-admin|undang|reset)/.test(window.location.pathname)) window.history.replaceState(null, "", "/");
-          set({ workspace: ws, projects, route: startRoute(me.user.role, projects[0]), ready: true });
+          set({ workspace: ws, projects });
+          await get().followAddress();
+          set({ ready: true });
         } catch {
           // Never leave someone on the loading screen: say the server failed and offer another try.
           set({ serverDown: true, ready: true });
@@ -295,10 +375,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ ready: true });
       return;
     }
-    set({ ...SIGNED_OUT, authState: me });
+    signOut(me);
   },
 
   async hydrate() {
+    // Back, Forward, and an address typed by hand.
+    window.addEventListener("popstate", () => {
+      const { ready, authState, store } = get();
+      if (ready && (!store.capabilities.auth || authState?.authenticated)) void get().followAddress();
+    });
     // Auto-detect Sorot server when hosted behind apps/server or configured via VITE_SOROT_API_URL
     if (typeof window !== "undefined") {
       const configured = (import.meta.env.VITE_SOROT_API_URL as string | undefined) ?? "";
@@ -348,13 +433,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       await store.putWorkspace(ws);
     }
     const projects = await store.listProjects(ws.id);
-    set({ workspace: ws, projects, ready: true });
-    if (projects[0]) {
-      await get().selectProject(projects[0].id);
-    }
+    set({ workspace: ws, projects });
+    await get().followAddress();
+    set({ ready: true });
   },
 
   async selectProject(projectId) {
+    turn += 1;
+    const mine = turn;
     const { store, projects, templates } = get();
     const project = projects.find((p) => p.id === projectId) ?? (await store.getProject(projectId));
     if (project?.template !== undefined) {
@@ -368,11 +454,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         store.listGuidelineVersions(projectId),
         store.listMembers(projectId)
       ]);
+      if (mine !== turn) return false;
       set({
-        activeProjectId: projectId, labelSets, guidelines, members,
-        items: [], revisions: [], decisions: [], threads: [], sampleFieldRevisions: [], recipes: [], quarantineRows: []
+        ...NO_PROJECT, activeProjectId: projectId, labelSets, guidelines, members
       });
-      return;
+      return true;
     }
     const [items, revisions, decisions, threads, labelSets, guidelines, sampleFieldRevisions, recipes, quarantineRows, members] =
       await Promise.all([
@@ -387,7 +473,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         store.listQuarantineRows(projectId),
         store.listMembers(projectId)
       ]);
+    if (mine !== turn) return false;
     set({
+      ...(get().activeProjectId === projectId ? {} : NO_PROJECT),
       activeProjectId: projectId,
       items,
       revisions,
@@ -400,6 +488,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       quarantineRows,
       members
     });
+    return true;
   },
 
   async createProject(input) {
@@ -458,7 +547,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       projectId: project.id,
       version: 1,
       labels,
-      sampleFields: [
+      sampleFields: !input.loadSamples ? [] : [
         {
           id: "fakultas",
           name: input.templateLocale === "id" ? "Fakultas" : "Faculty",
@@ -499,20 +588,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       createdAt: now
     });
 
-    if (input.teammateName?.trim()) {
-      await store.putMember({
-        id: createId(),
-        workspaceId: ws.id,
-        projectId: project.id,
-        displayName: input.teammateName.trim(),
-        email: null,
-        role: "annotator",
-        active: true,
-        createdAt: now
-      });
-    }
-
-    if (input.loadSamples) {
+    const mediaSample = tpl.content.some((c) => ["image", "audio", "video", "pdf", "volume", "signal", "cloud"].includes(c));
+    if (input.loadSamples && !mediaSample) {
       const sampleItems: Item[] = DEFAULT_SAMPLES_ID.map((text, idx) => ({
         id: createId(),
         projectId: project.id,
@@ -545,7 +622,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const projects = await store.listProjects(ws.id);
     set({ workspace: ws, projects, templates: nextTemplates });
-    await get().selectProject(project.id);
     return project;
   },
 
@@ -559,11 +635,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async appendRevision(rev) {
-    const { store, activeProjectId } = get();
-    if (!activeProjectId) return;
+    const { store } = get();
     await store.appendRevision(rev);
-    const revisions = await store.listRevisions(activeProjectId);
-    set({ revisions });
+    if (get().activeProjectId !== rev.projectId) return;
+    const revisions = await store.listRevisions(rev.projectId);
+    if (get().activeProjectId === rev.projectId) set({ revisions });
   },
 
   async appendDecision(dec) {
@@ -571,7 +647,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activeProjectId) return;
     await store.appendDecision(dec);
     const decisions = await store.listDecisions(activeProjectId);
-    set({ decisions });
+    if (get().activeProjectId === activeProjectId) set({ decisions });
   },
 
   async saveThread(thread) {
@@ -579,7 +655,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!activeProjectId) return;
     await store.putThread(thread);
     const threads = await store.listThreads(activeProjectId);
-    set({ threads });
+    if (get().activeProjectId === activeProjectId) set({ threads });
   },
 
   async saveNewLabelSet(labels, sampleFields) {
@@ -602,7 +678,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         projects: projects.map((p) => (p.id === activeProjectId ? updated : p))
       });
     }
-    set({ labelSets: await store.listLabelSetVersions(activeProjectId) });
+    const labelSetsNow = await store.listLabelSetVersions(activeProjectId);
+    if (get().activeProjectId === activeProjectId) set({ labelSets: labelSetsNow });
   },
 
   async saveNewGuideline(markdown) {
@@ -624,7 +701,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         projects: projects.map((p) => (p.id === activeProjectId ? updated : p))
       });
     }
-    set({ guidelines: await store.listGuidelineVersions(activeProjectId) });
+    const guidelinesNow = await store.listGuidelineVersions(activeProjectId);
+    if (get().activeProjectId === activeProjectId) set({ guidelines: guidelinesNow });
   },
 
   async saveTemplate(tpl) {
@@ -645,7 +723,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { store, activeProjectId } = get();
     if (!activeProjectId) return;
     await store.appendSampleFieldRevision(rev);
-    set({ sampleFieldRevisions: await store.listSampleFieldRevisions(activeProjectId) });
+    const sampleFieldRevisionsNow = await store.listSampleFieldRevisions(activeProjectId);
+    if (get().activeProjectId === activeProjectId) set({ sampleFieldRevisions: sampleFieldRevisionsNow });
   },
 
   async mergeBundleData(data) {

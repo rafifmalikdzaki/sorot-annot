@@ -217,6 +217,15 @@ export interface Person {
   resetRequest: { at: string; linkCreated: boolean } | null;
 }
 
+/** One card on the Projects page. Counts cover the whole team for managers, and only own work for others. */
+export interface ProjectSummary {
+  id: string;
+  total: number;
+  done: number;
+  lastActivity: string | null;
+  resetRequests: number;
+}
+
 export interface InvitationRow {
   id: string;
   email: string | null;
@@ -322,6 +331,7 @@ export function createAuthClient(
         `/api/projects/${encodeURIComponent(projectId)}/people/${encodeURIComponent(userId)}/reset-request`,
         { method: "DELETE" }
       ),
+    projectSummaries: () => call<{ projects?: ProjectSummary[]; error?: string }>("/api/projects/summary"),
     listPeople: (projectId: string) =>
       call<{ people: Person[] }>(`/api/projects/${encodeURIComponent(projectId)}/people`),
     createResetLink: (projectId: string, userId: string) =>

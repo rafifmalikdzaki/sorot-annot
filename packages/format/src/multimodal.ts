@@ -36,7 +36,7 @@ export function buildCocoJson(bundle: SorotBundle): BuildExportResult {
     const imageId = idx + 1;
     const width = Number(item.content.width ?? 640);
     const height = Number(item.content.height ?? 480);
-    const fileName = String(item.content.image ?? `${item.id}.jpg`);
+    const fileName = String(item.content.fileName ?? item.content.image ?? `${item.id}.jpg`);
     images.push({ id: imageId, file_name: fileName, width, height });
 
     for (const p of payload) {
@@ -136,7 +136,7 @@ export function buildYoloExport(
       }
     }
 
-    const base = String(item.content.image ?? item.id).replace(/\.[^.]+$/, "");
+    const base = String(item.content.fileName ?? item.content.image ?? item.id).replace(/\.[^.]+$/, "");
     files.push({
       name: `labels/${base}.txt`,
       mimeType: "text/plain",

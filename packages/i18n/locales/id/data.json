@@ -37,5 +37,12 @@
   "tableText": "Isi sampel",
   "tableStatus": "Status",
   "tableTags": "Tag",
-  "tableEmpty": "Belum ada sampel. Impor file atau muat data contoh."
+  "tableEmpty": "Belum ada sampel. Impor file atau muat data contoh.",
+  "importMedia": "Tambah gambar, suara, video atau PDF",
+  "importMediaHint": "PNG, JPEG, WebP, GIF, suara, MP4, WebM atau PDF. Tiap berkas menjadi satu baris. Paling besar 4 MB.",
+  "mediaWorking": "Menambah {done} dari {total}…",
+  "mediaAdded": "{count} berkas ditambahkan.",
+  "mediaNoStore": "Server ini belum punya tempat menyimpan berkas. Minta admin menyiapkan penyimpanan.",
+  "mediaTooBig": "Berkas itu lebih besar dari 4 MB.",
+  "mediaBad": "Berkas itu bukan gambar, suara, video atau PDF yang bisa dipakai."
 }

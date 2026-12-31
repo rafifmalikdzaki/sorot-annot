@@ -28,6 +28,9 @@ export function useSavedAnswer(task: Task) {
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const latest = useRef(answer);
   const version = useRef(0);
+  /** The newest version already handed to a save. */
+  const sent = useRef(0);
+  const submitted = useRef(false);
   const [startedAt] = useState(() => Date.now());
 
   const send = useCallback(
@@ -41,7 +44,7 @@ export function useSavedAnswer(task: Task) {
             kind: req.kind,
             parentId: parent.current,
             seconds: Math.round((Date.now() - startedAt) / 1000)
-          });
+          }, task.item.projectId);
         } catch (err) {
           if (err instanceof VerifyError) unsent.current = null; // Refused, so not stored.
           throw err;
@@ -51,12 +54,15 @@ export function useSavedAnswer(task: Task) {
       };
       const run = async () => {
         const sentVersion = version.current;
+        sent.current = sentVersion;
         setState("saving");
         try {
           if (unsent.current) await post(unsent.current);
           await post({ id: createId(), kind, answer: next });
+          if (kind === "submit") submitted.current = true;
           setState(version.current === sentVersion ? "saved" : "dirty");
         } catch (err) {
+          sent.current = -1;
           setState("error");
           throw err;
         }
@@ -65,7 +71,15 @@ export function useSavedAnswer(task: Task) {
       chain.current = result.catch(() => undefined);
       return result;
     },
-    [task.item.id, startedAt]
+    [task.item.id, task.item.projectId, startedAt]
+  );
+
+  // Going to another screen must not lose what was changed in the last moment before autosave.
+  useEffect(
+    () => () => {
+      if (!submitted.current && version.current > 0 && sent.current !== version.current) void send("draft", latest.current).catch(() => undefined);
+    },
+    [send]
   );
 
   const change = useCallback((next: PiiAnswer) => {

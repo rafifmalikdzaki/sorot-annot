@@ -1,21 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  addPayloadCommand,
   createAppendRevision,
   createId,
   extractQuote,
-  removeSpanCommand,
   toCodePoints,
   type AnswerPayload,
-  type AnnotationCommand,
+  type Item,
   type RevisionFlag
 } from "@sorot/core";
 import { exportSorotJson } from "@sorot/format";
 import { useAppStore } from "../../app/store";
-import { Badge, Button, Card } from "../../ui/primitives";
+import { LabelModeSwitch } from "../../ui/LabelModeSwitch";
+import { Button, Card } from "../../ui/primitives";
 import { RowNav, useLastSeen } from "../../ui/RowNav";
-import { ImageCanvas } from "../image/ImageCanvas";
+import { ImageCanvas, type CanvasBox, type CanvasPolygon } from "../image/ImageCanvas";
+import { LabelPalette, useLabelOrder } from "../labeling/LabelPalette";
+import { RowRail } from "../labeling/RowRail";
+import { Shortcuts, isTyping } from "../labeling/Shortcuts";
+import { AudioStage, PdfStage, VideoStage, type TimedSegment, type VideoBox } from "../media/MediaStages";
 
 function wordTokensWithOffsets(text: string): Array<{ word: string; start: number; end: number }> {
   const out: Array<{ word: string; start: number; end: number }> = [];
@@ -31,30 +34,6 @@ function wordTokensWithOffsets(text: string): Array<{ word: string; start: numbe
   return out;
 }
 
-function wordDiff(source: string, target: string): Array<{ word: string; status: "same" | "added" | "removed" }> {
-  const sWords = source.trim().split(/\s+/).filter(Boolean);
-  const tWords = target.trim().split(/\s+/).filter(Boolean);
-  const sSet = new Set(sWords);
-  const tSet = new Set(tWords);
-  const out: Array<{ word: string; status: "same" | "added" | "removed" }> = [];
-  for (const w of sWords) {
-    if (!tSet.has(w)) out.push({ word: w, status: "removed" });
-  }
-  for (const w of tWords) {
-    out.push({ word: w, status: sSet.has(w) ? "same" : "added" });
-  }
-  return out;
-}
-
-function detectMissingNumbersAndNames(source: string, target: string): string[] {
-  const nums = source.match(/\d+(?:[.,]\d+)*/g) ?? [];
-  const missing: string[] = [];
-  for (const num of nums) {
-    if (!target.includes(num)) missing.push(num);
-  }
-  return [...new Set(missing)];
-}
-
 const SAVE_LABEL: Record<string, string | undefined> = {
   dirty: "verify:saveDirty",
   saving: "verify:saveSaving",
@@ -62,27 +41,33 @@ const SAVE_LABEL: Record<string, string | undefined> = {
   error: "verify:saveError"
 };
 
+const TEXT_KEYS = [
+  ["1-9", "label"],
+  ["J K", "rows"],
+  ["Ctrl Z", "undo"],
+  ["Ctrl Enter", "submit"]
+] as const;
+
+function textOf(item: Item): string {
+  if (typeof item.content.text === "string") return item.content.text;
+  if (typeof item.content.fileName === "string") return item.content.fileName;
+  if (typeof item.content.instruction === "string") return item.content.instruction;
+  return item.externalId ?? item.id.slice(-6);
+}
+
+function mediaSrc(item: Item, key: string): string {
+  return typeof item.content[key] === "string" ? String(item.content[key]) : "";
+}
+
 export function TextWorkbench() {
   const { t } = useTranslation();
+  const store = useAppStore();
   const {
-    activeProjectId,
-    projects,
-    items,
-    revisions,
-    labelSets,
-    guidelines,
-    templates,
-    actorId,
-    actorName,
-    workspace,
-    members,
-    decisions,
-    threads,
-    sampleFieldRevisions,
-    recipes,
-    quarantineRows,
-    appendRevision
-  } = useAppStore();
+    activeProjectId, projects, items, revisions, labelSets, guidelines, templates,
+    actorId, actorName, workspace, members, decisions, threads, sampleFieldRevisions,
+    recipes, quarantineRows, appendRevision, labelMode
+  } = store;
+  const advanced = labelMode === "advanced";
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeLabelSet = labelSets[labelSets.length - 1];
@@ -90,11 +75,12 @@ export function TextWorkbench() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [itemIndex, setItemIndex] = useState(0);
-  const [activeLabelId, setActiveLabelId] = useState<string>("");
+  const [activeLabelId, setActiveLabelId] = useState("");
   const [anchorWordIdx, setAnchorWordIdx] = useState<number | null>(null);
   const [selectedSpanIds, setSelectedSpanIds] = useState<string[]>([]);
   const [draftPayloads, setDraftPayloads] = useState<AnswerPayload[]>([]);
-  const [undoStack, setUndoStack] = useState<AnnotationCommand[]>([]);
+  const [undoStack, setUndoStack] = useState<AnswerPayload[][]>([]);
+  const [redoStack, setRedoStack] = useState<AnswerPayload[][]>([]);
   const [unsure, setUnsure] = useState(false);
   const [skipOpen, setSkipOpen] = useState(false);
   const [skipReason, setSkipReason] = useState("");
@@ -102,14 +88,17 @@ export function TextWorkbench() {
   const [qaQuestion, setQaQuestion] = useState("");
   const [qaAnswer, setQaAnswer] = useState("");
   const [qaUnanswerable, setQaUnanswerable] = useState(false);
-  const [scaleVal, setScaleVal] = useState<number>(3);
-  const [treeSearch, setTreeSearch] = useState("");
+  const [scaleVal, setScaleVal] = useState(3);
+  const [prefer, setPrefer] = useState<0 | 1 | null>(null);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const [submitting, setSubmitting] = useState(false);
   const [tagValues, setTagValues] = useState<Record<string, string>>({});
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pointDraft, setPointDraft] = useState<Array<[number, number, 0 | 1 | 2]>>([]);
 
-  // Saves run one at a time, so each revision follows the one before it.
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
   const changeCount = useRef(0);
   const shownItem = useRef<string | null>(null);
@@ -123,48 +112,50 @@ export function TextWorkbench() {
   const pairText = typeof item?.content.text_b === "string" ? item.content.text_b : "";
   const draftSource = typeof item?.content.draft === "string" ? item.content.draft : "";
   const tokens = useMemo(() => wordTokensWithOffsets(itemText), [itemText]);
-  const primaryType = activeTemplate?.answers[0]?.type ?? "highlight";
-  // In highlighting and drawing tasks a label button only picks the marker.
-  const picksClass =
-    !["highlight", "relation", "qa", "box", "polygon"].includes(primaryType) ||
-    (activeTemplate?.answers.some((a) => a.type === "choice" || a.type === "tree") ?? false);
-  const writesText = primaryType === "write" || primaryType === "correction" || primaryType === "caption";
-  const hasRelation = activeTemplate?.answers.some((a) => a.type === "relation") ?? false;
-  const relOptions = activeTemplate?.answers.find((a) => a.type === "relation")?.options ?? [];
+  const answers = activeTemplate?.answers ?? [];
+  const primaryType = answers[0]?.type ?? "highlight";
+  const content = activeTemplate?.content ?? [];
+  const has = (type: string) => answers.some((a) => a.type === type) || primaryType === type;
+  const picksClass = has("choice") || has("tree") || (!has("highlight") && !has("box") && !has("polygon") && labels.length > 0 && answers.length === 1 && primaryType === "choice");
+  const writesText = ["write", "correction", "caption", "turns"].includes(primaryType) || has("write") || has("caption");
+  const draws = content.includes("image") || ["box", "polygon", "keypoints", "mask", "transcribe", "fields", "contours"].includes(primaryType);
+  const imageSrc = item ? mediaSrc(item, "image") || mediaSrc(item, "volume") : "";
+  const audioSrc = item ? mediaSrc(item, "audio") || mediaSrc(item, "signal") : "";
+  const videoSrc = item ? mediaSrc(item, "video") : "";
+  const pdfSrc = item ? mediaSrc(item, "pdf") : "";
+  const activeLabel = labels.find((l) => l.id === activeLabelId) ?? labels[0];
+  const { ordered, pins, togglePin } = useLabelOrder(activeProjectId, labels);
 
   useEffect(() => {
-    if (!activeLabelId && labels[0]) {
-      setActiveLabelId(labels[0].id);
-    }
+    if (!activeLabelId && labels[0]) setActiveLabelId(labels[0].id);
   }, [activeLabelId, labels]);
 
-  // Restore latest actor revision when changing item
   useEffect(() => {
     if (!item) return;
-    const actorRevs = revisions
-      .filter((r) => r.itemId === item.id && r.actorId === actorId)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const actorRevs = revisions.filter((r) => r.itemId === item.id && r.actorId === actorId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const latest = actorRevs[actorRevs.length - 1];
     const saved = latest?.payload ?? [];
-    // Typed fields live in their own inputs; buildPayload puts them back.
-    setDraftPayloads(saved.filter((p) => p.type !== "sample_tags" && p.type !== "text" && p.type !== "qa"));
+    setDraftPayloads(saved.filter((p) => p.type !== "sample_tags" && p.type !== "text" && p.type !== "qa" && p.type !== "prefer"));
     setUnsure(latest?.flags.includes("unsure") ?? false);
     setAnchorWordIdx(null);
     setSelectedSpanIds([]);
     setUndoStack([]);
+    setRedoStack([]);
     setWarningMsg(null);
-    const text = saved.find((p) => p.type === "text");
-    setWriteText(text?.type === "text" ? text.text : draftSource);
+    setPointDraft([]);
+    setPage(1);
+    const text = saved.find((p) => p.type === "text" || p.type === "reply");
+    setWriteText(text && (text.type === "text" || text.type === "reply") ? text.text : draftSource);
     const qa = saved.find((p) => p.type === "qa");
-    setQaQuestion(qa?.type === "qa" ? qa.question : "");
+    setQaQuestion(qa?.type === "qa" ? qa.question : typeof item.content.question === "string" ? item.content.question : "");
     setQaAnswer(qa?.type === "qa" ? qa.answer : "");
     setQaUnanswerable(qa?.type === "qa" ? qa.unanswerable : false);
+    const choice = saved.find((p) => p.type === "prefer");
+    setPrefer(choice?.type === "prefer" ? choice.choice : null);
+    const fields = saved.find((p) => p.type === "fields");
+    setFieldValues(fields?.type === "fields" ? Object.fromEntries(Object.entries(fields.entries).map(([k, v]) => [k, v.value])) : {});
     const tags = saved.find((p) => p.type === "sample_tags");
-    setTagValues(
-      tags?.type === "sample_tags"
-        ? Object.fromEntries(Object.entries(tags.values).map(([k, v]) => [k, String(v ?? "")]))
-        : {}
-    );
+    setTagValues(tags?.type === "sample_tags" ? Object.fromEntries(Object.entries(tags.values).map(([k, v]) => [k, String(v ?? "")])) : {});
     const scale = saved.find((p) => p.type === "scale");
     setScaleVal(scale?.type === "scale" ? scale.value : 3);
     setSaveStatus("idle");
@@ -172,9 +163,13 @@ export function TextWorkbench() {
     openedAt.current = Date.now();
   }, [item?.id, actorId, draftSource]);
 
+  const saved = useRef(new Map<string, string>());
   const latestParentId = (itemId: string): string | null => {
-    const currentRevs = useAppStore.getState().revisions;
-    const actorRevs = currentRevs
+    const now = useAppStore.getState();
+    const left = now.activeProjectId !== project?.id;
+    const own = saved.current.get(`${actorId}:${itemId}`);
+    if (left && own) return own;
+    const actorRevs = (left ? revisions : now.revisions)
       .filter((r) => r.itemId === itemId && r.actorId === actorId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return actorRevs[actorRevs.length - 1]?.id ?? null;
@@ -185,25 +180,35 @@ export function TextWorkbench() {
     setSaveStatus("dirty");
   };
 
+  const remember = (next: AnswerPayload[]) => {
+    setUndoStack((prev) => [...prev, draftPayloads]);
+    setRedoStack([]);
+    setDraftPayloads(next);
+    touch();
+  };
+
   const buildPayload = (base: AnswerPayload[] = draftPayloads): AnswerPayload[] => {
     const out = [...base];
     if (writesText && writeText.trim()) {
       out.push({
-        type: "text",
-        name: primaryType,
+        type: primaryType === "turns" ? "reply" : "text",
+        ...(primaryType === "turns" ? {} : { name: primaryType === "caption" ? "caption" : primaryType, links: [] }),
         text: writeText,
-        links: [],
         origin: draftSource && writeText === draftSource ? "model" : "human",
         ...(draftSource ? { initialDraft: draftSource } : {})
-      });
+      } as AnswerPayload);
     }
-    if (primaryType === "qa" && qaQuestion.trim()) {
+    if ((has("qa") || primaryType === "qa") && qaQuestion.trim()) {
+      out.push({ type: "qa", id: createId(), question: qaQuestion.trim(), answer: qaUnanswerable ? "" : qaAnswer, unanswerable: qaUnanswerable });
+    }
+    if (has("scale") || primaryType === "scale") out.push({ type: "scale", name: "similarity", value: scaleVal });
+    if (has("compare") && prefer !== null) {
+      out.push({ type: "prefer", choice: prefer, reason: "better", marks: [], rubric: {}, note: "", displayOrder: [0, 1] });
+    }
+    if (has("fields")) {
       out.push({
-        type: "qa",
-        id: createId(),
-        question: qaQuestion.trim(),
-        answer: qaUnanswerable ? "" : qaAnswer,
-        unanswerable: qaUnanswerable
+        type: "fields",
+        entries: Object.fromEntries(Object.entries(fieldValues).map(([k, value]) => [k, { value }]))
       });
     }
     if (Object.values(tagValues).some((v) => v.trim())) out.push({ type: "sample_tags", values: tagValues });
@@ -221,21 +226,21 @@ export function TextWorkbench() {
       };
       show("saving");
       try {
-        await appendRevision(
-          createAppendRevision({
-            projectId: project.id,
-            itemId,
-            actorId,
-            parentId: latestParentId(itemId),
-            kind,
-            labelSetVersion: project.activeLabelSetVersion,
-            guidelineVersion: project.activeGuidelineVersion,
-            seconds,
-            payload,
-            flags,
-            skipReason: reason
-          })
-        );
+        const revision = createAppendRevision({
+          projectId: project.id,
+          itemId,
+          actorId,
+          parentId: latestParentId(itemId),
+          kind,
+          labelSetVersion: project.activeLabelSetVersion,
+          guidelineVersion: project.activeGuidelineVersion,
+          seconds,
+          payload,
+          flags,
+          skipReason: reason
+        });
+        await appendRevision(revision);
+        saved.current.set(`${actorId}:${itemId}`, revision.id);
         show("saved");
       } catch (err) {
         show("error");
@@ -254,20 +259,28 @@ export function TextWorkbench() {
     return () => clearTimeout(timer);
   });
 
-  const applyCommand = (cmd: AnnotationCommand) => {
-    setDraftPayloads((prev) => cmd.apply(prev));
-    setUndoStack((prev) => [...prev, cmd]);
-    touch();
+  const onLeave = useRef<() => void>(() => undefined);
+  onLeave.current = () => {
+    if ((saveStatus === "dirty" || saveStatus === "error") && !submitting) saveDraft();
   };
+  useEffect(() => () => onLeave.current(), []);
 
   const handleUndo = async () => {
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
-    const reverted = last.invert(draftPayloads);
-    setDraftPayloads(reverted);
+    setRedoStack((prev) => [...prev, draftPayloads]);
+    setDraftPayloads(last);
     setUndoStack((prev) => prev.slice(0, -1));
     changeCount.current += 1;
-    await save("undo", buildPayload(reverted), unsure ? ["unsure"] : []).catch(() => undefined);
+    await save("undo", buildPayload(last), unsure ? ["unsure"] : []).catch(() => undefined);
+  };
+  const handleRedo = () => {
+    const next = redoStack[redoStack.length - 1];
+    if (!next) return;
+    setUndoStack((prev) => [...prev, draftPayloads]);
+    setDraftPayloads(next);
+    setRedoStack((prev) => prev.slice(0, -1));
+    touch();
   };
 
   const goTo = (index: number) => {
@@ -275,72 +288,56 @@ export function TextWorkbench() {
     setItemIndex(index);
   };
 
-  const toggleUnsure = () => {
-    setUnsure((u) => !u);
-    touch();
+  const addSpan = (start: number, end: number) => {
+    if (!activeLabelId || end <= start) return;
+    remember([
+      ...draftPayloads,
+      { type: "span", id: createId(), label: activeLabelId, start, end, quote: extractQuote(itemText, start, end), origin: "human" }
+    ]);
   };
 
   const handleWordClick = (wordIdx: number) => {
-    if (!activeLabelId || !tokens[wordIdx]) return;
+    if (!tokens[wordIdx]) return;
     if (anchorWordIdx === null) {
       setAnchorWordIdx(wordIdx);
       return;
     }
     const lo = Math.min(anchorWordIdx, wordIdx);
     const hi = Math.max(anchorWordIdx, wordIdx);
-    const start = tokens[lo]!.start;
-    const end = tokens[hi]!.end;
-    const quote = extractQuote(itemText, start, end);
-    applyCommand(
-      addPayloadCommand({
-        type: "span",
-        id: createId(),
-        label: activeLabelId,
-        start,
-        end,
-        quote,
-        origin: "human"
-      })
-    );
+    addSpan(tokens[lo]!.start, tokens[hi]!.end);
     setAnchorWordIdx(null);
   };
 
   const handlePickClass = (labelId: string) => {
     setActiveLabelId(labelId);
-    if (!picksClass) return;
-    setDraftPayloads((prev) => [
-      ...prev.filter((p) => p.type !== "class"),
-      { type: "class", label: labelId, origin: "human" }
+    if (!picksClass && primaryType !== "choice" && primaryType !== "tree") return;
+    remember([
+      ...draftPayloads.filter((p) => p.type !== "class" && p.type !== "tree"),
+      primaryType === "tree"
+        ? { type: "tree", label: labelId, path: [labelId] }
+        : { type: "class", label: labelId, origin: "human" }
     ]);
-    touch();
   };
 
   const handleSubmit = async (skipped = false) => {
     if (!item || !project || submitting) return;
-    // Validate required annotator-filled tags
-    const reqTags = (activeLabelSet?.sampleFields ?? []).filter(
-      (f) => f.filledBy === "annotator" && f.required && !f.archived
-    );
+    const reqTags = (activeLabelSet?.sampleFields ?? []).filter((f) => f.filledBy === "annotator" && f.required && !f.archived);
     for (const f of reqTags) {
       if (!tagValues[f.id]?.trim()) {
         setWarningMsg(t("work:missingRequiredTag"));
         return;
       }
     }
-
     setSubmitting(true);
     try {
       const flags: RevisionFlag[] = [];
       if (unsure) flags.push("unsure");
       if (skipped) flags.push("skipped");
-
       await save("submit", buildPayload(), flags, skipped ? skipReason : null);
       setSkipOpen(false);
       setSkipReason("");
       setWarningMsg(null);
-      if (itemIndex < items.length - 1) {
-        setItemIndex((i) => i + 1);
-      }
+      if (itemIndex < items.length - 1) setItemIndex((i) => i + 1);
     } catch {
       setWarningMsg(t("verify:saveError"));
     } finally {
@@ -350,20 +347,30 @@ export function TextWorkbench() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        void handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      if (document.querySelector("dialog[open]")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         void handleSubmit(false);
-      } else if (e.key.toLowerCase() === "r") {
-        toggleUnsure();
-      } else if (e.key.toLowerCase() === "s") {
-        setSkipOpen(true);
-      } else if (/^[1-9]$/.test(e.key)) {
-        const lbl = labels[Number(e.key) - 1];
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else void handleUndo();
+        return;
+      }
+      if (isTyping(e.target) || e.repeat) return;
+      if (e.key === "?" && advanced) setHelp((v) => !v);
+      if (e.key.toLowerCase() === "r") {
+        setUnsure((u) => !u);
+        touch();
+      } else if (e.key.toLowerCase() === "s") setSkipOpen(true);
+      else if (/^[1-9]$/.test(e.key)) {
+        const lbl = (advanced ? ordered : labels)[Number(e.key) - 1];
         if (lbl) handlePickClass(lbl.id);
+      } else if (advanced && (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k")) {
+        const next = itemIndex + (e.key.toLowerCase() === "j" ? 1 : -1);
+        if (items[next]) goTo(next);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -376,20 +383,8 @@ export function TextWorkbench() {
       format_version: 1,
       position_unit: "unicode_code_point",
       exportedAt: new Date().toISOString(),
-      workspace,
-      project,
-      template: activeTemplate,
-      members,
-      labelSetVersions: labelSets,
-      guidelineVersions: guidelines,
-      items,
-      assignments: [],
-      revisions,
-      decisions,
-      sampleFieldRevisions,
-      threads,
-      importRecipes: recipes,
-      quarantineRows
+      workspace, project, template: activeTemplate, members, labelSetVersions: labelSets, guidelineVersions: guidelines,
+      items, assignments: [], revisions, decisions, sampleFieldRevisions, threads, importRecipes: recipes, quarantineRows
     });
     const blob = new Blob([raw], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -400,19 +395,284 @@ export function TextWorkbench() {
     URL.revokeObjectURL(url);
   };
 
-  if (!project || !item) {
-    return <Card>{t("work:emptyQueue")}</Card>;
-  }
+  if (!project || !item) return <Card>{t("work:emptyQueue")}</Card>;
 
   const spans = draftPayloads.filter((p) => p.type === "span");
-  const missingNums = draftSource || itemText ? detectMissingNumbersAndNames(itemText, writeText) : [];
-  const wordCount = writeText.trim() ? writeText.trim().split(/\s+/).length : 0;
+  const boxes: CanvasBox[] = draftPayloads.flatMap((p) => {
+    if (p.type === "bbox") {
+      const lbl = labels.find((l) => l.id === p.label);
+      return [{ id: p.id, x: p.x, y: p.y, w: p.w, h: p.h, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D" }];
+    }
+    if (p.type === "region" && p.shape.kind === "bbox") {
+      return [{ id: p.id, x: p.shape.x, y: p.shape.y, w: p.shape.w, h: p.shape.h, label: p.kind, color: activeLabel?.color ?? "#FFE94D" }];
+    }
+    if (p.type === "pages" && p.page === page && p.x !== undefined && p.w !== undefined && p.h !== undefined && p.y !== undefined) {
+      return [{ id: p.id, x: p.x, y: p.y, w: p.w, h: p.h, label: p.label, color: activeLabel?.color ?? "#FFE94D" }];
+    }
+    return [];
+  });
+  const polygons: CanvasPolygon[] = draftPayloads.flatMap((p) => {
+    if (p.type === "polygon") {
+      const lbl = labels.find((l) => l.id === p.label);
+      return [{ id: p.id, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D", points: p.rings[0] ?? [] }];
+    }
+    if (p.type === "contour") {
+      const key = p.keys[0];
+      return key ? [{ id: p.id, label: p.label, color: activeLabel?.color ?? "#7FD0FF", points: key.points }] : [];
+    }
+    return [];
+  });
+  const segments: TimedSegment[] = draftPayloads.flatMap((p) =>
+    p.type === "segment" ? [{ id: p.id, start: p.start, end: p.end, label: p.label ?? "", text: p.text ?? "" }] : []
+  );
+  const videoBoxes: VideoBox[] = draftPayloads.flatMap((p) => {
+    if (p.type !== "track") return [];
+    const lbl = labels.find((l) => l.id === p.label);
+    return p.keys.map((k) => ({ id: `${p.id}:${k.f}`, label: lbl?.name ?? p.label, color: lbl?.color ?? "#FFE94D", t: k.f, x: k.x, y: k.y, w: k.w, h: k.h }));
+  });
+  const counts = new Map<string, number>();
+  for (const p of draftPayloads) {
+    if ("label" in p && typeof p.label === "string") counts.set(p.label, (counts.get(p.label) ?? 0) + 1);
+  }
+
+  const setBoxes = (next: CanvasBox[]) => {
+    const kept = draftPayloads.filter((p) => p.type !== "bbox" && !(p.type === "region" && p.shape.kind === "bbox"));
+    const mapped: AnswerPayload[] = next.map((b) =>
+      primaryType === "transcribe"
+        ? { type: "region", id: b.id, shape: { kind: "bbox", x: b.x, y: b.y, w: b.w, h: b.h }, text: "", kind: b.label, order: 1, unreadable: false }
+        : { type: "bbox", id: b.id, label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId, x: b.x, y: b.y, w: b.w, h: b.h }
+    );
+    remember([...kept, ...mapped]);
+  };
+
+  const canvasLabels = { fit: t("work:media.fit"), zoomIn: t("work:media.zoomIn"), zoomOut: t("work:media.zoomOut"), missing: t("work:media.missing") };
+  const tool = primaryType === "keypoints" ? "point" : primaryType === "polygon" || primaryType === "mask" || primaryType === "contours" ? "polygon" : "box";
+
+  const stage = (
+    <>
+      {draws && (
+        <ImageCanvas
+          src={imageSrc}
+          boxes={boxes}
+          polygons={polygons}
+          marks={pointDraft.map((pt, i) => ({ id: String(i), x: pt[0], y: pt[1], label: "", color: activeLabel?.color ?? "#FFE94D" }))}
+          tool={tool}
+          label={activeLabel?.name ?? ""}
+          color={activeLabel?.color ?? "#FFE94D"}
+          labels={canvasLabels}
+          onBoxes={setBoxes}
+          onPolygons={(next) => {
+            const kept = draftPayloads.filter((p) => p.type !== "polygon" && p.type !== "contour");
+            remember([
+              ...kept,
+              ...next.map((shape) =>
+                primaryType === "contours"
+                  ? { type: "contour" as const, id: shape.id, label: shape.label, keys: [{ z: 0, points: shape.points }] }
+                  : { type: "polygon" as const, id: shape.id, label: labels.find((l) => l.name === shape.label)?.id ?? activeLabelId, rings: [shape.points] }
+              )
+            ]);
+          }}
+          onMark={(point) => {
+            const names = answers.find((a) => a.type === "keypoints")?.points ?? [];
+            const next = [...pointDraft, [point.x, point.y, 2] as [number, number, 2]];
+            if (names.length > 0 && next.length >= names.length) {
+              remember([...draftPayloads, { type: "keypoints", id: createId(), label: activeLabelId, points: next }]);
+              setPointDraft([]);
+            } else setPointDraft(next);
+          }}
+        />
+      )}
+      {audioSrc && (
+        <AudioStage
+          src={audioSrc}
+          segments={segments}
+          label={activeLabel?.name ?? ""}
+          onChange={(next) => {
+            remember([
+              ...draftPayloads.filter((p) => p.type !== "segment"),
+              ...next.map((s) => ({ type: "segment" as const, id: s.id, start: s.start, end: s.end, label: s.label, text: s.text }))
+            ]);
+          }}
+        />
+      )}
+      {videoSrc && (
+        <VideoStage
+          src={videoSrc}
+          boxes={videoBoxes}
+          label={activeLabel?.name ?? ""}
+          color={activeLabel?.color ?? "#FFE94D"}
+          onChange={(next) => {
+            const tracks = new Map<string, AnswerPayload>();
+            for (const box of next) {
+              const id = box.id.split(":")[0] ?? box.id;
+              const prev = tracks.get(id);
+              const key = { f: Math.round(box.t * 10), x: box.x, y: box.y, w: Math.max(2, box.w), h: Math.max(2, box.h) };
+              if (prev?.type === "track") tracks.set(id, { ...prev, keys: [...prev.keys, key].sort((a, b) => a.f - b.f) });
+              else tracks.set(id, { type: "track", id, label: labels.find((l) => l.name === box.label)?.id ?? activeLabelId, keys: [key], off: [] });
+            }
+            remember([...draftPayloads.filter((p) => p.type !== "track"), ...tracks.values()]);
+          }}
+        />
+      )}
+      {pdfSrc && (
+        <PdfStage
+          src={pdfSrc}
+          page={page}
+          onPage={(next) => setPage(next)}
+          boxes={boxes}
+          label={activeLabel?.name ?? ""}
+          color={activeLabel?.color ?? "#FFE94D"}
+          onBoxes={(next) => {
+            remember([
+              ...draftPayloads.filter((p) => p.type !== "pages"),
+              ...next.map((b) => ({ type: "pages" as const, id: b.id, label: b.label, page, x: b.x, y: b.y, w: b.w, h: b.h }))
+            ]);
+          }}
+        />
+      )}
+      {content.includes("cloud") && <p>{t("work:media.cloud")}</p>}
+
+      {writesText && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          {itemText && <p style={{ fontSize: "18px", background: "var(--sorot-paper)", padding: "12px", borderRadius: "10px" }}>{itemText}</p>}
+          {typeof item.content.instruction === "string" && <p>{item.content.instruction}</p>}
+          {Array.isArray(item.content.messages) && (
+            <ol>
+              {(item.content.messages as Array<{ role?: string; text?: string }>).map((m, i) => (
+                <li key={i}>{`${m.role ?? ""}: ${m.text ?? ""}`}</li>
+              ))}
+            </ol>
+          )}
+          {draftSource && <p style={{ border: "2px dashed var(--sorot-ink)", padding: "10px", borderRadius: "10px" }}>{draftSource}</p>}
+          <textarea className="sorot-input" rows={5} value={writeText} placeholder={t("work:writeHere")} onChange={(e) => { setWriteText(e.target.value); touch(); }} />
+        </div>
+      )}
+
+      {!writesText && itemText && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <p style={{ fontSize: "13px", fontWeight: 600 }}>{t(advanced ? "work:media.dragWords" : "work:selectWordsHint")}</p>
+          <WordLine
+            tokens={tokens}
+            spans={spans}
+            labels={labels}
+            anchor={anchorWordIdx}
+            advanced={advanced}
+            onClick={handleWordClick}
+            onDrag={(from, to) => {
+              const lo = Math.min(from, to);
+              const hi = Math.max(from, to);
+              addSpan(tokens[lo]!.start, tokens[hi]!.end);
+              setAnchorWordIdx(null);
+            }}
+          />
+        </div>
+      )}
+
+      {pairText && (
+        <div style={{ padding: "10px", background: "var(--sorot-paper)", borderRadius: "10px" }}>
+          <p style={{ fontSize: "16px" }}>{pairText}</p>
+          <label style={{ fontSize: "13px", fontWeight: 600, display: "block", marginTop: "8px" }}>
+            {t("work:similarity")}
+            <input type="range" min={1} max={5} value={scaleVal} onChange={(e) => { setScaleVal(Number(e.target.value)); touch(); }} /> {scaleVal}
+          </label>
+        </div>
+      )}
+
+      {has("compare") && Array.isArray(item.content.responses) && (
+        <div style={{ display: "grid", gap: "8px" }}>
+          {(item.content.responses as string[]).map((text, i) => (
+            <button key={i} type="button" className="sorot-pii-choice" aria-pressed={prefer === i} onClick={() => { setPrefer(i as 0 | 1); touch(); }}>
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {(has("qa") || primaryType === "qa") && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <input className="sorot-input" placeholder={t("work:question")} value={qaQuestion} onChange={(e) => { setQaQuestion(e.target.value); touch(); }} />
+          <label style={{ fontSize: "13px", display: "flex", gap: "6px", alignItems: "center" }}>
+            <input type="checkbox" checked={qaUnanswerable} onChange={(e) => { setQaUnanswerable(e.target.checked); if (e.target.checked) setQaAnswer(""); touch(); }} />
+            {t("work:unanswerable")}
+          </label>
+          <input className="sorot-input" placeholder={t("work:answer")} value={qaAnswer} disabled={qaUnanswerable} onChange={(e) => { setQaAnswer(e.target.value); touch(); }} />
+        </div>
+      )}
+
+      {has("fields") && (
+        <div style={{ display: "grid", gap: "8px" }}>
+          {(answers.find((a) => a.type === "fields")?.options ?? []).map((opt) => {
+            const name = typeof opt === "string" ? opt : opt.name;
+            return (
+              <label key={name} style={{ fontSize: "13px", fontWeight: 600 }}>
+                {name}
+                <input className="sorot-input" value={fieldValues[name] ?? ""} onChange={(e) => { setFieldValues({ ...fieldValues, [name]: e.target.value }); touch(); }} />
+              </label>
+            );
+          })}
+        </div>
+      )}
+
+      {spans.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+          {spans.map((s) => (
+            <span key={s.id} style={{ display: "inline-flex", gap: "4px", padding: "3px 8px", borderRadius: "8px", border: "1px solid var(--sorot-border)", background: labels.find((l) => l.id === s.label)?.color ?? "var(--sorot-paper)" }}>
+              <button type="button" onClick={() => setSelectedSpanIds((prev) => (prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id].slice(-2)))} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}>
+                {s.label}: {s.quote}
+              </button>
+              <button type="button" aria-label={t("common:delete")} onClick={() => remember(draftPayloads.filter((p) => !(p.type === "span" && p.id === s.id)))} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  const tools = (
+    <>
+      {advanced ? (
+        <LabelPalette ordered={ordered} pins={pins} active={activeLabelId} counts={counts} onPick={handlePickClass} onPin={togglePin} />
+      ) : (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+          {labels.map((lbl, idx) => (
+            <button key={lbl.id} type="button" aria-pressed={activeLabelId === lbl.id} onClick={() => handlePickClass(lbl.id)} style={{ padding: "8px 12px", borderRadius: "10px", border: activeLabelId === lbl.id ? "3px solid var(--sorot-ink)" : "2px solid var(--sorot-ink)", background: lbl.color, color: "var(--sorot-on-label)", fontWeight: 700, cursor: "pointer" }}>
+              {idx < 9 ? `${idx + 1}. ` : ""}
+              {lbl.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "14px" }}>
+        <Button variant={unsure ? "primary" : "default"} onClick={() => { setUnsure((u) => !u); touch(); }}>{t("work:unsure")}</Button>
+        <Button onClick={() => setSkipOpen((v) => !v)}>{t("work:skipWithReason")}</Button>
+        <Button onClick={() => void handleUndo()} disabled={undoStack.length === 0}>{t("work:undo")}</Button>
+        {advanced && <Button onClick={handleRedo} disabled={redoStack.length === 0}>{t("work:adv.redo")}</Button>}
+      </div>
+      {skipOpen && (
+        <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
+          <input className="sorot-input" placeholder={t("work:skipReasonPlaceholder")} value={skipReason} onChange={(e) => setSkipReason(e.target.value)} />
+          <Button onClick={() => void handleSubmit(true)}>{t("common:confirm")}</Button>
+        </div>
+      )}
+      <div style={{ marginTop: "14px" }}>
+        <Button variant="primary" style={{ width: "100%" }} disabled={submitting} onClick={() => void handleSubmit(false)}>{t("work:submitNext")}</Button>
+      </div>
+      <p style={{ fontSize: "12px", marginTop: "8px" }}>{t(advanced ? "work:media.shortcuts" : "work:shortcuts")}</p>
+      {(activeLabelSet?.sampleFields ?? []).filter((f) => f.filledBy === "annotator" && f.visibleToAnnotator && !f.archived).map((f) => (
+        <label key={f.id} style={{ display: "block", fontSize: "13px", marginTop: "6px" }}>
+          {f.name}
+          <input className="sorot-input" value={tagValues[f.id] ?? ""} onChange={(e) => { setTagValues({ ...tagValues, [f.id]: e.target.value }); touch(); }} />
+        </label>
+      ))}
+      {!advanced && <p style={{ fontSize: "13px", whiteSpace: "pre-wrap", marginTop: "12px" }}>{activeGuideline?.markdown ?? ""}</p>}
+    </>
+  );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: advanced ? "10px" : "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
         <div>
-          <h1 style={{ fontSize: "24px" }}>{project.name}</h1>
+          <h1 style={{ fontSize: advanced ? "19px" : "24px" }}>{project.name}</h1>
           <div style={{ fontSize: "13px" }}>
             {t("work:progress", { index: itemIndex + 1, total: items.length })}
             {SAVE_LABEL[saveStatus] ? ` · ${t(SAVE_LABEL[saveStatus]!)}` : ""}
@@ -421,406 +681,88 @@ export function TextWorkbench() {
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
           <Button onClick={handleExportSorotJson}>{t("work:exportMine")}</Button>
           <RowNav index={itemIndex} total={items.length} lastSeen={lastSeen} disabled={submitting} onGo={goTo} />
+          <LabelModeSwitch />
         </div>
       </div>
+      {project.blindMode && <div style={{ fontSize: "13px", fontWeight: 600 }}>{t("work:blindNotice")}</div>}
+      {warningMsg && <Card role="alert">{warningMsg}</Card>}
 
-      {project.blindMode && (
-        <div style={{ fontSize: "13px", fontWeight: 600 }}>{t("work:blindNotice")}</div>
-      )}
-      {warningMsg && (
-        <Card style={{ background: "var(--sorot-unsure)" }} role="alert">
-          {warningMsg}
-        </Card>
-      )}
-
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(260px, 1fr)", gap: "16px" }}>
-        <Card>
-          {(activeTemplate?.content.includes("image") ||
-            primaryType === "box" ||
-            primaryType === "polygon" ||
-            typeof item?.content.image === "string") && (
-            <div style={{ marginBottom: "14px" }}>
-              <ImageCanvas
-                src={
-                  typeof item?.content.image === "string"
-                    ? item.content.image
-                    : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><rect width='100%' height='100%' fill='%23F3F4F2'/><rect x='40' y='40' width='220' height='140' fill='%23FFE94D' stroke='%2317201D' stroke-width='4'/><circle cx='460' cy='180' r='70' fill='%237FD0FF' stroke='%2317201D' stroke-width='4'/></svg>"
-                }
-                imageWidth={640}
-                imageHeight={360}
-                boxes={draftPayloads
-                  .filter((p): p is Extract<AnswerPayload, { type: "bbox" }> => p.type === "bbox")
-                  .map((b) => {
-                    const lbl = labels.find((l) => l.id === b.label);
-                    return {
-                      id: b.id,
-                      x: b.x,
-                      y: b.y,
-                      w: b.w,
-                      h: b.h,
-                      label: lbl?.name ?? b.label,
-                      color: lbl?.color ?? "#FFE94D"
-                    };
-                  })}
-                onChangeBoxes={(nextBoxes) => {
-                  const nonBox = draftPayloads.filter((p) => p.type !== "bbox");
-                  const mapped: AnswerPayload[] = nextBoxes.map((b) => ({
-                    type: "bbox",
-                    id: b.id,
-                    label: labels.find((l) => l.name === b.label)?.id ?? activeLabelId,
-                    x: b.x,
-                    y: b.y,
-                    w: b.w,
-                    h: b.h
-                  }));
-                  setDraftPayloads([...nonBox, ...mapped]);
-                  touch();
-                }}
-                zoomFitLabel="0"
-                zoomInLabel="+"
-                zoomOutLabel="-"
-                deleteLabel={t("common:delete")}
-              />
+      {advanced ? (
+        <div className="sorot-adv">
+          <RowRail rows={items.map((it) => ({ id: it.id, done: revisions.some((r) => r.itemId === it.id && r.actorId === actorId && r.submittedAt), text: textOf(it) }))} index={itemIndex} disabled={submitting} onGo={goTo} />
+          <div className="sorot-adv-work">
+            <div className="sorot-adv-canvas">
+              <div className="sorot-toolbar">
+                <Button disabled={undoStack.length === 0} onClick={() => void handleUndo()}>{t("work:adv.undo")}</Button>
+                <Button disabled={redoStack.length === 0} onClick={handleRedo}>{t("work:adv.redo")}</Button>
+                <Button onClick={() => setHelp(true)}>{t("work:adv.shortcuts")}</Button>
+              </div>
+              <div className="sorot-canvas-text">{stage}</div>
             </div>
-          )}
-          {writesText ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div>
-                <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "4px" }}>
-                  {t("work:originalLocked")}
-                </div>
-                <p style={{ fontSize: "18px", background: "var(--sorot-paper)", padding: "12px", borderRadius: "10px" }}>
-                  {itemText}
-                </p>
-              </div>
-              {draftSource && (
-                <div style={{ border: "2px dashed var(--sorot-ink)", padding: "10px", borderRadius: "10px" }}>
-                  <Badge>{t("work:draftLabel")}</Badge>
-                  <p style={{ marginTop: "4px" }}>{draftSource}</p>
-                </div>
-              )}
-              <textarea
-                className="sorot-input"
-                rows={5}
-                value={writeText}
-                placeholder={t("work:writeHere")}
-                onChange={(e) => {
-                  setWriteText(e.target.value);
-                  touch();
-                }}
-              />
-              <div style={{ fontSize: "13px", display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
-                <span>{t("work:wordCount", { count: wordCount })}</span>
-                {activeTemplate?.answers[0]?.maxWords && (
-                  <span>
-                    {t("work:wordBounds", {
-                      min: activeTemplate.answers[0].minWords ?? 0,
-                      max: activeTemplate.answers[0].maxWords
-                    })}
-                  </span>
-                )}
-              </div>
-              {missingNums.length > 0 && (
-                <div style={{ fontSize: "12px", background: "var(--sorot-unsure)", padding: "6px 10px", borderRadius: "8px" }}>
-                  {t("work:numberDriftWarning", { missing: missingNums.join(", ") })}
-                </div>
-              )}
-              <div>
-                <div style={{ fontSize: "12px", fontWeight: 600 }}>{t("work:diffPreview")}</div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "4px" }}>
-                  {wordDiff(itemText, writeText).map((d, i) => (
-                    <span
-                      key={i}
-                      style={{
-                        padding: "1px 4px",
-                        borderRadius: "4px",
-                        textDecoration: d.status === "removed" ? "line-through" : "none",
-                        background:
-                          d.status === "added"
-                            ? "var(--sorot-label-1)"
-                            : d.status === "removed"
-                              ? "var(--sorot-label-2)"
-                              : "transparent"
-                      }}
-                    >
-                      {d.word}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <p style={{ fontSize: "13px", fontWeight: 600 }}>{t("work:selectWordsHint")}</p>
-              <div style={{ fontSize: "20px", lineHeight: 1.9, display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                {tokens.map((tok, idx) => {
-                  const covering = spans.filter((s) => s.start <= tok.start && s.end >= tok.end);
-                  const lbl = covering[0] ? labels.find((l) => l.id === covering[0]!.label) : undefined;
-                  const isAnchor = anchorWordIdx === idx;
-                  return (
-                    <button
-                      key={`${tok.start}-${tok.end}`}
-                      type="button"
-                      onClick={() => handleWordClick(idx)}
-                      style={{
-                        border: isAnchor ? "2px solid var(--sorot-ink)" : "1px solid transparent",
-                        borderRadius: "6px",
-                        padding: "2px 6px",
-                        cursor: "pointer",
-                        background: lbl?.color ?? (isAnchor ? "var(--sorot-active)" : "transparent"),
-                        color: lbl || isAnchor ? "var(--sorot-on-label)" : "var(--sorot-ink)",
-                        fontSize: "20px"
-                      }}
-                    >
-                      {tok.word}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {pairText && (
-                <div style={{ padding: "10px", background: "var(--sorot-paper)", borderRadius: "10px" }}>
-                  <div style={{ fontSize: "12px", fontWeight: 700 }}>{t("work:pairRight")}</div>
-                  <p style={{ fontSize: "16px" }}>{pairText}</p>
-                  <label style={{ fontSize: "13px", fontWeight: 600, display: "block", marginTop: "8px" }}>
-                    {t("work:similarity")}
-                    <input
-                      type="range"
-                      min={1}
-                      max={5}
-                      value={scaleVal}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setScaleVal(v);
-                        setDraftPayloads((prev) => [
-                          ...prev.filter((p) => p.type !== "scale"),
-                          { type: "scale", name: "similarity", value: v }
-                        ]);
-                        touch();
-                      }}
-                    />{" "}
-                    {scaleVal}
-                  </label>
-                </div>
-              )}
-
-              {primaryType === "qa" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid var(--sorot-border)", paddingTop: "10px" }}>
-                  <input
-                    className="sorot-input"
-                    placeholder={t("work:question")}
-                    value={qaQuestion}
-                    onChange={(e) => {
-                      setQaQuestion(e.target.value);
-                      touch();
-                    }}
-                  />
-                  <label style={{ fontSize: "13px", display: "flex", gap: "6px", alignItems: "center" }}>
-                    <input
-                      type="checkbox"
-                      checked={qaUnanswerable}
-                      onChange={(e) => {
-                        setQaUnanswerable(e.target.checked);
-                        if (e.target.checked) setQaAnswer("");
-                        touch();
-                      }}
-                    />
-                    {t("work:unanswerable")}
-                  </label>
-                  <input
-                    className="sorot-input"
-                    placeholder={t("work:answer")}
-                    value={qaAnswer}
-                    disabled={qaUnanswerable}
-                    onChange={(e) => {
-                      setQaAnswer(e.target.value);
-                      touch();
-                    }}
-                  />
-                </div>
-              )}
-
-              {spans.length > 0 && (
-                <div style={{ borderTop: "1px solid var(--sorot-border)", paddingTop: "10px" }}>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                    {spans.map((s) => (
-                      <span
-                        key={s.id}
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "4px",
-                          padding: "3px 8px",
-                          borderRadius: "8px",
-                          border: selectedSpanIds.includes(s.id)
-                            ? "2px solid var(--sorot-ink)"
-                            : "1px solid var(--sorot-border)",
-                          background: labels.find((l) => l.id === s.label)?.color ?? "var(--sorot-paper)",
-                          color: labels.some((l) => l.id === s.label) ? "var(--sorot-on-label)" : "var(--sorot-ink)",
-                          fontSize: "13px"
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedSpanIds((prev) =>
-                              prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id].slice(-2)
-                            )
-                          }
-                          style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}
-                        >
-                          {s.label}: {s.quote}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("common:delete")}
-                          onClick={() => applyCommand(removeSpanCommand(s.id))}
-                          style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                  {hasRelation && selectedSpanIds.length === 2 && (
-                    <div style={{ marginTop: "8px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                      {relOptions.map((opt) => {
-                        const relName = typeof opt === "string" ? opt : opt.id;
-                        return (
-                          <Button
-                            key={relName}
-                            onClick={() =>
-                              applyCommand(
-                                addPayloadCommand({
-                                  type: "relation",
-                                  id: createId(),
-                                  from: selectedSpanIds[0]!,
-                                  to: selectedSpanIds[1]!,
-                                  label: relName
-                                })
-                              )
-                            }
-                          >
-                            {relName}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </Card>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div className="sorot-card sorot-adv-side">{tools}</div>
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(260px, 1fr)", gap: "16px" }}>
+          <Card>{stage}</Card>
           <Card>
             <h2 style={{ fontSize: "16px", marginBottom: "8px" }}>{t("work:highlighters")}</h2>
-            {primaryType === "tree" && (
-              <div style={{ marginBottom: "8px" }}>
-                <input
-                  className="sorot-input"
-                  placeholder={t("work:treeSearch")}
-                  value={treeSearch}
-                  onChange={(e) => setTreeSearch(e.target.value)}
-                />
-                <div style={{ fontSize: "12px", marginTop: "4px" }}>{t("work:treeStopHint")}</div>
-              </div>
-            )}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-              {labels.map((lbl, idx) => {
-                const active = activeLabelId === lbl.id;
-                return (
-                  <button
-                    key={lbl.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => handlePickClass(lbl.id)}
-                    style={{
-                      padding: "8px 12px",
-                      borderRadius: "10px",
-                      border: active ? "3px solid var(--sorot-ink)" : "2px solid var(--sorot-ink)",
-                      background: lbl.color,
-                      color: "var(--sorot-on-label)",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      transform: active ? "translateY(-2px)" : "none"
-                    }}
-                  >
-                    {idx < 9 ? `${idx + 1}. ` : ""}
-                    {lbl.name}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "14px" }}>
-              <Button variant={unsure ? "primary" : "default"} onClick={toggleUnsure}>
-                {t("work:unsure")}
-              </Button>
-              <Button onClick={() => setSkipOpen((v) => !v)}>{t("work:skipWithReason")}</Button>
-              <Button onClick={() => void handleUndo()} disabled={undoStack.length === 0}>
-                {t("work:undo")}
-              </Button>
-            </div>
-
-            {skipOpen && (
-              <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                <input
-                  className="sorot-input"
-                  placeholder={t("work:skipReasonPlaceholder")}
-                  value={skipReason}
-                  onChange={(e) => setSkipReason(e.target.value)}
-                />
-                <Button onClick={() => void handleSubmit(true)}>{t("common:confirm")}</Button>
-              </div>
-            )}
-
-            <div style={{ marginTop: "14px" }}>
-              <Button
-                variant="primary"
-                style={{ width: "100%" }}
-                disabled={submitting}
-                onClick={() => void handleSubmit(false)}
-              >
-                {t("work:submitNext")}
-              </Button>
-            </div>
-            <p style={{ fontSize: "12px", marginTop: "8px", opacity: 0.8 }}>{t("work:shortcuts")}</p>
-          </Card>
-
-          <Card>
-            <h2 style={{ fontSize: "15px", marginBottom: "6px" }}>{t("work:aboutSample")}</h2>
-            {Object.entries(item.datasetTags).map(([k, v]) => (
-              <div key={k} style={{ fontSize: "13px" }}>
-                <strong>{k}</strong>: {String(v ?? "")}
-              </div>
-            ))}
-            {(activeLabelSet?.sampleFields ?? [])
-              .filter((f) => f.filledBy === "annotator" && f.visibleToAnnotator && !f.archived)
-              .map((f) => (
-                <label key={f.id} style={{ display: "block", fontSize: "13px", marginTop: "6px" }}>
-                  {f.name}
-                  <input
-                    className="sorot-input"
-                    value={tagValues[f.id] ?? ""}
-                    onChange={(e) => {
-                      setTagValues({ ...tagValues, [f.id]: e.target.value });
-                      touch();
-                    }}
-                  />
-                </label>
-              ))}
-          </Card>
-
-          <Card>
-            <h2 style={{ fontSize: "15px", marginBottom: "6px" }}>{t("work:guideline")}</h2>
-            <p style={{ fontSize: "13px", whiteSpace: "pre-wrap" }}>
-              {activeGuideline?.markdown ?? ""}
-            </p>
+            {tools}
           </Card>
         </div>
-      </div>
+      )}
+      <Shortcuts open={help} keys={TEXT_KEYS} onClose={() => setHelp(false)} />
+    </div>
+  );
+}
+
+function WordLine({
+  tokens, spans, labels, anchor, advanced, onClick, onDrag
+}: {
+  tokens: Array<{ word: string; start: number; end: number }>;
+  spans: Array<{ start: number; end: number; label: string }>;
+  labels: Array<{ id: string; color: string }>;
+  anchor: number | null;
+  advanced: boolean;
+  onClick: (index: number) => void;
+  onDrag: (from: number, to: number) => void;
+}) {
+  const from = useRef<number | null>(null);
+  const over = useRef<number | null>(null);
+  return (
+    <div
+      data-testid="word-line"
+      style={{ fontSize: "20px", lineHeight: 1.9, display: "flex", flexWrap: "wrap", gap: "6px" }}
+      onPointerUp={() => {
+        if (advanced && from.current !== null && over.current !== null && from.current !== over.current) onDrag(from.current, over.current);
+        from.current = null;
+        over.current = null;
+      }}
+    >
+      {tokens.map((tok, idx) => {
+        const covering = spans.filter((s) => s.start <= tok.start && s.end >= tok.end);
+        const lbl = covering[0] ? labels.find((l) => l.id === covering[0]!.label) : undefined;
+        return (
+          <button
+            key={`${tok.start}-${tok.end}`}
+            type="button"
+            onClick={() => onClick(idx)}
+            onPointerDown={() => { if (advanced) from.current = idx; }}
+            onPointerEnter={() => { if (advanced && from.current !== null) over.current = idx; }}
+            style={{
+              border: anchor === idx ? "2px solid var(--sorot-ink)" : "1px solid transparent",
+              borderRadius: "6px",
+              padding: "2px 6px",
+              cursor: "pointer",
+              background: lbl?.color ?? (anchor === idx ? "var(--sorot-active)" : "transparent"),
+              color: lbl || anchor === idx ? "var(--sorot-on-label)" : "var(--sorot-ink)",
+              fontSize: "20px"
+            }}
+          >
+            {tok.word}
+          </button>
+        );
+      })}
     </div>
   );
 }

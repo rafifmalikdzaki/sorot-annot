@@ -6,6 +6,7 @@ import { runMigrations } from "../src/db/migrations.js";
 import type { DbPort } from "../src/db/port.js";
 import { openPostgresDb } from "../src/db/postgres.js";
 import { openSqliteDb } from "../src/db/sqlite.js";
+import type { FileStorePort } from "../src/files/port.js";
 
 const adminUrl = process.env.SOROT_TEST_DATABASE_URL;
 let seq = 0;
@@ -43,13 +44,18 @@ export async function openTestDb(dialect: "sqlite" | "postgres"): Promise<DbPort
 export interface TestUser {
   id: string;
   call: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any; text: string }>;
+  /** For requests that are not JSON, such as a file upload. */
+  send: (path: string, init: RequestInit) => Promise<Response>;
 }
 
-export async function createTestServer(dialect: "sqlite" | "postgres") {
+export async function createTestServer(dialect: "sqlite" | "postgres", files?: FileStorePort) {
   const db = await openTestDb(dialect);
   const authConfig = { publicUrl: "http://127.0.0.1:3000", serverSecret: "test-only-secret-32-characters-min" };
   const auth = createAuthService(db, authConfig);
-  const app = createSorotApp({ db, authConfig });
+  const app = createSorotApp({ db, authConfig, ...(files ? { files } : {}) });
+
+  const sendAs = (cookie: string) => async (path: string, init: RequestInit) =>
+    app.request(path, { ...init, headers: { cookie, ...(init.headers as Record<string, string> | undefined) } });
 
   const client = (cookie: string) => async (method: string, path: string, body?: unknown) => {
     const res = await app.request(path, {
@@ -80,7 +86,7 @@ export async function createTestServer(dialect: "sqlite" | "postgres") {
     const totp = await call("POST", "/api/auth/totp/setup");
     const code = computeTotpCode(totp.body.secretHex, Math.floor(Date.now() / 30_000));
     await call("POST", "/api/auth/totp/verify", { code });
-    return { id: res.user.id, call };
+    return { id: res.user.id, call, send: sendAs(`sorot_session=${res.sessionToken}`) };
   }
 
   async function member(projectId: string, role: Role, username: string): Promise<TestUser> {
@@ -92,7 +98,8 @@ export async function createTestServer(dialect: "sqlite" | "postgres") {
       deviceLabel: "test"
     });
     if (!res.ok) throw new Error(res.code);
-    return { id: res.user.id, call: client(`sorot_session=${res.sessionToken}`) };
+    const cookie = `sorot_session=${res.sessionToken}`;
+    return { id: res.user.id, call: client(cookie), send: sendAs(cookie) };
   }
 
   return { db, app, auth, admin, member, close: () => db.close() };

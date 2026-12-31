@@ -1,221 +1,29 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BENIGN_LABEL, buildMaskedText, codePointLength, entitiesKey, needsPiiComment, toCodePoints, type Item, type LabelSetVersion, type PiiAnswer, type PiiEntity } from "@sorot/core";
-import { useAppStore } from "../../app/store";
+import { BENIGN_LABEL, buildMaskedText, entitiesKey, needsPiiComment, type Item, type PiiAnswer } from "@sorot/core";
 import { Badge, Button, Card } from "../../ui/primitives";
-import { errorKey, itemEntities, itemText, verifyCall } from "./api";
-import { nudge, placeMark, touchedMark, trimRange, type TextRange } from "./spans";
+import { itemEntities, itemText } from "./api";
+import { PiiSentence } from "./PiiSentence";
+import type { TextRange } from "./spans";
+import { usePiiMarks, type PiiMarks } from "./usePiiMarks";
 
-/** Keeps each floating label clear of the next mark on its line. The full name is in the list below. */
-function fitTags(root: HTMLElement) {
-  const right = root.getBoundingClientRect().right;
-  const marks = [...root.querySelectorAll<HTMLElement>("mark")].map((el) => ({ el, box: el.getClientRects()[0] }));
-  marks.forEach(({ el, box }, i) => {
-    if (!box) return;
-    const next = marks[i + 1]?.box;
-    const limit = next && Math.abs(next.top - box.top) < 4 ? next.left - 4 : right;
-    el.style.setProperty("--tag-max", `${Math.max(0, limit - box.left)}px`);
-  });
-}
-
-/** The selected part of the sentence, in characters. A selection that runs past either end counts up to that end. */
-function selectedRange(root: HTMLElement): TextRange | null {
-  const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
-  const range = sel.getRangeAt(0);
-  if (!range.intersectsNode(root)) return null;
-  const inside = document.createRange();
-  inside.selectNodeContents(root);
-  if (range.compareBoundaryPoints(Range.START_TO_START, inside) > 0) inside.setStart(range.startContainer, range.startOffset);
-  if (range.compareBoundaryPoints(Range.END_TO_END, inside) < 0) inside.setEnd(range.endContainer, range.endOffset);
-  const before = document.createRange();
-  before.selectNodeContents(root);
-  before.setEnd(inside.startContainer, inside.startOffset);
-  const start = codePointLength(before.toString());
-  return { start, end: start + codePointLength(inside.toString()) };
-}
-
-export function PiiEditor({
-  item,
-  value,
-  onChange,
-  notes = [],
-  onComment
-}: {
-  item: Item;
-  value: PiiAnswer;
-  onChange: (next: PiiAnswer) => void;
+interface Notes {
   /** Commented parts of the sentence, with the number of their thread. */
   notes?: ReadonlyArray<TextRange & { n: number }>;
   onComment?: (range: TextRange) => void;
-}) {
+}
+
+export function PiiEditor({ item, value, onChange, ...rest }: Notes & { item: Item; value: PiiAnswer; onChange: (next: PiiAnswer) => void }) {
+  return <PiiEditorView marks={usePiiMarks({ item, value, onChange })} {...rest} />;
+}
+
+/** The Simple screen: one step at a time, with everything in words. */
+export function PiiEditorView({ marks, notes = [], onComment }: Notes & { marks: PiiMarks }) {
   const { t } = useTranslation();
-  const labelSets = useAppStore((s) => s.labelSets);
-  const text = itemText(item);
-  const original = useMemo(() => itemEntities(item), [item]);
-  const chars = useMemo(() => toCodePoints(text), [text]);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [pending, setPending] = useState<TextRange | null>(null);
-  const [query, setQuery] = useState("");
-  const box = useRef<HTMLParagraphElement>(null);
-
-  const [touched, setTouched] = useState<TextRange | null>(null);
-  const [labelError, setLabelError] = useState<string | null>(null);
-
-  useLayoutEffect(() => {
-    const root = box.current;
-    if (!root) return;
-    const watcher = new ResizeObserver(() => fitTags(root));
-    watcher.observe(root);
-    fitTags(root);
-    return () => watcher.disconnect();
-  }, [value.entities]);
-
-  const labels = (labelSets[labelSets.length - 1]?.labels ?? []).filter((l) => !l.archived && l.name !== BENIGN_LABEL);
-  const colors = new Map([...labels.map((l) => [l.name, l.color] as const), [BENIGN_LABEL, "var(--sorot-border)"] as const]);
-  const { entities } = value;
-  const current = selected === null ? undefined : entities[selected];
-  const changed = entitiesKey(original) !== entitiesKey(entities);
-
-  const setEntities = (next: PiiEntity[]) => {
-    const isChanged = entitiesKey(original) !== entitiesKey(next);
-    onChange({ ...value, entities: next, maskOk: isChanged ? false : changed ? null : value.maskOk });
-  };
-  const close = () => {
-    setSelected(null);
-    setPending(null);
-    setQuery("");
-    setLabelError(null);
-  };
-
-  const openMark = (index: number) => {
-    setPending(null);
-    setQuery("");
-    setSelected(index);
-  };
-
-  const readSelection = (): TextRange | null => {
-    const range = box.current && selectedRange(box.current);
-    return range ? trimRange(text, range) : null;
-  };
-
-  const applyRange = (range: TextRange) => {
-    window.getSelection()?.removeAllRanges();
-    setTouched(null);
-    const hit = touchedMark(entities, range);
-    if (hit !== null) {
-      const mark = entities[hit]!;
-      const next = placeMark(text, entities, range, mark.label, mark.action, hit);
-      setEntities(next);
-      setPending(null);
-      setSelected(next.findIndex((e) => e.start === range.start));
-    } else {
-      setSelected(null);
-      setPending(range);
-    }
-  };
-
-  // People let go of the mouse anywhere: past the end, below the sentence, outside the card. So the whole page listens.
-  // With a finger they adjust the selection handles first, so marking waits for a button.
-  const latest = useRef({ readSelection, applyRange });
-  latest.current = { readSelection, applyRange };
-  useEffect(() => {
-    let startedHere = false;
-    let touch = window.matchMedia("(pointer: coarse)").matches;
-    const onDown = (e: PointerEvent) => {
-      startedHere = e.target instanceof Node && !!box.current?.parentElement?.contains(e.target);
-      if (startedHere) touch = e.pointerType !== "mouse";
-    };
-    const onUp = () => {
-      if (!startedHere || touch) return;
-      startedHere = false;
-      const range = latest.current.readSelection();
-      if (range) latest.current.applyRange(range);
-    };
-    const onSelect = () => {
-      const range = touch ? latest.current.readSelection() : null;
-      if (range) setTouched(range);
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("mouseup", onUp);
-    document.addEventListener("selectionchange", onSelect);
-    return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("mouseup", onUp);
-      document.removeEventListener("selectionchange", onSelect);
-    };
-  }, []);
-
-  const pickLabel = (label: string) => {
-    const range = pending ?? current;
-    if (!range) return;
-    const next = placeMark(
-      text,
-      entities,
-      { start: range.start, end: range.end },
-      label,
-      label === BENIGN_LABEL ? "retain" : !current || current.label === BENIGN_LABEL ? "mask" : current.action,
-      pending ? null : selected
-    );
-    setEntities(next);
-    close();
-  };
-
-  const newName = query.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^[_0-9]+|_+$/g, "");
-  const addLabel = async () => {
-    setLabelError(null);
-    try {
-      const { labelSet, name } = await verifyCall<{ labelSet: LabelSetVersion; name: string }>("/labels", { name: query });
-      const { labelSets: known } = useAppStore.getState();
-      useAppStore.setState({ labelSets: [...known.filter((l) => l.version !== labelSet.version), labelSet] });
-      pickLabel(name);
-    } catch (err) {
-      setLabelError(t(errorKey(err)));
-    }
-  };
-
-  const parts: Array<{ start: number; end: number; index: number | null; waiting?: boolean }> = [];
-  // Plain text, with the part still waiting for a label kept visible.
-  const plain = (start: number, end: number) => {
-    const from = pending ? Math.min(Math.max(pending.start, start), end) : end;
-    const to = pending ? Math.max(Math.min(pending.end, end), from) : end;
-    if (from > start) parts.push({ start, end: from, index: null });
-    if (to > from) parts.push({ start: from, end: to, index: null, waiting: true });
-    if (end > to) parts.push({ start: to, end, index: null });
-  };
-  let cursor = 0;
-  entities.forEach((e, index) => {
-    plain(cursor, e.start);
-    parts.push({ start: e.start, end: e.end, index });
-    cursor = e.end;
-  });
-  plain(cursor, chars.length);
-
-  // Comment numbers are drawn by CSS on empty elements: any text here would shift every selected position.
-  const withNotes = (start: number, end: number): React.ReactNode => {
-    const inside = notes.filter((n) => n.start < end && n.end > start);
-    if (inside.length === 0) return chars.slice(start, end).join("");
-    const edges = [...new Set([start, end, ...inside.flatMap((n) => [n.start, n.end])])].filter((x) => x >= start && x <= end).sort((a, b) => a - b);
-    return edges.slice(0, -1).map((from, i) => {
-      const to = edges[i + 1]!;
-      return (
-        <Fragment key={from}>
-          <span className={inside.some((n) => n.start <= from && n.end >= to) ? "sorot-noted" : undefined}>{chars.slice(from, to).join("")}</span>
-          {inside.filter((n) => n.end === to).map((n) => (
-            <span key={n.n} className="sorot-note" data-n={n.n} aria-hidden="true" />
-          ))}
-        </Fragment>
-      );
-    });
-  };
-
+  const {
+    addLabel, changed, chars, close, colors, current, entities, found, item, labelError, labels, move, newName, openMark, pending,
+    pickLabel, query, removeMark, reset, selected, setAction, setQuery, text
+  } = marks;
   const hints = (item.content.hard_negatives as Array<{ value: string; kind: string }> | undefined) ?? [];
-  const found = labels.filter((l) => l.name.toLowerCase().replaceAll("_", " ").includes(query.trim().toLowerCase().replaceAll("_", " ")));
-  const move = (edge: "start" | "end", by: 1 | -1) => {
-    if (selected === null) return;
-    const next = nudge(text, entities, selected, edge, by);
-    if (next) setEntities(next);
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -223,60 +31,10 @@ export function PiiEditor({
         <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "8px" }}>
           <p style={{ fontSize: "14px" }}>{t("verify:selectHint")}</p>
           {changed && (
-            <Button
-              onClick={() => {
-                setEntities(original);
-                close();
-              }}
-            >
-              {t("verify:reset")}
-            </Button>
+            <Button onClick={reset}>{t("verify:reset")}</Button>
           )}
         </div>
-        <p
-          ref={box}
-          aria-label={t("verify:sentence")}
-          data-testid="pii-sentence"
-          style={{ fontSize: "20px", lineHeight: 2.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-        >
-          {parts.map((p) => {
-            const content = withNotes(p.start, p.end);
-            if (p.index === null) {
-              return (
-                <span key={p.start} className={p.waiting ? "sorot-pii-waiting" : undefined}>
-                  {content}
-                </span>
-              );
-            }
-            const e = entities[p.index]!;
-            const index = p.index;
-            // Not focusable: browsers cannot drag a selection out of a focusable element.
-            // The buttons below give keyboard access.
-            return (
-              <mark
-                key={p.start}
-                data-label={e.label}
-                title={e.label}
-                data-selected={selected === index}
-                className={`sorot-pii-mark${e.action === "retain" ? " sorot-pii-keep" : ""}`}
-                style={{ "--mark": colors.get(e.label) ?? "var(--sorot-active)" } as React.CSSProperties}
-                onClick={() => {
-                  if (window.getSelection()?.isCollapsed !== false) openMark(index);
-                }}
-              >
-                {content}
-              </mark>
-            );
-          })}
-        </p>
-        {touched && (
-          <div className="sorot-pii-touchbar">
-            <Button variant="primary" onClick={() => applyRange(touched)}>
-              {t("verify:markSelection", { text: chars.slice(touched.start, touched.end).join("") })}
-            </Button>
-            <Button onClick={() => setTouched(null)}>{t("common:cancel")}</Button>
-          </div>
-        )}
+        <PiiSentence marks={marks} notes={notes} />
         {entities.length > 0 && (
           <div role="group" aria-label={t("verify:marks")} style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "10px" }}>
             {entities.map((e, index) => (
@@ -333,7 +91,7 @@ export function PiiEditor({
                   key={action}
                   variant={current.action === action ? "primary" : "default"}
                   aria-pressed={current.action === action}
-                  onClick={() => setEntities(entities.map((e, i) => (i === selected ? { ...e, action } : e)))}
+                  onClick={() => setAction(action)}
                 >
                   {t(`verify:${action}`)}
                 </Button>
@@ -349,14 +107,7 @@ export function PiiEditor({
                   </Button>
                 </span>
               ))}
-              <Button
-                onClick={() => {
-                  setEntities(entities.filter((_, i) => i !== selected));
-                  close();
-                }}
-              >
-                {t("verify:remove")}
-              </Button>
+              <Button onClick={removeMark}>{t("verify:remove")}</Button>
             </div>
           )}
           {(pending || current?.label !== BENIGN_LABEL) && (
@@ -415,7 +166,6 @@ export function PiiEditor({
     </div>
   );
 }
-
 function YesNo({
   legend,
   value,

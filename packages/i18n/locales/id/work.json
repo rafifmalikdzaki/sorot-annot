@@ -48,5 +48,56 @@
   "first": "Pertama",
   "next": "Berikutnya",
   "lastSeen": "Terakhir dilihat",
-  "rowNav": "Pindah baris"
+  "rowNav": "Pindah baris",
+  "mode": {
+    "title": "Tampilan pelabelan",
+    "simple": "Sederhana",
+    "advanced": "Lanjutan",
+    "hint": "Sederhana memandu selangkah demi selangkah. Lanjutan menampilkan daftar baris, kanvas dan semua alat sekaligus, dengan tombol pintas untuk tiap tindakan. Jawabanmu sama di keduanya."
+  },
+  "adv": {
+    "rows": "Daftar baris",
+    "findRow": "Cari baris…",
+    "filter": "Baris yang ditampilkan",
+    "all": "Semua",
+    "open": "Belum",
+    "done": "Selesai",
+    "noRows": "Tidak ada baris yang cocok.",
+    "tools": "Alat",
+    "undo": "Batalkan",
+    "redo": "Ulangi",
+    "armed": "Menandai dengan {name}",
+    "notArmed": "Pilih label dulu, atau blok teks lalu pilih label",
+    "shortcuts": "Pintasan",
+    "marks": "Tanda ({count})",
+    "pin": "Sematkan {name} di atas",
+    "unpin": "Lepas sematan {name}",
+    "keys": {
+      "label": "Pilih label. Jika ada tanda terpilih, ganti labelnya",
+      "find": "Cari label",
+      "benign": "Bukan data pribadi",
+      "marks": "Tanda sebelumnya atau berikutnya",
+      "end": "Geser akhir tanda",
+      "start": "Geser awal tanda",
+      "mask": "Samarkan atau biarkan terlihat",
+      "remove": "Hapus tanda",
+      "undo": "Batalkan",
+      "redo": "Ulangi",
+      "rows": "Baris berikutnya atau sebelumnya",
+      "allGood": "Semua benar, lanjut",
+      "submit": "Kirim dan lanjut",
+      "stop": "Tutup tanda, atau lepas label"
+    }
+  },
+  "media": {
+    "fit": "Pas",
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "missing": "Berkas ini tidak bisa ditampilkan.",
+    "wave": "Gelombang suara",
+    "said": "Ucapan",
+    "dragWords": "Seret melintasi kata untuk menandai, atau tekan 1-9 untuk label.",
+    "shortcuts": "1-9 label, J K baris, Ctrl+Z batal, Ctrl+Enter kirim, ? pintasan",
+    "cloud": "Awan titik disimpan bersama baris ini. Pilih label untuk objeknya."
+  }
 }

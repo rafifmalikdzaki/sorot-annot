@@ -58,7 +58,7 @@ async function run() {
     await locked.getByRole("heading", { name: "Request sent" }).waitFor();
     await fits(locked, "reset-requested");
     await nav(admin, "Settings");
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await admin.getByRole("heading", { name: "Password reset requests" }).waitFor();
     await admin.getByRole("listitem").filter({ hasText: "bima@uji.test" }).getByRole("button", { name: "Create reset link" }).click();
     const url = (await admin.getByTestId("reset-url").textContent())!.trim();
@@ -93,7 +93,7 @@ async function run() {
     await phone.getByText("Ready for your first batch?").waitFor();
     // Using the link closed the request.
     await nav(admin, "Settings");
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await admin.getByRole("heading", { name: "Password reset requests" }).waitFor({ state: "detached" });
     // The reset signed the old device out.
     await bima.reload({ waitUntil: "networkidle" });

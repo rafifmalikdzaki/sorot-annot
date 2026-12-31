@@ -14,6 +14,8 @@ import { cer, wer } from "@sorot/metrics";
 import { formatNumber } from "@sorot/i18n";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { ImageCanvas } from "../image/ImageCanvas";
+import { AudioStage, VideoStage } from "../media/MediaStages";
 
 export function ReviewScreen() {
   const { t } = useTranslation();
@@ -192,6 +194,38 @@ export function ReviewScreen() {
           </span>
           <Badge bg="rgba(127,208,255,0.25)">{t("review:inkLegendPartial")}</Badge>
         </div>
+
+        {typeof currentItem.content.image === "string" && (
+          <ImageCanvas
+            src={currentItem.content.image}
+            readOnly
+            label=""
+            color="#FFE94D"
+            labels={{ fit: t("work:media.fit"), zoomIn: t("work:media.zoomIn"), zoomOut: t("work:media.zoomOut"), missing: t("work:media.missing") }}
+            boxes={submittedRevs.flatMap((r, n) =>
+              r.payload.flatMap((p) => (p.type === "bbox" ? [{ id: `${r.id}-${p.id}`, x: p.x, y: p.y, w: p.w, h: p.h, label: `A${n + 1}`, color: "#FFE94D" }] : []))
+            )}
+          />
+        )}
+        {typeof currentItem.content.audio === "string" && (
+          <AudioStage
+            src={currentItem.content.audio}
+            readOnly
+            label=""
+            segments={submittedRevs.flatMap((r) => r.payload.flatMap((p) => (p.type === "segment" ? [{ id: p.id, start: p.start, end: p.end, label: p.label ?? "", text: p.text ?? "" }] : [])))}
+          />
+        )}
+        {typeof currentItem.content.video === "string" && (
+          <VideoStage
+            src={currentItem.content.video}
+            readOnly
+            label=""
+            color="#FFE94D"
+            boxes={submittedRevs.flatMap((r) =>
+              r.payload.flatMap((p) => (p.type === "track" ? p.keys.map((k) => ({ id: `${p.id}-${k.f}`, label: p.label, color: "#FFE94D", t: k.f / 10, x: k.x, y: k.y, w: k.w, h: k.h })) : []))
+            )}
+          />
+        )}
 
         <p style={{ fontSize: "20px", lineHeight: 2 }}>
           {segments.map((seg, i) => {

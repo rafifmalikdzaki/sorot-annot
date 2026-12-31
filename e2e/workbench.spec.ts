@@ -42,8 +42,6 @@ async function run() {
     };
     await page.goto(url, { waitUntil: "networkidle" });
     await button("EN").click();
-    await button("Next").click();
-    await button("Next").click();
     await button("Create project").last().click();
     await button("Label").click();
 

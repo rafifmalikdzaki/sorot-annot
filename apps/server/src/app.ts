@@ -35,6 +35,8 @@ import { detectAlerts, recordActivity, verifyLogChain, type ActivityRow } from "
 import { bodyLimit } from "hono/body-limit";
 import { memberNames } from "./members.js";
 import { need } from "./policy.js";
+import { registerMediaRoutes } from "./media.js";
+import { registerProjectSummary } from "./project-summary.js";
 import { registerVerifyRoutes } from "./verify/routes.js";
 import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
@@ -170,7 +172,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     );
     c.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://huggingface.co https://datasets-server.huggingface.co https://*.hf.co; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
     );
     if (opts.authConfig.publicUrl.startsWith("https://")) {
       c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -631,8 +633,25 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   /** Admins may reset anyone; organizers only the annotators and reviewers of their own project. */
-  const mayReset = (by: UserRecord, target: { id: string; role: string }) =>
+  const mayReset = (by: { id: string; role: string }, target: { id: string; role: string }) =>
     by.id !== target.id && (by.role === "admin" || ["annotator", "reviewer"].includes(target.role));
+
+  registerMediaRoutes(app, {
+    ...(opts.files ? { files: opts.files } : {}),
+    guard: (c, action, resource) => enforceNeed(c, action, resource),
+    signedIn: async (c) => {
+      const authRes = await requireAuth(c);
+      if (!authRes.ok) return authRes;
+      return { ok: true, actor: authRes.actor };
+    }
+  });
+
+  registerProjectSummary(app, {
+    db,
+    signedIn: requireAuth,
+    resetRequests: () => auth.resetRequests(),
+    mayReset
+  });
 
   async function projectPeople(projectId: string) {
     const members = await db.all<{ data_json: string }>("SELECT data_json FROM members WHERE project_id = ?", [projectId]);
@@ -1211,7 +1230,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         };
       }
     }
-    if (key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
+    // Project files are only served by the project route, which checks membership.
+    if (key.startsWith("p_") || key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
     const found = await opts.files.get(key, range);
     if (!found) return c.json({ error: "not_found" }, 404);
     const buf = found.data.buffer.slice(

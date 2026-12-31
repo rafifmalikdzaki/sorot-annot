@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Shell } from "./Shell";
 import { useAppStore, useIsVerifyProject } from "./store";
 import { WelcomeScreen } from "../features/auth/WelcomeScreen";
+import { ProjectsScreen } from "../features/home/ProjectsScreen";
 import { ResetInbox } from "../features/settings/PeoplePanel";
 import { VerifyHome } from "../features/verify/VerifyOverview";
 import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
@@ -11,6 +12,7 @@ import { VerifyWorkbench } from "../features/verify/VerifyWorkbench";
 const VerifyResults = lazy(() => import("../features/verify/VerifyResults").then((m) => ({ default: m.VerifyResults })));
 const VerifyReview = lazy(() => import("../features/verify/VerifyReview").then((m) => ({ default: m.VerifyReview })));
 const VerifyData = lazy(() => import("../features/verify/VerifyData").then((m) => ({ default: m.VerifyData })));
+const NewProjectScreen = lazy(() => import("../features/home/NewProjectScreen").then((m) => ({ default: m.NewProjectScreen })));
 const HomeScreen = lazy(() => import("../features/home/HomeScreen").then((m) => ({ default: m.HomeScreen })));
 const DataScreen = lazy(() => import("../features/data/DataScreen").then((m) => ({ default: m.DataScreen })));
 const SettingsScreen = lazy(() => import("../features/settings/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
@@ -26,7 +28,7 @@ const TourScreen = lazy(() => import("../features/learn/LearnScreens").then((m) 
 
 export function App() {
   const { t } = useTranslation();
-  const { ready, hydrate, route, activeProjectId, store, authState, serverDown } = useAppStore();
+  const { ready, hydrate, route, activeProjectId, store, authState, serverDown, opening } = useAppStore();
   const isVerify = useIsVerifyProject();
 
   useEffect(() => {
@@ -58,15 +60,18 @@ export function App() {
     return <WelcomeScreen />;
   }
 
+  const waiting = (
+    <div className="sorot-wait" role="status">
+      <p>{t("common:loading")}</p>
+    </div>
+  );
+  if (opening) return <Shell>{waiting}</Shell>;
+
   return (
     <Shell>
-      <Suspense
-        fallback={
-          <div className="sorot-wait" role="status">
-            <p>{t("common:loading")}</p>
-          </div>
-        }
-      >
+      <Suspense fallback={waiting}>
+      {route === "projects" && <ProjectsScreen />}
+      {route === "new-project" && <NewProjectScreen />}
       {route === "home" && <ResetInbox />}
       {route === "home" && (isVerify ? <VerifyHome key={activeProjectId} /> : <HomeScreen />)}
       {route === "data" && (isVerify ? <VerifyData key={activeProjectId} /> : <DataScreen />)}

@@ -34,6 +34,15 @@ async function run() {
 
     // Each role starts on its own page.
     const dzaki = await invite("Dzaki", "organizer");
+    await dzaki.getByRole("heading", { name: "Projects", exact: true }).waitFor();
+    await dzaki.getByRole("button", { name: /Uji PII/ }).click();
+    await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
+    await dzaki.goBack();
+    await dzaki.getByRole("heading", { name: "Projects", exact: true }).waitFor();
+    await fits(dzaki, "projects");
+    await dzaki.goForward();
+    await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
+    await dzaki.reload();
     await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
     await dzaki.getByRole("button", { name: "My account" }).click();
     await dzaki.getByRole("heading", { name: "Dzaki", exact: true }).waitFor();
@@ -42,7 +51,7 @@ async function run() {
     await dzaki.getByLabel("Email").fill("dzaki@uji.test");
     await dzaki.getByLabel("Password").fill(PASSWORD);
     await dzaki.getByRole("button", { name: "Sign in" }).click();
-    await dzaki.getByRole("heading", { name: "Progress" }).waitFor();
+    await dzaki.getByRole("heading", { name: "Projects", exact: true }).waitFor();
 
     const bima = await invite("bima");
     await bima.getByText("Ready for your first batch?").waitFor();
@@ -55,7 +64,7 @@ async function run() {
       page.getByRole("group", { name: question }).getByRole("button", { name: value }).click();
 
     await fits(bima, "account");
-    await nav(bima, "Home");
+    await nav(bima, "Overview");
     await bima.getByText("How it works").waitFor();
     await fits(bima, "home");
     await nav(bima, "Label");
@@ -202,12 +211,12 @@ async function run() {
     await phone.getByText("Batch finished. Thank you!").waitFor();
     await phoneContext.close();
 
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await nav(admin, "Review");
     await admin.getByRole("button", { name: "Approve this result" }).click();
 
     // The reviewer's own start page shows what they caught, and what was decided about it.
-    await nav(bima, "Home");
+    await nav(bima, "Overview");
     await bima.getByText("What you caught").waitFor();
     await bima.getByText("Final decisions on your rows").waitFor();
     await fits(bima, "my-home");
@@ -246,7 +255,7 @@ async function run() {
     await table.getByText(TYPO).click();
     await admin.getByRole("heading", { name: "Row details" }).waitFor();
     await fits(admin, "data-row");
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await admin.getByRole("heading", { name: "Reviewers", exact: true }).or(admin.getByRole("columnheader", { name: "Last check" })).first().waitFor();
     await fits(admin, "admin-home");
     await nav(admin, "Results");
@@ -264,7 +273,7 @@ async function run() {
     await fits(admin, "team");
     await nav(admin, "Setup");
     const tabs = admin.locator("main button");
-    for (const tab of ["Labels", "Guideline"]) {
+    for (const tab of ["Labels", "Guideline", "Project", "Connections"]) {
       const found = tabs.filter({ hasText: tab }).first();
       if (await found.count()) await found.click();
       await fits(admin, `setup-${tab.toLowerCase()}`);
@@ -273,7 +282,7 @@ async function run() {
     await admin.getByRole("main").getByRole("button", { name: "Dark", exact: true }).click();
     await fits(admin, "settings-dark");
     await admin.getByRole("main").getByRole("button", { name: "Light", exact: true }).click();
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await admin.getByRole("button", { name: "ID", exact: true }).click();
     await admin.getByRole("heading", { name: "Baris dicek per hari" }).waitFor();
     expect(problems.length === 0, `Layout problems:\n${problems.join("\n")}`);

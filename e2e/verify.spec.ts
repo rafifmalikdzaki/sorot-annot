@@ -96,7 +96,7 @@ async function run() {
     await admin.getByRole("button", { name: "Approve this result" }).click();
     await admin.getByText("No rows need your decision.").waitFor();
 
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     await admin.getByRole("button", { name: "21 Done" }).waitFor();
     await admin.getByRole("heading", { name: "Rows checked per day" }).waitFor();
     await shot(admin, "home");

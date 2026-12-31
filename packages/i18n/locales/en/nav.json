@@ -1,6 +1,6 @@
 {
   "menuLabel": "Main menu",
-  "home": "Home",
+  "home": "Overview",
   "data": "Data",
   "label": "Label",
   "review": "Review",
@@ -13,5 +13,7 @@
   "viewAs": "View as",
   "menuRoleNote": "The menu follows your role. Places you cannot open are hidden.",
   "openMenu": "Open menu",
-  "closeMenu": "Close menu"
+  "closeMenu": "Close menu",
+  "projects": "Projects",
+  "allProjects": "← All projects"
 }

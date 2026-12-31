@@ -618,6 +618,16 @@ export function registerVerifyRoutes(app: Hono, { db, hmacKey, guard }: Deps): v
     return c.json({ rows: given.map(({ id, done, clean, at }) => ({ id, done, clean, latest: at === newest })) });
   });
 
+  // How each of my rows starts, for the row list of the Advanced screen.
+  route("get", "/row-texts", "annotation.submit", async (c, ctx) => {
+    const rows = await db.all<Row & { id: string }>(
+      `SELECT i.id, i.data_json FROM items i JOIN assignments a ON a.item_id = i.id AND a.annotator_id = ?
+       WHERE i.project_id = ? AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.item_id = i.id AND d.action = 'approve')`,
+      [ctx.actor.id, ctx.projectId]
+    );
+    return c.json({ texts: Object.fromEntries(rows.map((r) => [r.id, [...String(parse<Item>(r).content.text ?? "")].slice(0, 80).join("")])) });
+  });
+
   route("get", "/tasks", "annotation.submit", async (c, ctx) => {
     const ids = (c.req.query("ids") ?? "").split(",").filter(Boolean).slice(0, 2 * BATCH_SIZE);
     if (ids.length === 0) return c.json({ tasks: [] });

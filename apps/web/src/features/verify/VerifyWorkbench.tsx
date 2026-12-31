@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { entitiesKey, needsPiiComment, type PiiAnswer, type SampleField } from "@sorot/core";
 import { useAppStore } from "../../app/store";
+import { LabelModeSwitch } from "../../ui/LabelModeSwitch";
 import { Button, Card } from "../../ui/primitives";
 import { RowNav, useLastSeen } from "../../ui/RowNav";
 import { VerifyError, errorKey, itemEntities, itemText, verifyCall, type Task, type ThreadView } from "./api";
@@ -9,7 +10,12 @@ import { RowThreads } from "./Discussion";
 import { RowTags, TagInput, hasMissingTags, reviewerFields } from "./Tags";
 import type { TextRange } from "./spans";
 import { useLoaded } from "./useLoaded";
-import { PiiEditor, PiiQuestions } from "./PiiEditor";
+import { RowRail } from "../labeling/RowRail";
+import { isTyping } from "../labeling/Shortcuts";
+import { PiiEditorView, PiiQuestions } from "./PiiEditor";
+import { PiiCanvas, PiiTools } from "./PiiWorkspace";
+import { useAnswerHistory } from "./useAnswerHistory";
+import { usePiiMarks } from "./usePiiMarks";
 import { useSavedAnswer } from "./useSavedAnswer";
 
 type Flush = ReturnType<typeof useSavedAnswer>["flush"];
@@ -38,6 +44,10 @@ export function VerifyWorkbench() {
   /** Equal to rows.length once every row is finished. */
   const [index, setIndex] = useState(0);
   const [noneLeft, setNoneLeft] = useState(false);
+  const advanced = useAppStore((s) => s.labelMode) === "advanced";
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  /** Kept from row to row, so marking the same kind of data goes on without picking again. */
+  const [armed, setArmed] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [moving, setMoving] = useState(false);
   const flush = useRef<Flush | null>(null);
@@ -115,6 +125,17 @@ export function VerifyWorkbench() {
     open(target);
   };
 
+  // The row list shows how each row starts. Without it the numbers still work.
+  const textsFor = advanced ? ids.length : 0;
+  useEffect(() => {
+    if (textsFor === 0) return;
+    let live = true;
+    verifyCall<{ texts: Record<string, string> }>("/row-texts").then((res) => live && setTexts(res.texts), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [textsFor, projectId]);
+
   const top = useRef<HTMLDivElement>(null);
   // On a phone the submit button is below the sentence, so the next one would open out of sight.
   useEffect(() => {
@@ -124,11 +145,12 @@ export function VerifyWorkbench() {
   const batch = (rows ?? []).filter((r) => r.latest);
   const checked = batch.filter((r) => r.done).length;
   const started = (rows?.length ?? 0) > 0;
+  const working = advanced && !failed && !!rows && !!currentId;
   return (
-    <div ref={top} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+    <div ref={top} style={{ display: "flex", flexDirection: "column", gap: working ? "10px" : "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
-          <h1 style={{ fontSize: "24px" }}>{t("verify:title")}</h1>
+          <h1 style={{ fontSize: working ? "19px" : "24px" }}>{t("verify:title")}</h1>
           {started && (
             <>
               <p style={{ fontSize: "14px" }}>
@@ -139,56 +161,70 @@ export function VerifyWorkbench() {
             </>
           )}
         </div>
-        {started && <RowNav index={index} total={ids.length} lastSeen={lastSeen} disabled={moving} onGo={(i) => void go(i)} />}
+        <div className="sorot-row-nav">
+          {started && <RowNav index={index} total={ids.length} lastSeen={lastSeen} disabled={moving} onGo={(i) => void go(i)} />}
+          <LabelModeSwitch />
+        </div>
       </div>
-      {failed ? (
-        <Card role="alert">
-          <p style={{ marginBottom: "8px" }}>{t("verify:loadFailed")}</p>
-          <Button onClick={() => void load()}>{t("verify:retry")}</Button>
-        </Card>
-      ) : !rows || (currentId && !current) ? (
-        <Card>{t("verify:loading")}</Card>
-      ) : !current ? (
-        <Card>
-          {noneLeft ? (
-            <p>{t("verify:empty")}</p>
-          ) : (
-            <>
-              <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(started ? "verify:batchDone" : "verify:batchFirst")}</h2>
-              {started && (
-                <div className="sorot-tiles" style={{ margin: "12px 0" }}>
-                  <div className="sorot-tile">
-                    <strong>{batch.filter((r) => r.clean).length}</strong>
-                    <span>{t("verify:batchClean")}</span>
+      <div className={working ? "sorot-adv" : "sorot-plain"}>
+        {working && (
+          <RowRail rows={rows.map((r) => ({ id: r.id, done: r.done, text: texts[r.id] ?? "" }))} index={index} disabled={moving} onGo={(i) => void go(i)} />
+        )}
+        {failed ? (
+          <Card role="alert">
+            <p style={{ marginBottom: "8px" }}>{t("verify:loadFailed")}</p>
+            <Button onClick={() => void load()}>{t("verify:retry")}</Button>
+          </Card>
+        ) : !rows || (currentId && !current) ? (
+          <Card>{t("verify:loading")}</Card>
+        ) : !current ? (
+          <Card>
+            {noneLeft ? (
+              <p>{t("verify:empty")}</p>
+            ) : (
+              <>
+                <h2 style={{ fontSize: "20px", marginBottom: "6px" }}>{t(started ? "verify:batchDone" : "verify:batchFirst")}</h2>
+                {started && (
+                  <div className="sorot-tiles" style={{ margin: "12px 0" }}>
+                    <div className="sorot-tile">
+                      <strong>{batch.filter((r) => r.clean).length}</strong>
+                      <span>{t("verify:batchClean")}</span>
+                    </div>
+                    <div className="sorot-tile">
+                      <strong>{batch.filter((r) => !r.clean).length}</strong>
+                      <span>{t("verify:batchFlagged")}</span>
+                    </div>
+                    <div className="sorot-tile">
+                      <strong>{ids.length}</strong>
+                      <span>{t("verify:batchTotal")}</span>
+                    </div>
                   </div>
-                  <div className="sorot-tile">
-                    <strong>{batch.filter((r) => !r.clean).length}</strong>
-                    <span>{t("verify:batchFlagged")}</span>
-                  </div>
-                  <div className="sorot-tile">
-                    <strong>{ids.length}</strong>
-                    <span>{t("verify:batchTotal")}</span>
-                  </div>
-                </div>
-              )}
-              <p style={{ marginBottom: "14px" }}>{t(started ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
-              <Button variant="primary" onClick={() => void load(true)}>
-                {t(started ? "verify:batchNext" : "verify:batchStart")}
-              </Button>{" "}
-              {started && <Button onClick={() => useAppStore.getState().setRoute("home")}>{t("verify:seeProgress")}</Button>}
-            </>
-          )}
-        </Card>
-      ) : (
-        <TaskView
-          key={`${current.item.id}-${current.parentId}`}
-          task={current}
-          fields={fields}
-          flushRef={flush}
-          onDone={done}
-          onReload={() => void load(false, currentId)}
-        />
-      )}
+                )}
+                <p style={{ marginBottom: "14px" }}>{t(started ? "verify:batchDoneBody" : "verify:batchFirstBody")}</p>
+                <Button variant="primary" onClick={() => void load(true)}>
+                  {t(started ? "verify:batchNext" : "verify:batchStart")}
+                </Button>{" "}
+                {started && <Button onClick={() => useAppStore.getState().setRoute("home")}>{t("verify:seeProgress")}</Button>}
+              </>
+            )}
+          </Card>
+        ) : (
+          <TaskView
+            key={`${current.item.id}-${current.parentId}`}
+            task={current}
+            fields={fields}
+            flushRef={flush}
+            onDone={done}
+            onReload={() => void load(false, currentId)}
+            advanced={advanced}
+            armed={armed}
+            onArm={setArmed}
+            onStep={(by) => {
+              if (!moving && ids[index + by]) void go(index + by);
+            }}
+          />
+        )}
+      </div>
       <Card>
         <details>
           <summary style={{ fontWeight: 700, cursor: "pointer" }}>{t("verify:guideline")}</summary>
@@ -206,13 +242,21 @@ function TaskView({
   fields,
   flushRef,
   onDone,
-  onReload
+  onReload,
+  advanced,
+  armed,
+  onArm,
+  onStep
 }: {
   task: Task;
   fields: SampleField[];
   flushRef: React.RefObject<Flush | null>;
   onDone: () => void;
   onReload: () => void;
+  advanced: boolean;
+  armed: string | null;
+  onArm: (label: string | null) => void;
+  onStep: (by: 1 | -1) => void;
 }) {
   const { t } = useTranslation();
   const { answer, change, submit, flush, state } = useSavedAnswer(task);
@@ -242,9 +286,15 @@ function TaskView({
     answer.maskOk !== false &&
     answer.sentenceOk !== false &&
     !answer.comment.trim();
+  const history = useAnswerHistory(answer, change);
   const edit = (next: PiiAnswer) => {
     setError(null);
-    change(next);
+    history.edit(next);
+  };
+  const marks = usePiiMarks({ item: task.item, value: answer, onChange: edit, armed: advanced ? armed : null });
+  const comment = (next: TextRange) => {
+    setRange(next);
+    requestAnimationFrame(() => document.getElementById("row-comment")?.focus());
   };
 
   const handleSubmit = async (final: PiiAnswer) => {
@@ -285,8 +335,7 @@ function TaskView({
         void handleSubmit(answer);
         return;
       }
-      const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-      if (typing || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTyping(e.target) || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key.toLowerCase() === "y" && untouched) allGood();
     };
     window.addEventListener("keydown", onKey);
@@ -294,23 +343,24 @@ function TaskView({
   });
 
   const status = { idle: null, dirty: "saveDirty", saving: "saveSaving", saved: "saveSaved", error: "saveError" }[state];
+  const returned = task.returnedReason && (
+    <Card style={{ background: "var(--sorot-unsure)" }} className="sorot-on-label">{t("verify:returned", { reason: task.returnedReason })}</Card>
+  );
+  const saving = status && t(`verify:${status}`);
+  // Both screens keep the same outer elements, so switching does not lose a half-typed comment.
   return (
     <>
-      {task.returnedReason && (
-        <Card style={{ background: "var(--sorot-unsure)" }}>{t("verify:returned", { reason: task.returnedReason })}</Card>
-      )}
-      <div className="sorot-verify-grid">
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 }}>
-          <PiiEditor
-            item={task.item}
-            value={answer}
-            onChange={edit}
-            notes={notes}
-            onComment={(next) => {
-              setRange(next);
-              requestAnimationFrame(() => document.getElementById("row-comment")?.focus());
-            }}
-          />
+      {!advanced && returned}
+      <div className={advanced ? "sorot-adv-work" : "sorot-verify-grid"}>
+        <div className="sorot-adv-canvas">
+          {advanced ? (
+            <>
+              {returned}
+              <PiiCanvas marks={marks} notes={notes} history={history} armed={armed} status={saving} />
+            </>
+          ) : (
+            <PiiEditorView marks={marks} notes={notes} onComment={comment} />
+          )}
           <RowThreads
             itemId={task.item.id}
             text={itemText(task.item)}
@@ -321,7 +371,8 @@ function TaskView({
             onChanged={() => void talk.reload()}
           />
         </div>
-        <Card>
+        <Card className="sorot-adv-side">
+          {advanced && <PiiTools marks={marks} history={history} armed={armed} onArm={onArm} onComment={comment} onStep={onStep} />}
           <RowTags fields={fields} tags={task.tags} />
           {reviewerFields(fields).map((f) => (
             <div key={f.id} style={{ marginBottom: "14px" }}>
@@ -345,10 +396,12 @@ function TaskView({
               {t("verify:submit")}
             </Button>
           </div>
-          <p style={{ fontSize: "13px", marginTop: "10px" }}>{t("verify:shortcuts")}</p>
-          <p aria-live="polite" data-testid="save-state" style={{ fontSize: "13px", fontWeight: 600, minHeight: "20px" }}>
-            {status && t(`verify:${status}`)}
-          </p>
+          {!advanced && (
+            <>
+              <p style={{ fontSize: "13px", marginTop: "10px" }}>{t("verify:shortcuts")}</p>
+              <p aria-live="polite" data-testid="save-state" style={{ fontSize: "13px", fontWeight: 600, minHeight: "20px" }}>{saving}</p>
+            </>
+          )}
         </Card>
       </div>
     </>

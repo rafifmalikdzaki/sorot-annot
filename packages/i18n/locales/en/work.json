@@ -48,5 +48,56 @@
   "first": "First",
   "next": "Next",
   "lastSeen": "Last seen",
-  "rowNav": "Move between rows"
+  "rowNav": "Move between rows",
+  "mode": {
+    "title": "Labeling screen",
+    "simple": "Simple",
+    "advanced": "Advanced",
+    "hint": "Simple takes you through one step at a time. Advanced shows the row list, the canvas and every tool at once, with a key for each action. Your answers are the same in both."
+  },
+  "adv": {
+    "rows": "Rows",
+    "findRow": "Find a row…",
+    "filter": "Which rows",
+    "all": "All",
+    "open": "Open",
+    "done": "Done",
+    "noRows": "No rows match.",
+    "tools": "Tools",
+    "undo": "Undo",
+    "redo": "Redo",
+    "armed": "Marking with {name}",
+    "notArmed": "Pick a label first, or select text and then pick",
+    "shortcuts": "Shortcuts",
+    "marks": "Marks ({count})",
+    "pin": "Pin {name} to the top",
+    "unpin": "Unpin {name}",
+    "keys": {
+      "label": "Pick a label. With a mark selected, change its label",
+      "find": "Search labels",
+      "benign": "Not personal data",
+      "marks": "Previous or next mark",
+      "end": "Move the end of the mark",
+      "start": "Move the start of the mark",
+      "mask": "Mask or keep visible",
+      "remove": "Remove the mark",
+      "undo": "Undo",
+      "redo": "Redo",
+      "rows": "Next or previous row",
+      "allGood": "All correct, next",
+      "submit": "Submit and next",
+      "stop": "Close the mark, or put the label away"
+    }
+  },
+  "media": {
+    "fit": "Fit",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "missing": "This file could not be shown.",
+    "wave": "Sound wave",
+    "said": "Words spoken",
+    "dragWords": "Drag across words to mark them, or press 1-9 for a label.",
+    "shortcuts": "1-9 label, J K rows, Ctrl+Z undo, Ctrl+Enter submit, ? shortcuts",
+    "cloud": "The point cloud is stored with this row. Choose a label for the object."
+  }
 }

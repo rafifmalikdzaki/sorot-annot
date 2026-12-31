@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createId, deriveItemStatus } from "@sorot/core";
+import { createId, deriveItemStatus, type Item } from "@sorot/core";
 import { importSorotJson } from "@sorot/format";
 import { applySchema, inferSchema, type InferredRole, type RawRow, type SchemaInferenceResult } from "@sorot/schema";
 import { createHuggingFaceSource, createLocalBytesSource } from "@sorot/sources";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { itemFromMedia, uploadMedia } from "../media/upload";
 import { filterItemsFuzzy } from "./fuzzy";
 
 const ALL_ROLES: InferredRole[] = [
@@ -50,6 +51,10 @@ export function DataScreen() {
   const [bulkTagId, setBulkTagId] = useState("fakultas");
   const [bulkTagVal, setBulkTagVal] = useState("FILKOM");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mediaNote, setMediaNote] = useState<string | null>(null);
+  const online = useAppStore((s) => s.store.capabilities.auth);
+  const template = useAppStore((s) => (activeProjectId ? s.templates[activeProjectId] : undefined));
+  const wantsMedia = (template?.content ?? []).some((c) => ["image", "audio", "video", "pdf", "volume", "signal"].includes(c));
 
   const activeLabelSet = labelSets[labelSets.length - 1];
 
@@ -197,6 +202,40 @@ export function DataScreen() {
       )}
       {mergeNotice && (
         <Card style={{ background: "var(--sorot-label-1)" }}>{mergeNotice}</Card>
+      )}
+
+      {wantsMedia && activeProjectId && (
+        <Card>
+          <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("data:importMedia")}</h2>
+          <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("data:importMediaHint")}</p>
+          <input
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif,audio/*,video/mp4,video/webm,application/pdf"
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = "";
+              void (async () => {
+                setErrorMsg(null);
+                setMediaNote(t("data:mediaWorking", { done: 0, total: files.length }));
+                const added: Item[] = [];
+                try {
+                  for (const [i, file] of files.entries()) {
+                    added.push(itemFromMedia(activeProjectId, await uploadMedia(file, activeProjectId, online)));
+                    setMediaNote(t("data:mediaWorking", { done: i + 1, total: files.length }));
+                  }
+                  if (added.length > 0) await appendItems(added);
+                  setMediaNote(t("data:mediaAdded", { count: added.length }));
+                } catch (err) {
+                  const code = err instanceof Error ? err.message : "";
+                  setMediaNote(null);
+                  setErrorMsg(t(code === "files_not_configured" ? "data:mediaNoStore" : code === "too_large" ? "data:mediaTooBig" : "data:mediaBad"));
+                }
+              })();
+            }}
+          />
+          {mediaNote && <p style={{ fontSize: "13px", marginTop: "8px" }}>{mediaNote}</p>}
+        </Card>
       )}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "14px" }}>

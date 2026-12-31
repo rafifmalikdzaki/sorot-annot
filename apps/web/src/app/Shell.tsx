@@ -1,24 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Role } from "@sorot/core";
-import { useAppStore, useIsVerifyProject, type RouteKey } from "./store";
+import { isManager, projectMenu, type RouteKey } from "./routes";
+import { useAppStore, useIsVerifyProject } from "./store";
 import { AppearanceSwitch } from "../ui/AppearanceSwitch";
 
-const NAV_BY_ROLE: Record<Role, RouteKey[]> = {
-  annotator: ["home", "work"],
-  reviewer: ["home", "review", "results"],
-  organizer: ["home", "data", "work", "review", "results", "team", "setup", "settings"],
-  admin: ["home", "data", "work", "review", "results", "team", "setup", "settings"]
-};
-
-const VERIFY_NAV_BY_ROLE: Record<Role, RouteKey[]> = {
-  annotator: ["home", "work"],
-  reviewer: ["home", "work", "review", "results"],
-  organizer: ["home", "data", "work", "review", "results", "team", "setup", "settings"],
-  admin: ["home", "data", "work", "review", "results", "team", "setup", "settings"]
-};
-
 const ROUTE_LABEL_KEY: Record<RouteKey, string> = {
+  projects: "nav:projects",
+  "new-project": "home:projects.new",
   home: "nav:home",
   data: "nav:data",
   work: "nav:label",
@@ -83,10 +72,9 @@ export function LanguageSwitch() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { role, setRole, route, setRoute, store, actorName, setActorName } =
-    useAppStore();
+  const { role, setRole, route, setRoute, store, actorName, setActorName, projects, people, loadPeople, activeProjectId } = useAppStore();
   const [menuOpen, setMenuOpen] = useState(false);
-  const { people, loadPeople, activeProjectId } = useAppStore();
+  const project = projects.find((p) => p.id === activeProjectId);
   const resetRequests = people.filter((p) => p.resetRequest).length;
   useEffect(() => {
     void loadPeople();
@@ -95,9 +83,9 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [loadPeople, activeProjectId, role, route === "home"]);
 
   const isVerify = useIsVerifyProject();
-  const visibleRoutes = (isVerify ? VERIFY_NAV_BY_ROLE : NAV_BY_ROLE)[role].filter(
-    (r) => r !== "team" || store.capabilities.auth
-  );
+  const sections: RouteKey[] = project
+    ? projectMenu({ role, verifying: isVerify, online: store.capabilities.auth })
+    : ["projects"];
 
   const navigate = (r: RouteKey) => {
     setRoute(r);
@@ -122,81 +110,47 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="sorot-brand-mark">{t("common:appName")}</span>
         </div>
 
-        <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-          {visibleRoutes.map((r) => {
-            const active = route === r;
-            return (
-              <button
-                key={r}
-                type="button"
-                onClick={() => navigate(r)}
-                aria-current={active ? "page" : undefined}
-                style={{
-                  textAlign: "left",
-                  padding: "8px 12px",
-                  borderRadius: "8px",
-                  border: 0,
-                  background: active ? "var(--sorot-active)" : "transparent",
-                  color: active ? "var(--sorot-on-active)" : "var(--sorot-ink)",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  fontSize: "15px"
-                }}
-              >
-                {t(ROUTE_LABEL_KEY[r])}
-                {r === "home" && resetRequests > 0 && (
-                  <span className="sorot-count" aria-label={t("settings:resetRequests")}>
-                    {resetRequests}
-                  </span>
-                )}
+        {project && (
+          <div className="sorot-side-project">
+            {(projects.length > 1 || isManager(role)) && (
+              <button type="button" onClick={() => navigate("projects")}>
+                {t("nav:allProjects")}
               </button>
-            );
-          })}
+            )}
+            <strong>{project.name}</strong>
+          </div>
+        )}
+        <nav aria-label={project?.name ?? t("nav:projects")}>
+          {sections.map((r) => (
+            <button
+              key={r}
+              type="button"
+              className="sorot-side-item"
+              onClick={() => navigate(r)}
+              aria-current={route === r || (r === "projects" && route === "new-project") ? "page" : undefined}
+            >
+              {t(ROUTE_LABEL_KEY[r])}
+              {r === "home" && resetRequests > 0 && (
+                <span className="sorot-count" aria-label={t("settings:resetRequests")}>
+                  {resetRequests}
+                </span>
+              )}
+            </button>
+          ))}
         </nav>
 
-        <div
-          style={{
-            marginTop: "auto",
-            paddingTop: "14px",
-            borderTop: "1px solid var(--sorot-border)",
-            display: "flex",
-            flexDirection: "column",
-            gap: "6px"
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => navigate("learn")}
-            style={{
-              textAlign: "left",
-              padding: "6px 10px",
-              borderRadius: "8px",
-              background: route === "learn" ? "var(--sorot-active)" : "transparent",
-              color: route === "learn" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
-              border: "none",
-              cursor: "pointer",
-              fontWeight: 600
-            }}
-          >
-            {t("nav:learn")}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate("account")}
-            style={{
-              textAlign: "left",
-              padding: "6px 10px",
-              borderRadius: "8px",
-              background: route === "account" ? "var(--sorot-active)" : "transparent",
-              color: route === "account" ? "var(--sorot-on-active)" : "var(--sorot-ink)",
-              border: "none",
-              cursor: "pointer",
-              fontWeight: 600
-            }}
-          >
-            {t("nav:account")}
-          </button>
+        <div className="sorot-side-foot">
+          {(["learn", "settings", "account"] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className="sorot-side-item"
+              onClick={() => navigate(r)}
+              aria-current={route === r ? "page" : undefined}
+            >
+              {t(ROUTE_LABEL_KEY[r])}
+            </button>
+          ))}
 
           {!store.capabilities.auth && <label style={{ fontSize: "12px", fontWeight: 600, marginTop: "6px" }}>
             {t("nav:viewAs")}

@@ -70,14 +70,20 @@ async function run() {
     await admin.reload({ waitUntil: "networkidle" });
     expect((await admin.locator("html").getAttribute("data-theme")) === "dark", "Dark mode was lost on reload");
 
-    await nav(bima, "Home");
+    await nav(bima, "Overview");
     await look(bima, "reviewer-home");
     await nav(bima, "Label");
     await look(bima, "workbench");
-    for (const name of ["Home", "Data", "Label", "Review", "Results", "Team", "Setup", "Settings", "Learn", "My account"]) {
+    for (const name of ["Overview", "Data", "Label", "Review", "Results", "Team", "Setup", "Settings", "Learn", "My account"]) {
       await side(admin, name);
       await look(admin, name.replace(" ", "-").toLowerCase());
     }
+    await side(admin, "← All projects");
+    await look(admin, "projects");
+    await admin.getByRole("button", { name: "New project" }).click();
+    await look(admin, "new-project");
+    await side(admin, "Projects");
+    await admin.getByRole("button", { name: /Uji PII/ }).click();
     await nav(admin, "Data");
     const row = admin.locator(".sorot-table tbody tr").first();
     if (await row.count()) {
@@ -101,7 +107,7 @@ async function run() {
     await bima.getByRole("button", { name: "Sign in", exact: true }).click();
     await bima.getByRole("navigation").waitFor();
     const menu = await bima.getByRole("navigation").getByRole("button").allTextContents();
-    expect(menu.join() === "Home,Label,Review,Results", `Wrong menu right after signing in: ${menu.join()}`);
+    expect(menu.join() === "Overview,Label,Review,Results", `Wrong menu right after signing in: ${menu.join()}`);
 
     // A failed load after signing in says so instead of loading forever.
     await bima.unroute("**/api/store/**");

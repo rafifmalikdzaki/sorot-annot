@@ -98,37 +98,13 @@ function DailyChecks({ hours, open }: { hours: Array<{ hour: string; n: number }
   );
 }
 
-function ProjectTitle() {
-  const { t } = useTranslation();
-  const { projects, activeProjectId, selectProject } = useAppStore();
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-      <h1 style={{ fontSize: "28px" }}>{projects.find((p) => p.id === activeProjectId)?.name}</h1>
-      {projects.length > 1 && (
-        <select
-          className="sorot-input"
-          style={{ width: "auto" }}
-          aria-label={t("home:title")}
-          value={activeProjectId ?? ""}
-          onChange={(e) => void selectProject(e.target.value)}
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      )}
-    </div>
-  );
-}
-
 export function VerifyHome() {
   const { t } = useTranslation();
+  const name = useAppStore((s) => s.projects.find((p) => p.id === s.activeProjectId)?.name);
   const { data, failed, reload } = useLoaded<Summary>("/summary", 20_000);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      <ProjectTitle />
+      <h1 style={{ fontSize: "28px" }}>{name}</h1>
       {!data ? (
         <Waiting failed={failed} onRetry={() => void reload()} />
       ) : data.team ? (

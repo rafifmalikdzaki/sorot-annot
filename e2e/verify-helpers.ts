@@ -106,7 +106,7 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
   await seed(dataDir, rows, overlap);
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const { DATABASE_URL: _unused, ...env } = process.env;
+  const { DATABASE_URL: _db, DATABASE_CA_CERT: _ca, SOROT_SECRET: _secret, SMTP_URL: _smtp, ...env } = process.env;
   const child = spawn(process.execPath, ["--experimental-strip-types", "apps/server/bin/sorot.mjs", "start"], {
   env: { ...env, SOROT_DATA: dataDir, HOST: "127.0.0.1", PORT: String(port), SOROT_URL: baseUrl, ...extraEnv },
   stdio: ["ignore", "pipe", "pipe"]
@@ -132,8 +132,8 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
     page.on("pageerror", (err) => console.error("page error:", err.message));
     return page;
   };
-  // Home carries a badge while someone waits for a new password, so its name can be longer.
-  const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  // Overview carries a badge while someone waits for a new password, so its name can be longer.
+  const nav = (page: Page, name: string) => page.getByRole("complementary").getByRole("button", { name: new RegExp(`^${name}`) }).click();
 
   const admin = await newPage();
   await admin.goto(setupUrl, { waitUntil: "networkidle" });
@@ -145,15 +145,16 @@ export async function startVerification(rows: Record<string, unknown>[], overlap
   const secret = (await admin.getByTestId("totp-secret").textContent())!.trim();
   await admin.getByLabel("Authenticator code (TOTP)").fill(totp(secret));
   await admin.getByRole("button", { name: "Confirm" }).click();
-  await admin.getByRole("navigation").waitFor();
-
+  // Admins start on the Projects page.
+  await admin.getByRole("button", { name: /Uji PII/ }).click();
+  await admin.getByRole("heading", { name: "Uji PII" }).waitFor();
 
   const invite = async (username: string, role = "reviewer") => {
     await nav(admin, "Team");
     await admin.getByTestId("invite-role").selectOption(role);
     await admin.getByRole("button", { name: "Create 7-day invite link" }).click();
     const url = (await admin.getByTestId("invite-url").textContent())!.trim();
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     const page = await newPage();
     await page.goto(url, { waitUntil: "networkidle" });
     await page.getByLabel("Name").fill(username);

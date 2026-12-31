@@ -152,13 +152,13 @@ export class VerifyError extends Error {
   }
 }
 
-export function verifyUrl(path: string): string {
-  const { apiBaseUrl, activeProjectId } = useAppStore.getState();
-  return `${apiBaseUrl}/api/verify/${activeProjectId}${path}`;
+export function verifyUrl(path: string, projectId = useAppStore.getState().activeProjectId): string {
+  return `${useAppStore.getState().apiBaseUrl}/api/verify/${projectId}${path}`;
 }
 
-export async function verifyCall<T>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(verifyUrl(path), {
+/** Pass the project when the call may still be running after someone has left it. */
+export async function verifyCall<T>(path: string, body?: unknown, projectId?: string): Promise<T> {
+  const res = await fetch(verifyUrl(path, projectId), {
     credentials: "include",
     ...(body === undefined
       ? {}

@@ -37,14 +37,16 @@ async function run() {
     const click = (name: string) => page.getByRole("button", { name, exact: true }).last().click();
     await page.goto(`${url}/app/`);
     await click("EN");
-    await fits(page, "app-wizard");
-    await click("Next");
-    await click("Next");
+    await fits(page, "app-new-project");
     await click("Create project");
-    for (const name of ["Home", "Data", "Label", "Review", "Results", "Setup", "Settings", "Learn", "My account"]) {
+    await page.getByRole("complementary").getByRole("button", { name: "Overview", exact: true }).waitFor();
+    for (const name of ["Overview", "Data", "Label", "Review", "Results", "Setup", "Settings", "Learn", "My account"]) {
       await page.getByRole("complementary").getByRole("button", { name, exact: true }).click();
       await fits(page, `app-${name.replace(" ", "-").toLowerCase()}`);
     }
+    await click("← All projects");
+    await page.getByRole("heading", { name: "Projects", exact: true }).waitFor();
+    await fits(page, "app-projects");
   };
   try {
     await Promise.all([site(), app()]);
