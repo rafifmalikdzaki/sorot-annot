@@ -22,7 +22,7 @@
     "blindMode": "Mode buta (sembunyikan jawaban orang lain)",
     "yourName": "Namamu",
     "finish": "Buat project",
-    "lead": "Pilih rancangan, lalu tambahkan datamu di layar berikutnya.",
+    "lead": "Pilih rancangan dan aturan pelabelan, lalu tambahkan data. File Parquet besar tetap di penyimpanan.",
     "startLabels": "Label awal:",
     "localeId": "Bahasa Indonesia",
     "localeEn": "Bahasa Inggris",
@@ -33,7 +33,8 @@
     "revision": "Revisi dataset",
     "overlap": "Bagian yang dicek dua orang",
     "trainFile": "Parquet latih",
-    "testFile": "Parquet uji"
+    "testFile": "Parquet uji",
+    "guideline": "Aturan pelabelan project ini"
   },
   "items": {
     "practice": "Latihan project ini",

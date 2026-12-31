@@ -44,5 +44,14 @@
   "mediaAdded": "{count} berkas ditambahkan.",
   "mediaNoStore": "Server ini belum punya tempat menyimpan berkas. Minta admin menyiapkan penyimpanan.",
   "mediaTooBig": "Berkas itu lebih besar dari 4 MB.",
-  "mediaBad": "Berkas itu bukan gambar, suara, video atau PDF yang bisa dipakai."
+  "mediaBad": "Berkas itu bukan gambar, suara, video atau PDF yang bisa dipakai.",
+  "hfKeep": "Simpan seluruh dataset",
+  "bucketTitle": "Parquet yang sudah ada di penyimpanan",
+  "bucketHint": "Unggah file Parquet di sini. File besar tetap di penyimpanan, dan baris dibuka saat seseorang melabelinya.",
+  "largeTitle": "{count} baris tetap di penyimpanan",
+  "largeHint": "Pilih kolom berisi teks yang akan dilabeli. Pencarian mulai setelah indeks selesai.",
+  "textColumn": "Kolom teks",
+  "largeStart": "Mulai melabeli",
+  "largeReady": "{count} baris siap. Pencarian mati sampai indeks selesai.",
+  "searchWaiting": "Pencarian mati sampai indeks dataset selesai. Baris tetap bisa dibuka per halaman."
 }

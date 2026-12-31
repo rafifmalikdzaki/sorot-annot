@@ -52,6 +52,7 @@ export function NewProjectScreen() {
   const [overlap, setOverlap] = useState(0.1);
   const [trainFile, setTrainFile] = useState<File | null>(null);
   const [testFile, setTestFile] = useState<File | null>(null);
+  const [guideline, setGuideline] = useState("");
   const chosen = instantiateTemplate(templateId, templateLocale);
 
   const create = async () => {
@@ -86,6 +87,7 @@ export function NewProjectScreen() {
       }
       const project = await createProject({ name, description, templateId, templateLocale, perItem, blindMode, loadSamples });
       await openProject(project.id, "data");
+      if (guideline.trim()) await useAppStore.getState().saveNewGuideline(guideline.trim());
     } catch {
       setFailed(true);
       setBusy(false);
@@ -190,6 +192,10 @@ export function NewProjectScreen() {
           <label className="sorot-check">
             <input type="checkbox" checked={loadSamples} onChange={(e) => setLoadSamples(e.target.checked)} />
             {t("home:wizard.sampleCount")}
+          </label>
+          <label>
+            {t("home:wizard.guideline")}
+            <textarea className="sorot-input" value={guideline} maxLength={4000} onChange={(e) => setGuideline(e.target.value)} />
           </label>
         </div>
         {(chosen.answers[0]?.options ?? []).length > 0 && (

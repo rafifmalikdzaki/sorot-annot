@@ -22,7 +22,7 @@
     "blindMode": "Blind mode (hide others' answers)",
     "yourName": "Your name",
     "finish": "Create project",
-    "lead": "Pick a template, then add your own data on the next screen.",
+    "lead": "Pick a template and the labeling rules, then add your data. A large Parquet file stays in storage.",
     "startLabels": "Starting labels:",
     "localeId": "Indonesian",
     "localeEn": "English",
@@ -33,7 +33,8 @@
     "revision": "Dataset revision",
     "overlap": "Share checked by two people",
     "trainFile": "Train Parquet",
-    "testFile": "Test Parquet"
+    "testFile": "Test Parquet",
+    "guideline": "Labeling rules for this project"
   },
   "items": {
     "practice": "Project practice",

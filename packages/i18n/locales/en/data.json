@@ -44,5 +44,14 @@
   "mediaAdded": "Added {count} files.",
   "mediaNoStore": "This server has nowhere to keep files. Ask an admin to set up file storage.",
   "mediaTooBig": "That file is larger than 4 MB.",
-  "mediaBad": "That file is not a picture, sound, video or PDF the app can use."
+  "mediaBad": "That file is not a picture, sound, video or PDF the app can use.",
+  "hfKeep": "Keep the whole dataset",
+  "bucketTitle": "Parquet already in the bucket",
+  "bucketHint": "Upload a Parquet file here. A large file stays in storage, and rows are opened when someone labels them.",
+  "largeTitle": "{count} rows stay in storage",
+  "largeHint": "Pick the column with the text to label. Search starts after the index is built.",
+  "textColumn": "Text column",
+  "largeStart": "Start labeling",
+  "largeReady": "{count} rows are ready. Search stays off until the index is built.",
+  "searchWaiting": "Search is off until the dataset index is built. You can still open rows by page."
 }
