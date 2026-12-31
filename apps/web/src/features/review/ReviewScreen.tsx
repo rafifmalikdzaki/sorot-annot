@@ -11,15 +11,17 @@ import { ReviewQueue } from "./ReviewQueue";
 export function ReviewScreen() {
   const { t } = useTranslation();
   const loadReviewPage = useAppStore((s) => s.loadReviewPage);
+  const loadFeedRows = useAppStore((s) => s.loadFeedRows);
   const overview = useAppStore((s) => s.overview);
   const reviewAfter = useAppStore((s) => s.reviewAfter);
   const reviewNext = useAppStore((s) => s.reviewNext);
+  const [tab, setTab] = useState<ReviewTab>(reviewStart.tab);
   useEffect(() => {
-    void loadReviewPage(0);
-  }, [loadReviewPage]);
+    if (tab === "queue") void loadReviewPage(0);
+    else void loadFeedRows();
+  }, [tab, loadReviewPage, loadFeedRows]);
   useLiveRefresh();
   const waiting = overview?.decision ?? useRows().filter((r) => r.state === "decision").length;
-  const [tab, setTab] = useState<ReviewTab>(reviewStart.tab);
   const open = (next: ReviewTab, itemId: string | null = null) => {
     openReviewAt(next, itemId);
     setTab(next);

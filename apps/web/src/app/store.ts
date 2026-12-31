@@ -118,6 +118,8 @@ export interface AppState {
   refreshActivity: () => Promise<void>;
   /** Loads every row through the chunked job API, for review and export. */
   loadFullProject: () => Promise<void>;
+  /** Loads the first page of rows again, so the results feed is not stuck on the review queue. */
+  loadFeedRows: () => Promise<void>;
   /** Loads the rows waiting for a reviewer, one page at a time. */
   loadReviewPage: (after?: number) => Promise<void>;
   /** Asks the server for the next reserved labeling batch. */
@@ -210,6 +212,10 @@ const SIGNED_OUT = {
 
 /** Counts project switches, so a slow reply for one project never lands in another. */
 let turn = 0;
+/** The review queue holds only rows waiting for a decision. The feed needs the ordinary row page. */
+let itemScope: "rows" | "review" = "rows";
+let pageTurn = 0;
+const reviewing = () => itemScope === "review";
 
 function viewer(state: AppState, projectId: string | null): Viewer {
   return {
@@ -523,6 +529,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       manager ? store.listQuarantineRows(projectId) : Promise.resolve([]),
       store.listMembers(projectId)
     ]);
+    itemScope = "rows";
     let items: Item[] = [];
     let revisions: AnnotationRevision[] = [];
     let decisions: Decision[] = [];
@@ -744,6 +751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async loadFullProject() {
     const { store, activeProjectId, apiBaseUrl, items, itemTotal } = get();
     if (!store.capabilities.auth || !activeProjectId || items.length >= itemTotal) return;
+    itemScope = "rows";
     const collected: Item[] = [];
     const collectedRevs: AnnotationRevision[] = [];
     const collectedDecs: Decision[] = [];
@@ -763,11 +771,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  async loadFeedRows() {
+    const { store, activeProjectId, apiBaseUrl } = get();
+    if (!store.capabilities.auth || !activeProjectId) return;
+    const mine = ++pageTurn;
+    itemScope = "rows";
+    const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50`, { credentials: "include" });
+    if (!res.ok || mine !== pageTurn || get().activeProjectId !== activeProjectId) return;
+    const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; total: number };
+    set({ items: page.items, revisions: page.revisions, decisions: page.decisions, itemTotal: page.total });
+  },
+
   async loadReviewPage(after = 0) {
     const { store, activeProjectId, apiBaseUrl } = get();
     if (!store.capabilities.auth || !activeProjectId) return;
+    const mine = ++pageTurn;
+    itemScope = "review";
     const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&state=decision&after=${after}`, { credentials: "include" });
-    if (!res.ok || get().activeProjectId !== activeProjectId) return;
+    if (!res.ok || mine !== pageTurn || get().activeProjectId !== activeProjectId) return;
     const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null };
     set({
       items: page.items,
@@ -818,6 +839,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       decisions: added(now.decisions, loaded[1]),
       threads: state(loaded[2]) !== state(now.threads) && comments(loaded[2]) >= comments(now.threads) ? loaded[2] : now.threads
     }));
+    // The feed builds each event from its row. A new answer can land on a row this page has not loaded.
+    if (store.capabilities.auth && !reviewing()) {
+      const known = new Set(get().items.map((item) => item.id));
+      const missing = [...new Set(loaded[0].map((rev) => rev.itemId))].filter((id) => !known.has(id)).slice(0, 100);
+      const fetched: Item[] = [];
+      for (const id of missing) {
+        const res = await fetch(`${get().apiBaseUrl}/api/store/items/${id}`, { credentials: "include" }).catch(() => null);
+        if (!res?.ok) continue;
+        const item = (await res.json()) as Item | null;
+        if (item?.id) fetched.push(item);
+      }
+      if (fetched.length > 0 && get().activeProjectId === projectId && !reviewing()) {
+        set((now) => ({ items: [...now.items, ...fetched.filter((item) => !now.items.some((have) => have.id === item.id))] }));
+      }
+    }
     // Someone who joined after this page was opened has no name here yet.
     const named = new Set([...get().people.map((p) => p.id), ...get().members.map((m) => m.userId), get().actorId]);
     if (store.capabilities.auth && get().revisions.some((r) => !named.has(r.actorId))) {
