@@ -723,11 +723,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async appendItems(newItems, newQuarantine = [], recipe) {
     const { store, activeProjectId } = get();
-    if (!activeProjectId) return;
+    const projectId = newItems[0]?.projectId ?? activeProjectId;
+    if (!projectId) return;
     await store.putItems(newItems);
     if (newQuarantine.length > 0) await store.putQuarantineRows(newQuarantine);
     if (recipe) await store.putImportRecipe(recipe);
-    await get().selectProject(activeProjectId);
+    await get().selectProject(projectId);
   },
 
   async appendRevision(rev) {

@@ -4,6 +4,7 @@ import { instantiateTemplate, type BuiltinTemplateId } from "@sorot/template";
 import { createAuthClient } from "@sorot/store-server";
 import { useAppStore } from "../../app/store";
 import { Badge, Button, Card } from "../../ui/primitives";
+import { importLocalFileIntoProject } from "../data/importLocalFile";
 
 /**
  * Templates whose whole path works: import, label, review and export.
@@ -37,7 +38,7 @@ const STEPS = ["project", "source", "map", "invite", "start"] as const;
 
 export function NewProjectScreen() {
   const { t } = useTranslation();
-  const { locale, store, createProject, openProject, setRoute, projects, apiBaseUrl } = useAppStore();
+  const { locale, store, createProject, openProject, setRoute, projects, apiBaseUrl, appendItems, revisions } = useAppStore();
   const online = store.capabilities.auth;
   const [step, setStep] = useState<(typeof STEPS)[number]>("project");
   const [templateId, setTemplateId] = useState<BuiltinTemplateId>("highlight");
@@ -246,23 +247,41 @@ export function NewProjectScreen() {
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (!file || !projectId) return;
+              e.target.value = "";
               void (async () => {
-                if (file.name.endsWith(".parquet")) {
-                  const uploaded = await fetch(`/api/projects/${projectId}/sources/upload`, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: { "content-type": "application/vnd.apache.parquet" },
-                    body: file
-                  });
-                  if (!uploaded.ok) throw new Error("upload");
-                  const probe = (await uploaded.json()) as { sourceId: string; columns: string[] };
-                  setTextColumn(probe.columns.includes("text") ? "text" : (probe.columns[0] ?? "text"));
-                  setSourceNote(probe.sourceId);
-                  setStep("map");
-                  return;
+                setBusy(true);
+                setFailed(false);
+                setSourceNote(t("common:loading"));
+                try {
+                  if (file.name.endsWith(".parquet")) {
+                    const uploaded = await fetch(`/api/projects/${projectId}/sources/upload`, {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "content-type": "application/vnd.apache.parquet" },
+                      body: file
+                    });
+                    if (!uploaded.ok) throw new Error("upload");
+                    const probe = (await uploaded.json()) as { sourceId: string; columns: string[] };
+                    setTextColumn(probe.columns.includes("text") ? "text" : (probe.columns[0] ?? "text"));
+                    setSourceNote(probe.sourceId);
+                    setStep("map");
+                    return;
+                  }
+                  const imported = await importLocalFileIntoProject(
+                    projectId,
+                    file,
+                    revisions.length > 0,
+                    appendItems
+                  );
+                  setSourceNote(t("home:wizard.importedRows", { count: imported.itemCount }));
+                  setStep("invite");
+                } catch {
+                  setFailed(true);
+                  setSourceNote(null);
+                } finally {
+                  setBusy(false);
                 }
-                setStep("map");
-              })().catch(() => setFailed(true));
+              })();
             }}
           />
           <Button onClick={() => setStep("invite")}>{t("home:wizard.skipSource")}</Button>
