@@ -8,6 +8,10 @@
 #
 # With FastAPI + MCP Agent sidecar:
 #   docker compose --profile agent up -d
+#
+# With the self-hosted RustFS bucket:
+#   docker compose --profile storage up -d
+# Then set S3_ENDPOINT=http://rustfs:9000, S3_BUCKET=sorot, and the RustFS keys.
 
 services:
   sorot:
@@ -51,6 +55,20 @@ services:
       timeout: 5s
       retries: 5
 
+  rustfs:
+    image: rustfs/rustfs:latest
+    profiles: ["storage"]
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      RUSTFS_ACCESS_KEY: "${RUSTFS_ACCESS_KEY:-sorot-rustfs}"
+      RUSTFS_SECRET_KEY: "${RUSTFS_SECRET_KEY:-sorot-rustfs-change-me}"
+    volumes:
+      - sorot_rustfs:/data
+    command: server /data --console-address :9001
+
   agent:
     build:
       context: .
@@ -69,3 +87,4 @@ services:
 volumes:
   sorot_data:
   sorot_pg:
+  sorot_rustfs:

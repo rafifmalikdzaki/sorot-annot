@@ -62,6 +62,7 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
               ...(env.S3_REGION ? { region: env.S3_REGION } : {})
             })
           : undefined;
+      await files?.ensureReady?.();
       const mailSender =
         env.SMTP_URL && env.MAIL_FROM
           ? createNodemailerSender(env.SMTP_URL, env.MAIL_FROM)

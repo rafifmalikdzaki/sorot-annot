@@ -81,6 +81,7 @@ export async function startNodeServer() {
           ...(process.env.S3_REGION ? { region: process.env.S3_REGION } : {})
         })
       : createDiskFileStore(join(dataDir, "files"));
+  await files.ensureReady?.();
 
   const mailSender =
     process.env.SMTP_URL && process.env.MAIL_FROM

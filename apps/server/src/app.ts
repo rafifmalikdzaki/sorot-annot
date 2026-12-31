@@ -1263,7 +1263,7 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       }
     }
     // Project files are only served by the project route, which checks membership.
-    if (key.startsWith("p_") || key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
+    if (key.startsWith("p_") || key.startsWith("d_") || key.split(/[\\/]/).includes("..") || key.includes("\0")) return c.json({ error: "not_found" }, 404);
     const found = await opts.files.get(key, range);
     if (!found) return c.json({ error: "not_found" }, 404);
     const buf = found.data.buffer.slice(
