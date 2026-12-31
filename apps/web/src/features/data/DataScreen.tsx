@@ -205,6 +205,7 @@ export function DataScreen() {
       {mergeNotice && (
         <Card style={{ background: "var(--sorot-label-1)" }}>{mergeNotice}</Card>
       )}
+      {mediaNote && <p style={{ fontSize: "13px" }}>{mediaNote}</p>}
 
       {tab === "add" && wantsMedia && activeProjectId && (
         <Card>
@@ -236,7 +237,6 @@ export function DataScreen() {
               })();
             }}
           />
-          {mediaNote && <p style={{ fontSize: "13px", marginTop: "8px" }}>{mediaNote}</p>}
         </Card>
       )}
 

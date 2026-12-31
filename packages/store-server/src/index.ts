@@ -122,8 +122,8 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       }
       if (!res.ok) throw new Error(`appendRevision failed: ${res.status}`);
     },
-    async listRevisions(projectId, itemId) {
-      const q = itemId ? `?itemId=${encodeURIComponent(itemId)}` : "";
+    async listRevisions(projectId, itemId, since) {
+      const q = itemId ? `?itemId=${encodeURIComponent(itemId)}` : since ? `?since=${encodeURIComponent(since)}` : "";
       return reqJson(`/api/store/projects/${projectId}/revisions${q}`);
     },
     async listVisibleRevisions(projectId, itemId, viewer) {
@@ -144,8 +144,8 @@ export function createServerStore(opts: ServerStoreOptions): StorePort {
       }
       if (!res.ok) throw new Error(`appendDecision failed: ${res.status}`);
     },
-    async listDecisions(projectId, itemId) {
-      const q = itemId ? `?itemId=${encodeURIComponent(itemId)}` : "";
+    async listDecisions(projectId, itemId, since) {
+      const q = itemId ? `?itemId=${encodeURIComponent(itemId)}` : since ? `?since=${encodeURIComponent(since)}` : "";
       return reqJson(`/api/store/projects/${projectId}/decisions${q}`);
     },
 

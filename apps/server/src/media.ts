@@ -144,9 +144,9 @@ export function registerMediaRoutes(
   app.get("/api/projects/:id/media/:file", async (c) => {
     const projectId = c.req.param("id");
     const file = c.req.param("file");
-    if (!PROJECT.test(projectId) || !FILE.test(file)) return c.json({ error: "not_found" }, 404);
     const authRes = await opts.signedIn(c);
     if (!authRes.ok) return authRes.response;
+    if (!PROJECT.test(projectId) || !FILE.test(file)) return c.json({ error: "not_found" }, 404);
     if (!opts.files) return c.json({ error: "files_not_configured" }, 503);
     if (authRes.actor && authRes.actor.role !== "admin" && !authRes.actor.projectIds.includes(projectId)) {
       return c.json({ error: "not_found" }, 404);
