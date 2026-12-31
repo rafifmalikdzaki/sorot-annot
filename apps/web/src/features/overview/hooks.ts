@@ -70,7 +70,10 @@ export function useNames(): (actorId: string) => string {
     if (role === "annotator" && blind) map.clear();
     else if (blind) [...new Set(revisions.map((r) => r.actorId))].sort().forEach((id, i) => map.set(id, t("overview:personNumber", { number: i + 1 })));
     else {
-      for (const m of members) map.set(m.userId ?? m.id, m.displayName);
+      for (const m of members) {
+        const name = m.displayName || (m as { name?: string }).name;
+        if (name) map.set(m.userId ?? m.id, name);
+      }
       for (const p of people) map.set(p.id, p.name);
     }
     map.set(actorId, actorName);

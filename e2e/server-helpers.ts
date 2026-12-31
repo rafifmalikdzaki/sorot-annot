@@ -59,7 +59,7 @@ export async function startServer(extraEnv: Record<string, string> = {}, texts?:
   await seed(dataDir, texts);
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const { DATABASE_URL: _unused, ...env } = process.env;
+  const { DATABASE_URL: _unused, SOROT_SECRET: _secret, DATABASE_CA_CERT: _ca, ...env } = process.env;
   const child = spawn(process.execPath, ["--experimental-strip-types", "apps/server/bin/sorot.mjs", "start"], {
   env: { ...env, SOROT_DATA: dataDir, HOST: "127.0.0.1", PORT: String(port), SOROT_URL: baseUrl, ...extraEnv },
   stdio: ["ignore", "pipe", "pipe"]
@@ -85,8 +85,8 @@ export async function startServer(extraEnv: Record<string, string> = {}, texts?:
     page.on("pageerror", (err) => console.error("page error:", err.message));
     return page;
   };
-  // Home carries a badge while someone waits for a new password, so its name can be longer.
-  const nav = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  // Overview carries a badge while someone waits for a new password, so its name can be longer.
+  const nav = (page: Page, name: string) => page.getByRole("complementary").getByRole("button", { name: new RegExp(`^${name}`) }).click();
 
   const admin = await newPage();
   await admin.goto(setupUrl, { waitUntil: "networkidle" });
@@ -98,16 +98,15 @@ export async function startServer(extraEnv: Record<string, string> = {}, texts?:
   const secret = (await admin.getByTestId("totp-secret").textContent())!.trim();
   await admin.getByLabel("Authenticator code (TOTP)").fill(totp(secret));
   await admin.getByRole("button", { name: "Confirm" }).click();
-  await admin.getByRole("navigation").waitFor();
-
+  await admin.getByRole("button", { name: /Uji/ }).click();
+  await admin.getByRole("heading", { name: "Uji" }).waitFor();
 
   const invite = async (username: string, role = "reviewer") => {
-    await nav(admin, "Settings");
-    await admin.getByRole("button", { name: "Team & Invites" }).click();
+    await nav(admin, "Team");
     await admin.getByTestId("invite-role").selectOption(role);
     await admin.getByRole("button", { name: "Create 7-day invite link" }).click();
     const url = (await admin.getByTestId("invite-url").textContent())!.trim();
-    await nav(admin, "Home");
+    await nav(admin, "Overview");
     const page = await newPage();
     await page.goto(url, { waitUntil: "networkidle" });
     await page.getByLabel("Name").fill(username);
@@ -115,7 +114,7 @@ export async function startServer(extraEnv: Record<string, string> = {}, texts?:
     await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByLabel("Repeat password").fill(PASSWORD);
     await page.getByRole("button", { name: "Confirm" }).click();
-    await page.getByRole("navigation").waitFor();
+    await page.getByRole("complementary").waitFor();
     return page;
   };
   const stop = async (failed: boolean) => {

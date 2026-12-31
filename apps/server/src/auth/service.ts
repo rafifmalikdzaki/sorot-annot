@@ -1140,6 +1140,7 @@ export function createAuthService(db: DbPort, cfg: AuthConfig) {
           projectId: inv.project_id,
           userId,
           name: input.displayName?.trim().slice(0, 80) || uname,
+          displayName: input.displayName?.trim().slice(0, 80) || uname,
           role: inv.role,
           createdAt: nowIso
         };

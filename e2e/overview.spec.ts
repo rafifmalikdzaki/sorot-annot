@@ -83,7 +83,7 @@ async function run() {
     await fits(admin, "g-add");
 
     // An annotator still gets their own simple start page, and nobody else's answers.
-    await nav(ani, "Home");
+    await nav(ani, "Overview");
     expect((await ani.locator(".sorot-tile").count()) === 0, "Annotators should not see the team dashboard");
     // A reviewer in a blind project never sees names.
     const rini = await invite("rini", "reviewer");

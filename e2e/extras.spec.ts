@@ -11,10 +11,10 @@ import { expect, shot, startServer } from "./server-helpers.ts";
 const DIST = join(process.cwd(), "dist-pages");
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
-const go = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${name}`) }).click();
+const go = (page: Page, name: string) => page.getByRole("complementary").getByRole("button", { name: new RegExp(`^${name}`) }).click();
 
 async function addTag(page: Page, name: string, choices: string[], required: boolean) {
-  await go(page, "Settings");
+  await go(page, "Setup");
   await press(page, "Sample tags");
   await press(page, "Add tag");
   await page.getByLabel("Name", { exact: true }).fill(name);
@@ -47,9 +47,9 @@ async function withoutServer() {
   try {
     await page.goto(url, { waitUntil: "networkidle" });
     await press(page, "EN");
-    await press(page, "Next");
-    await press(page, "Next");
+    await page.getByRole("heading", { name: "New project" }).waitFor();
     await page.getByRole("button", { name: "Create project", exact: true }).last().click();
+    await go(page, "Label");
     await addTag(page, "Difficulty", ["Easy", "Hard"], true);
     await shot(page, "x-tags");
     await fits(page, "x-tags");
@@ -201,7 +201,7 @@ async function withServer() {
     await budi.getByText("Ya, positif.").waitFor();
 
     await ani.reload({ waitUntil: "networkidle" });
-    await nav(ani, "Home");
+    await nav(ani, "Overview");
     await ani.getByRole("heading", { name: "Your discussions" }).waitFor();
     await ani.getByText("Ya, positif.").waitFor();
     await shot(ani, "x-home");

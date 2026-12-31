@@ -1457,7 +1457,10 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     const rows = await db.all<{ data_json: string }>("SELECT data_json FROM members WHERE project_id = ?", [
       projectId
     ]);
-    const members = rows.map((r) => JSON.parse(r.data_json) as { email?: string | null });
+    const members = rows.map((r) => {
+      const m = JSON.parse(r.data_json) as { email?: string | null; name?: string; displayName?: string; userId?: string };
+      return { ...m, displayName: m.displayName ?? m.name ?? m.userId ?? "" };
+    });
     const manager = !guard.actor || guard.actor.role === "admin" || guard.actor.role === "organizer";
     return c.json(manager ? members : members.map((m) => ({ ...m, email: null })));
   });

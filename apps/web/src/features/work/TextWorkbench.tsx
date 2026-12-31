@@ -402,6 +402,7 @@ export function TextWorkbench() {
   if (!project || !item) return <Card>{t("work:emptyQueue")}</Card>;
 
   const spans = draftPayloads.filter((p) => p.type === "span");
+  const picked = spans.find((s) => s.id === selectedSpanIds.at(-1));
   const boxes: CanvasBox[] = draftPayloads.flatMap((p) => {
     if (p.type === "bbox") {
       const lbl = labels.find((l) => l.id === p.label);
@@ -560,7 +561,6 @@ export function TextWorkbench() {
             spans={spans}
             labels={labels}
             anchor={anchorWordIdx}
-            advanced={advanced}
             onClick={handleWordClick}
             onDrag={(from, to) => {
               const lo = Math.min(from, to);
@@ -620,9 +620,9 @@ export function TextWorkbench() {
       {spans.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
           {spans.map((s) => (
-            <span key={s.id} style={{ display: "inline-flex", gap: "4px", padding: "3px 8px", borderRadius: "8px", border: "1px solid var(--sorot-border)", background: labels.find((l) => l.id === s.label)?.color ?? "var(--sorot-paper)" }}>
+            <span key={s.id} style={{ display: "inline-flex", gap: "4px", padding: "3px 8px", borderRadius: "8px", border: selectedSpanIds.includes(s.id) ? "2px solid var(--sorot-ink)" : "1px solid var(--sorot-border)", background: labels.find((l) => l.id === s.label)?.color ?? "var(--sorot-paper)" }}>
               <button type="button" onClick={() => setSelectedSpanIds((prev) => (prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id].slice(-2)))} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 600 }}>
-                {s.label}: {s.quote}
+                {labels.find((l) => l.id === s.label)?.name ?? s.label}: {s.quote}
               </button>
               <button type="button" aria-label={t("common:delete")} onClick={() => remember(draftPayloads.filter((p) => !(p.type === "span" && p.id === s.id)))} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700 }}>×</button>
             </span>
@@ -674,7 +674,7 @@ export function TextWorkbench() {
           />
         </div>
       ))}
-      {item && <RowThreads key={item.id} itemId={item.id} text={itemText} range={null} onUnsent={setUnsent} />}
+      {item && <RowThreads key={item.id} itemId={item.id} text={itemText} range={picked ? { start: picked.start, end: picked.end } : null} onUnsent={setUnsent} />}
       {!advanced && <p style={{ fontSize: "13px", whiteSpace: "pre-wrap", marginTop: "12px" }}>{activeGuideline?.markdown ?? ""}</p>}
     </>
   );
@@ -714,7 +714,7 @@ export function TextWorkbench() {
           </div>
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(260px, 1fr)", gap: "16px" }}>
+        <div className="sorot-two-columns">
           <Card>{stage}</Card>
           <Card>
             <h2 style={{ fontSize: "16px", marginBottom: "8px" }}>{t("work:highlighters")}</h2>
@@ -728,13 +728,12 @@ export function TextWorkbench() {
 }
 
 function WordLine({
-  tokens, spans, labels, anchor, advanced, onClick, onDrag
+  tokens, spans, labels, anchor, onClick, onDrag
 }: {
   tokens: Array<{ word: string; start: number; end: number }>;
   spans: Array<{ start: number; end: number; label: string }>;
   labels: Array<{ id: string; color: string }>;
   anchor: number | null;
-  advanced: boolean;
   onClick: (index: number) => void;
   onDrag: (from: number, to: number) => void;
 }) {
@@ -745,7 +744,7 @@ function WordLine({
       data-testid="word-line"
       style={{ fontSize: "20px", lineHeight: 1.9, display: "flex", flexWrap: "wrap", gap: "6px" }}
       onPointerUp={() => {
-        if (advanced && from.current !== null && over.current !== null && from.current !== over.current) onDrag(from.current, over.current);
+        if (from.current !== null && over.current !== null && from.current !== over.current) onDrag(from.current, over.current);
         from.current = null;
         over.current = null;
       }}
@@ -758,8 +757,8 @@ function WordLine({
             key={`${tok.start}-${tok.end}`}
             type="button"
             onClick={() => onClick(idx)}
-            onPointerDown={() => { if (advanced) from.current = idx; }}
-            onPointerEnter={() => { if (advanced && from.current !== null) over.current = idx; }}
+            onPointerDown={() => { from.current = idx; }}
+            onPointerEnter={() => { if (from.current !== null) over.current = idx; }}
             style={{
               border: anchor === idx ? "2px solid var(--sorot-ink)" : "1px solid transparent",
               borderRadius: "6px",

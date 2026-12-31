@@ -688,10 +688,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       decisions: added(now.decisions, loaded[1]),
       threads: state(loaded[2]) !== state(now.threads) && comments(loaded[2]) >= comments(now.threads) ? loaded[2] : now.threads
     }));
+    // Someone who joined after this page was opened has no name here yet.
     const named = new Set([...get().people.map((p) => p.id), ...get().members.map((m) => m.userId), get().actorId]);
     if (store.capabilities.auth && get().revisions.some((r) => !named.has(r.actorId))) {
       const members = await store.listMembers(projectId).catch(() => null);
       if (members && get().activeProjectId === projectId) set({ members });
+      await get().loadPeople();
     }
   },
 
