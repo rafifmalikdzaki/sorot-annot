@@ -46,6 +46,7 @@ export function DataScreen() {
   const [hfStatus, setHfStatus] = useState<string | null>(null);
   const [hfLicense, setHfLicense] = useState<string | null>(null);
   const [hfFallback, setHfFallback] = useState<string[]>([]);
+  const [hfRevision, setHfRevision] = useState("main");
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [picked, setPicked] = useState<"rows" | "add" | null>(null);
   const tab = picked ?? (items.length > 0 ? "rows" : "add");
@@ -71,12 +72,18 @@ export function DataScreen() {
     if (!res.ok) throw new Error("register");
     const registered = (await res.json()) as { jobId?: string; rowCount?: number };
     if (registered.jobId) {
+      let done = false;
       for (let i = 0; i < 500; i += 1) {
-        const step = await fetch(`/api/jobs/${registered.jobId}/step`, { method: "POST", credentials: "include" });
-        if (!step.ok) break;
-        const progress = (await step.json()) as { status: string };
-        if (progress.status === "done") break;
+        const status = await fetch(`/api/jobs/${registered.jobId}`, { credentials: "include" });
+        if (!status.ok) break;
+        const progress = (await status.json()) as { status: string };
+        if (progress.status === "done") {
+          done = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
       }
+      if (!done) setSourceNote(t("data:searchBuilding"));
     }
     setSourceNote(t("data:largeReady", { count: registered.rowCount ?? large?.rowCount ?? 0 }));
     setLarge(null);
@@ -171,6 +178,7 @@ export function DataScreen() {
       const desc = await src.describe();
       setHfLicense(desc.license);
       setHfFallback(desc.fallbackReasons ?? []);
+      setHfRevision(desc.revision ?? "main");
       const rows = await src.rows(0, Math.min(100, Math.max(1, hfLimit)));
       setPendingRows(rows);
       setInferred(inferSchema(rows));
@@ -367,13 +375,22 @@ export function DataScreen() {
                     body: JSON.stringify({
                       kind: "huggingface",
                       ref: hfDataset.trim(),
-                      revision: "main",
+                      revision: hfRevision || "main",
                       split: hfSplit.trim() || "train",
-                      columnsMap: { text: textColumn || "text" }
+                      columnsMap: { text: textColumn || inferred?.columns.find((c) => c.role === "main_text")?.column || "text" }
                     })
                   }).then(async (res) => {
                     if (!res.ok) throw new Error("hf");
-                    const body = (await res.json()) as { rowCount: number };
+                    const body = (await res.json()) as { rowCount: number; jobId?: string };
+                    if (body.jobId) {
+                      for (let i = 0; i < 500; i += 1) {
+                        const status = await fetch(`/api/jobs/${body.jobId}`, { credentials: "include" });
+                        if (!status.ok) break;
+                        const progress = (await status.json()) as { status: string };
+                        if (progress.status === "done") break;
+                        await new Promise((resolve) => setTimeout(resolve, 400));
+                      }
+                    }
                     setSourceNote(t("data:largeReady", { count: body.rowCount }));
                     await useAppStore.getState().selectProject(activeProjectId);
                   }).catch(() => setErrorMsg(t("errors:unsupportedFile")));

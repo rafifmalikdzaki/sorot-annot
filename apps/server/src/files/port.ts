@@ -14,6 +14,8 @@ export interface FileStorePort {
   put(key: string, data: Uint8Array, contentType: string): Promise<StoredFileMeta>;
   /** Writes a large object. S3 stores send it in parts so the whole file is never one request body. */
   putStream?(key: string, chunks: AsyncIterable<Uint8Array>, contentType: string): Promise<StoredFileMeta>;
+  /** Adds bytes to an existing object. Disk stores append; S3 stores write a numbered part. */
+  append?(key: string, data: Uint8Array, contentType: string): Promise<StoredFileMeta>;
   get(key: string, range?: ByteRange): Promise<{
     data: Uint8Array;
     totalSize: number;

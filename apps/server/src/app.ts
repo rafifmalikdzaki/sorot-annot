@@ -200,7 +200,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
       const csrfHeader = c.req.header("x-csrf-token") ?? "";
       const csrfOk = cookie ? csrfMatches(hmacKey, cookie, csrfHeader) : false;
       const agentBearer = Boolean(c.req.header("authorization")?.startsWith("Bearer ")) && !cookie;
-      if (!originAllowed && !refererAllowed && !csrfOk && !agentBearer) {
+      const internalJob = c.req.header("x-sorot-job") === hmacKey;
+      if (!originAllowed && !refererAllowed && !csrfOk && !agentBearer && !internalJob) {
         return c.json({ error: "invalid_origin" }, 403);
       }
     }
@@ -255,6 +256,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     | { ok: false; response: Response }
   > {
     if (opts.allowUnauthenticatedContract) {
+      return { ok: true, bypassed: true, session: null, user: null, actor: null };
+    }
+    if (c.req.header("x-sorot-job") === hmacKey) {
       return { ok: true, bypassed: true, session: null, user: null, actor: null };
     }
     const rawToken = parseSessionCookie(c.req.header("cookie"));
@@ -2130,7 +2134,8 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         c,
         action,
         action === "decision.create" ? { kind: "item", projectId } : { kind: "project", projectId }
-      )
+      ),
+    ...(opts.files ? { files: opts.files } : {})
   });
 
   // ---- Optional built SPA static asset serving (apps/web/dist)

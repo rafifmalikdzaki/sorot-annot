@@ -95,33 +95,7 @@ export function ResultsScreen() {
 
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
-  useEffect(() => {
-    if (itemTotal > 2000 && activeProjectId) {
-      void (async () => {
-        const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "export" })
-        });
-        if (!started.ok) return;
-        const job = (await started.json()) as { id: string };
-        for (let i = 0; i < 500; i += 1) {
-          const step = await fetch(`${apiBaseUrl}/api/jobs/${job.id}/step`, { method: "POST", credentials: "include" });
-          if (!step.ok) return;
-          const body = (await step.json()) as { status: string };
-          if (body.status === "done") break;
-        }
-        const done = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
-        if (!done.ok) return;
-        const body = (await done.json()) as { download?: string | null };
-        if (body.download) setExportLink(body.download);
-      })();
-      return;
-    }
-    void loadFullProject();
-  }, [loadFullProject, itemTotal, activeProjectId, apiBaseUrl]);
-
+  const online = useAppStore((s) => s.store.capabilities.auth);
   const [scope, setScope] = useState<ExportScope>("annotations");
   const [format, setFormat] = useState<
     | TabularFormat
@@ -137,6 +111,33 @@ export function ResultsScreen() {
     | "pdf"
   >("csv");
   const [anonymize, setAnonymize] = useState(true);
+  useEffect(() => {
+    if (online && activeProjectId) {
+      void (async () => {
+        const started = await fetch(`${apiBaseUrl}/api/projects/${activeProjectId}/jobs`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "export", format, scope, anonymize })
+        });
+        if (!started.ok) return;
+        const job = (await started.json()) as { id: string };
+        for (let i = 0; i < 500; i += 1) {
+          const status = await fetch(`${apiBaseUrl}/api/jobs/${job.id}`, { credentials: "include" });
+          if (!status.ok) return;
+          const body = (await status.json()) as { status: string; download?: string | null };
+          if (body.status === "done") {
+            if (body.download) setExportLink(body.download);
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+      })();
+      return;
+    }
+    void loadFullProject();
+  }, [loadFullProject, itemTotal, activeProjectId, apiBaseUrl, online, format, scope, anonymize]);
+
   const [copied, setCopied] = useState(false);
   const [deliveryTarget, setDeliveryTarget] = useState<"huggingface" | "zenodo">("huggingface");
   const [deliveryRepo, setDeliveryRepo] = useState("lab/sorot-dataset");
@@ -265,6 +266,10 @@ export function ResultsScreen() {
   };
 
   const handleDownload = () => {
+    if (online && exportLink) {
+      window.location.href = exportLink;
+      return;
+    }
     if (format === "parquet") {
       const buf = buildParquetBuffer(bundle, { hasImages: false });
       triggerDownload(new Blob([buf], { type: "application/octet-stream" }), "sorot-export.parquet");

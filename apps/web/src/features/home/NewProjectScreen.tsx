@@ -72,12 +72,18 @@ export function NewProjectScreen() {
         const res = await fetch("/api/verify/import-files", { method: "POST", credentials: "include", body: form });
         if (!res.ok) throw new Error("import");
         const body = (await res.json()) as { projectId: string; jobId: string };
+        let finished = false;
         for (let i = 0; i < 500; i += 1) {
-          const step = await fetch(`/api/jobs/${body.jobId}/step`, { method: "POST", credentials: "include" });
-          if (!step.ok) throw new Error("import");
-          const progress = (await step.json()) as { status: string };
-          if (progress.status === "done") break;
+          const status = await fetch(`/api/jobs/${body.jobId}`, { credentials: "include" });
+          if (!status.ok) throw new Error("import");
+          const progress = (await status.json()) as { status: string };
+          if (progress.status === "done") {
+            finished = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 400));
         }
+        if (!finished) throw new Error("import");
         await openProject(body.projectId, "data");
         return;
       }

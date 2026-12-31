@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync, createWriteStream } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync, createWriteStream } from "node:fs";
 import { finished } from "node:stream/promises";
 import { dirname, join, resolve } from "node:path";
 import type { FileStorePort, StoredFileMeta } from "./port.js";
@@ -47,6 +47,14 @@ export function createDiskFileStore(rootDir: string): FileStorePort {
       }
       writeFileSync(`${target}.meta.json`, JSON.stringify({ contentType }), { mode: 0o600 });
       return { key, size, contentType };
+    },
+    async append(key, data, contentType): Promise<StoredFileMeta> {
+      const target = safeResolve(rootDir, key);
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      if (!existsSync(target)) writeFileSync(target, data, { mode: 0o600 });
+      else appendFileSync(target, data);
+      writeFileSync(`${target}.meta.json`, JSON.stringify({ contentType }), { mode: 0o600 });
+      return { key, size: statSync(target).size, contentType };
     },
     async get(key, range) {
       const target = safeResolve(rootDir, key);

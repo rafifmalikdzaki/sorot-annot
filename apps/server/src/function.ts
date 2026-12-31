@@ -22,6 +22,8 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
     if (!env.SOROT_URL) missing.push("SOROT_URL");
     if (!env.SOROT_SECRET) missing.push("SOROT_SECRET");
     if (!env.DATABASE_URL) missing.push("DATABASE_URL");
+    if (!env.S3_ENDPOINT) missing.push("S3_ENDPOINT");
+    if (!env.S3_BUCKET) missing.push("S3_BUCKET");
 
     if (missing.length > 0) {
       return new Response(
@@ -62,16 +64,13 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
         await db.close();
         throw err;
       }
-      const files =
-        env.S3_ENDPOINT && env.S3_BUCKET
-          ? createS3FileStore({
-              endpoint: env.S3_ENDPOINT,
-              bucket: env.S3_BUCKET,
-              accessKeyId: env.S3_ACCESS_KEY ?? "",
-              secretAccessKey: env.S3_SECRET_KEY ?? "",
-              ...(env.S3_REGION ? { region: env.S3_REGION } : {})
-            })
-          : undefined;
+      const files = createS3FileStore({
+        endpoint: env.S3_ENDPOINT!,
+        bucket: env.S3_BUCKET!,
+        accessKeyId: env.S3_ACCESS_KEY ?? "",
+        secretAccessKey: env.S3_SECRET_KEY ?? "",
+        ...(env.S3_REGION ? { region: env.S3_REGION } : {})
+      });
       await files?.ensureReady?.();
       const mailSender =
         env.SMTP_URL && env.MAIL_FROM
@@ -85,7 +84,7 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
 
       return createSorotApp({
         db,
-        ...(files ? { files } : {}),
+        files,
         ...(corsOrigins.length > 0 ? { corsOrigins } : {}),
         welcome: readWelcome(env.SOROT_WELCOME),
         authConfig: {
@@ -106,7 +105,27 @@ export function createFunctionHandler(env: Record<string, string | undefined> = 
       cachedApp = null;
       throw err;
     });
-    const response = await (await cachedApp).fetch(req);
+    const app = await cachedApp;
+    const response = await app.fetch(req);
+    const pump = (async () => {
+      const { openPostgresDb, postgresOptionsFromEnv } = await import("./db/postgres.js");
+      const db = openPostgresDb(env.DATABASE_URL!, postgresOptionsFromEnv(env, { max: 1, ssl: true }));
+      try {
+        const jobs = await db.all<{ id: string }>("SELECT id FROM jobs WHERE status = 'running' LIMIT 4");
+        for (const job of jobs) {
+          await app.fetch(
+            new Request(`https://sorot.internal/api/jobs/${job.id}/step`, {
+              method: "POST",
+              headers: { "x-sorot-job": env.SOROT_SECRET!, origin: new URL(env.SOROT_URL!).origin }
+            })
+          );
+        }
+      } finally {
+        await db.close();
+      }
+    })();
+    if (_ctx?.waitUntil) _ctx.waitUntil(pump);
+    else pending.add(pump.finally(() => pending.delete(pump)));
     // Keep the invocation alive until background writes finish, even when the host never passed waitUntil.
     if (pending.size > 0) await Promise.allSettled([...pending]);
     return response;

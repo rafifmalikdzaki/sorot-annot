@@ -109,8 +109,9 @@ docker compose exec sorot backup /data/backup.db
 Any Postgres 14+ works; these steps use Supabase.
 1. Import the repository in Vercel. The root `vercel.json` already holds the build settings.
 2. Set `DATABASE_URL` (Supabase's **transaction pooler** string, port `6543`), `SOROT_URL` (your public address) and `SOROT_SECRET` (32 or more random characters). Set `DATABASE_CA_CERT` to Supabase's downloadable certificate so the connection is verified. Set `SOROT_VERCEL_REGION` to the Vercel region nearest the database, such as `lhr1`.
-3. Deploy. The first request creates the tables.
-4. With the same variables set on your laptop (including `DATABASE_CA_CERT`), run `pnpm sorot admin` for the first admin link.
+3. Set `S3_ENDPOINT` and `S3_BUCKET` (plus the bucket keys). Vercel has no disk fallback, so media and Parquet files need object storage.
+4. Deploy. The first request creates the tables.
+5. With the same variables set on your laptop (including `DATABASE_CA_CERT`), run `pnpm sorot admin` for the first admin link.
 
 Sorot does not use Supabase's Data API, so turn it off. Sorot also enables row-level security on all its tables, which blocks that API even when it is on. Give preview deployments their own database.
 
@@ -190,7 +191,7 @@ In **Browser-Only** mode, roles are local UI labels (explicitly noted on the Acc
 pnpm sorot start                    # Start UI + API server (prints first-admin link if none exists)
 pnpm sorot admin                    # Generate a fresh 1-hour one-time admin setup/recovery link
 pnpm sorot doctor                   # Verify Node version, writable data dir, hash chain, SMTP, HTTPS
-pnpm sorot backup [out.db]          # Atomic VACUUM INTO backup + SQLite integrity_check
+pnpm sorot backup [out.db]          # SQLite plus the files directory; secret stays out. For Postgres, use pg_dump.
 pnpm sorot restore <backup.db>      # Verify integrity, refuse if server running, back up old DB & restore
 pnpm sorot move <src> <dst>         # Atomic SQLite <-> Postgres migration + activity hash-chain check
 pnpm sorot template <file.json>     # Validate a pure-data project template JSON
@@ -259,7 +260,7 @@ uv run --with fastapi --with httpx --with pytest pytest services/agent -v
 - [ADR 0003: Metrics & Formula Interpreter](docs/adr/0003-metrics-formula-interpreter.md)
 - [ADR 0004: Dual-DB Server, Auth & Audit Log](docs/adr/0004-server-dual-db-auth-audit.md)
 - [ADR 0005: Multimodal, Big Data, Sandbox & Agent](docs/adr/0005-multimodal-sandbox-and-agent.md)
-- [ADR 0006: Large Datasets Stay in Parquet (proposed)](docs/adr/0006-large-datasets-stay-in-parquet.md)
+- [ADR 0006: Large Datasets Stay in Parquet (accepted)](docs/adr/0006-large-datasets-stay-in-parquet.md)
 
 ---
 

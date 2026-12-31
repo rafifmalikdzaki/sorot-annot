@@ -67,6 +67,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
   const [filter, setFilter] = useState(NO_FILTER);
   const [wanted, setPage] = useState(1);
   const [picked, setPicked] = useState<string | null>(null);
+  const [searchNote, setSearchNote] = useState(false);
   const num = (n: number) => formatNumber(n, locale);
   const online = store.capabilities.auth;
   const perItem = projects.find((p) => p.id === activeProjectId)?.annotatorsPerItem ?? 2;
@@ -91,7 +92,9 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
       if (filter.split) q.set("split", filter.split);
       const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?${q}`, { credentials: "include" });
       if (!res.ok) return;
-      const page = (await res.json()) as { items: Item[]; positions?: number[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number };
+      const page = (await res.json()) as { items: Item[]; positions?: number[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null; total: number; searchReady?: boolean };
+      if (query.trim() && page.searchReady === false) setSearchNote(true);
+      else setSearchNote(false);
       items.push(...page.items);
       revisions.push(...page.revisions);
       decisions.push(...page.decisions);
@@ -174,6 +177,7 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
             setPage(1);
           }}
         />
+        {searchNote && <p style={{ fontSize: "13px" }}>{t("data:searchWaiting")}</p>}
         <select
           className="sorot-input"
           style={{ width: "auto" }}

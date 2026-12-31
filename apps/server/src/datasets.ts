@@ -21,6 +21,7 @@ export interface StoredSource extends DatasetSource {
   byteSize: number;
   columnsMap: ColumnMap;
   searchReady: boolean;
+  claimCursor?: number;
 }
 
 export interface RowGroupInfo {
@@ -89,11 +90,62 @@ export async function readParquetRows(files: FileStorePort, key: string, size: n
 }
 
 export async function sourceOf(db: DbPort, projectId: string): Promise<StoredSource | null> {
-  const row = await db.get<{ data_json: string }>(
-    "SELECT data_json FROM dataset_sources WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+  const row = await db.get<{ data_json: string; claim_cursor?: number }>(
+    "SELECT data_json, claim_cursor FROM dataset_sources WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
     [projectId]
   );
-  return row ? parse<StoredSource>(row) : null;
+  if (!row) return null;
+  const source = parse<StoredSource>(row);
+  return { ...source, claimCursor: Number(row.claim_cursor ?? 0) };
+}
+
+export interface StoredShard {
+  objectKey: string;
+  byteSize: number;
+  rowCount: number;
+  rowGroups: RowGroupInfo[];
+  start: number;
+}
+
+export async function shardsOf(db: DbPort, sourceId: string): Promise<StoredShard[]> {
+  const rows = await db.all<{ object_key: string; byte_size: number; row_count: number; row_groups_json: string }>(
+    "SELECT object_key, byte_size, row_count, row_groups_json FROM dataset_files WHERE source_id = ? ORDER BY object_key",
+    [sourceId]
+  );
+  let start = 0;
+  return rows.map((row) => {
+    const shard = {
+      objectKey: row.object_key,
+      byteSize: Number(row.byte_size),
+      rowCount: Number(row.row_count),
+      rowGroups: JSON.parse(row.row_groups_json) as RowGroupInfo[],
+      start
+    };
+    start += shard.rowCount;
+    return shard;
+  });
+}
+
+export async function readSourceRows(db: DbPort, files: FileStorePort, source: StoredSource, start: number, count: number) {
+  const shards = await shardsOf(db, source.id);
+  if (shards.length <= 1) {
+    const shard = shards[0];
+    return readParquetRows(files, shard?.objectKey ?? source.objectKey, shard?.byteSize ?? source.byteSize, start, count);
+  }
+  const out: Record<string, unknown>[] = [];
+  let remaining = count;
+  let cursor = start;
+  for (const shard of shards) {
+    if (remaining <= 0) break;
+    if (cursor >= shard.start + shard.rowCount) continue;
+    const local = Math.max(0, cursor - shard.start);
+    const take = Math.min(remaining, shard.rowCount - local);
+    const rows = await readParquetRows(files, shard.objectKey, shard.byteSize, local, take);
+    out.push(...rows);
+    remaining -= rows.length;
+    cursor += rows.length;
+  }
+  return out;
 }
 
 function textOf(row: Record<string, unknown>, map: ColumnMap): string {
@@ -132,7 +184,7 @@ export async function materializeRow(
   const id = rowItemId(source.id, rowIndex);
   const existing = await db.get<{ data_json: string }>("SELECT data_json FROM items WHERE id = ?", [id]);
   if (existing) return parse<Item>(existing);
-  const rows = await readParquetRows(files, source.objectKey, source.byteSize, rowIndex, 1);
+  const rows = await readSourceRows(db, files, source, rowIndex, 1);
   const row = rows[0];
   if (!row) throw new Error("row_missing");
   const item = itemFromRow(projectId, source, rowIndex, row);
@@ -155,7 +207,9 @@ export async function pageFromSource(
   limit: number
 ): Promise<{ items: Item[]; positions: number[]; total: number }> {
   const count = Math.min(limit, Math.max(0, source.rowCount - after));
-  const rows = count > 0 ? await readParquetRows(files, source.objectKey, source.byteSize, after, count) : [];
+  const shards = await shardsOf(db, source.id);
+  void shards;
+  const rows = count > 0 ? await readSourceRows(db, files, source, after, count) : [];
   const items: Item[] = [];
   const positions: number[] = [];
   for (let i = 0; i < rows.length; i += 1) {
@@ -169,12 +223,22 @@ export async function pageFromSource(
 }
 
 export async function saveSource(db: DbPort, source: StoredSource, rowGroups: RowGroupInfo[]): Promise<void> {
+  await saveSourceFiles(db, source, [{ objectKey: source.objectKey, byteSize: source.byteSize, rowCount: source.rowCount, rowGroups }]);
+}
+
+export async function saveSourceFiles(
+  db: DbPort,
+  source: StoredSource,
+  files: Array<{ objectKey: string; byteSize: number; rowCount: number; rowGroups: RowGroupInfo[] }>
+): Promise<void> {
   await db.run(
-    "INSERT INTO dataset_sources (id, project_id, data_json, created_at) VALUES (?, ?, ?, ?)",
+    "INSERT INTO dataset_sources (id, project_id, data_json, created_at, claim_cursor) VALUES (?, ?, ?, ?, 0)",
     [source.id, source.projectId, JSON.stringify(source), source.createdAt]
   );
-  await db.run(
-    "INSERT INTO dataset_files (id, source_id, project_id, object_key, byte_size, row_count, row_groups_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [createId(), source.id, source.projectId, source.objectKey, source.byteSize, source.rowCount, JSON.stringify(rowGroups)]
-  );
+  for (const file of files) {
+    await db.run(
+      "INSERT INTO dataset_files (id, source_id, project_id, object_key, byte_size, row_count, row_groups_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [createId(), source.id, source.projectId, file.objectKey, file.byteSize, file.rowCount, JSON.stringify(file.rowGroups)]
+    );
+  }
 }

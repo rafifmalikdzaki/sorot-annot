@@ -53,5 +53,6 @@
   "textColumn": "Kolom teks",
   "largeStart": "Mulai melabeli",
   "largeReady": "{count} baris siap. Pencarian mati sampai indeks selesai.",
-  "searchWaiting": "Pencarian mati sampai indeks dataset selesai. Baris tetap bisa dibuka per halaman."
+  "searchWaiting": "Pencarian mati sampai indeks dataset selesai. Baris tetap bisa dibuka per halaman.",
+  "searchBuilding": "Indeks pencarian masih dibuat. Baris sudah bisa dibuka per halaman."
 }

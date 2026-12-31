@@ -112,6 +112,15 @@ export function createS3FileStore(cfg: S3FileStoreConfig): FileStorePort {
       const made = await call("PUT", bucketUrl());
       if (!made.ok && made.status !== 409) throw new Error(`S3 bucket create failed with status ${made.status}`);
     },
+    async append(key, data, contentType) {
+      const previous = await this.get(key);
+      const next = previous ? new Uint8Array(previous.data.byteLength + data.byteLength) : data;
+      if (previous) {
+        next.set(previous.data);
+        next.set(data, previous.data.byteLength);
+      }
+      return putBytes(key, next, contentType);
+    },
     async put(key, data, contentType) {
       if (data.byteLength > PART) {
         return putMultipart(

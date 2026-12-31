@@ -53,5 +53,6 @@
   "textColumn": "Text column",
   "largeStart": "Start labeling",
   "largeReady": "{count} rows are ready. Search stays off until the index is built.",
-  "searchWaiting": "Search is off until the dataset index is built. You can still open rows by page."
+  "searchWaiting": "Search is off until the dataset index is built. You can still open rows by page.",
+  "searchBuilding": "The search index is still building. Rows can already be opened by page."
 }

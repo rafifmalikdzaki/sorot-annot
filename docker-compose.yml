@@ -38,6 +38,10 @@ services:
       SOROT_ALLOWED_DOMAINS: "${SOROT_ALLOWED_DOMAINS:-}"
     volumes:
       - sorot_data:/data
+    depends_on:
+      rustfs:
+        condition: service_started
+        required: false
 
   postgres:
     image: postgres:16-alpine

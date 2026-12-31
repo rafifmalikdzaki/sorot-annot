@@ -133,7 +133,18 @@ export async function startNodeServer() {
       `Sorot server listening at ${publicUrl} (db: ${db.dialect}, files: ${files.kind}, ui: ${staticDir ? "bundled" : "api-only"})`
     );
   });
+  const pump = setInterval(() => {
+    void db.all<{ id: string }>("SELECT id FROM jobs WHERE status = 'running' LIMIT 8").then(async (jobs) => {
+      for (const job of jobs) {
+        await app.request(`/api/jobs/${job.id}/step`, {
+          method: "POST",
+          headers: { "x-sorot-job": secret, origin: new URL(publicUrl).origin }
+        });
+      }
+    }).catch((err: unknown) => console.error("Job pump failed:", err));
+  }, 1500);
   const shutdown = async () => {
+    clearInterval(pump);
     server.close();
     await db.close();
     cleanupLock();

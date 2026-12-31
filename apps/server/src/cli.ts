@@ -77,6 +77,37 @@ export async function runDoctor(dataDir: string): Promise<DoctorCheck[]> {
     detail: secretOk ? "At least 32 characters" : "SOROT_SECRET must be at least 32 characters"
   });
 
+  checks.push({
+    name: "Admin 2FA",
+    status: process.env.SOROT_ADMIN_2FA === "off" ? "PERLU" : "BERES",
+    detail: process.env.SOROT_ADMIN_2FA === "off" ? "SOROT_ADMIN_2FA=off; a stolen admin password is enough" : "Authenticator required for admins"
+  });
+
+  const defaultKeys = process.env.S3_ACCESS_KEY === "sorot-rustfs" || process.env.S3_SECRET_KEY === "sorot-rustfs-change-me";
+  checks.push({
+    name: "Bucket keys",
+    status: defaultKeys ? "PERLU" : "BERES",
+    detail: defaultKeys ? "Default RustFS keys are still set" : "No published default bucket keys"
+  });
+
+  if (process.env.S3_ENDPOINT && process.env.S3_BUCKET) {
+    try {
+      const { createS3FileStore } = await import("./files/s3.js");
+      const store = createS3FileStore({
+        endpoint: process.env.S3_ENDPOINT,
+        bucket: process.env.S3_BUCKET,
+        accessKeyId: process.env.S3_ACCESS_KEY ?? "",
+        secretAccessKey: process.env.S3_SECRET_KEY ?? ""
+      });
+      await store.ensureReady?.();
+      checks.push({ name: "S3 storage", status: "BERES", detail: "Bucket reachable" });
+    } catch (err) {
+      checks.push({ name: "S3 storage", status: "PERLU", detail: err instanceof Error ? err.message : "unreachable" });
+    }
+  } else {
+    checks.push({ name: "S3 storage", status: "INFO", detail: "Disk files in the data folder" });
+  }
+
   return checks;
 }
 
@@ -278,7 +309,12 @@ async function main() {
   if (cmd === "backup") {
     const out = arg1 ?? join(dataDir, `backup-${Date.now()}.db`);
     const res = await backupSqlite(join(dataDir, "sorot.db"), out);
-    console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups.`);
+    const filesDir = join(dataDir, "files");
+    if (existsSync(filesDir)) {
+      const { cpSync } = await import("node:fs");
+      cpSync(filesDir, `${out}.files`, { recursive: true });
+    }
+    console.log(`Backup OK (${res.size} bytes): ${out}\nReminder: .sorot-secret is NOT included in backups. For Postgres, run pg_dump separately.`);
     return;
   }
   if (cmd === "restore" && arg1) {

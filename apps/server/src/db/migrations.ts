@@ -489,6 +489,38 @@ const MIGRATIONS: Migration[] = [
       }
       return stmts;
     }
+  },
+  {
+    version: 9,
+    name: "search_rows_and_claim_cursor",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS search_rows (
+          project_id TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          row_index INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          PRIMARY KEY (project_id, row_index)
+        )`,
+        "CREATE INDEX IF NOT EXISTS idx_search_rows_text ON search_rows (project_id, text)",
+        dialect === "postgres"
+          ? "ALTER TABLE dataset_sources ADD COLUMN IF NOT EXISTS claim_cursor INTEGER NOT NULL DEFAULT 0"
+          : "ALTER TABLE dataset_sources ADD COLUMN claim_cursor INTEGER NOT NULL DEFAULT 0"
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE search_rows ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'search_rows', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
   }
 ];
 

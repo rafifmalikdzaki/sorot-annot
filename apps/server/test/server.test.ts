@@ -271,7 +271,9 @@ describe("@sorot/server security, auth, audit, webhooks, move & serverless", () 
     const sqliteHandler = createFunctionHandler({
       SOROT_URL: "https://sorot.app",
       SOROT_SECRET: "secret-that-is-long-enough-32chr",
-      DATABASE_URL: "sqlite:./sorot.db"
+      DATABASE_URL: "sqlite:./sorot.db",
+      S3_ENDPOINT: "https://s3.example",
+      S3_BUCKET: "sorot"
     });
     const r2 = await sqliteHandler(new Request("https://sorot.app/api/health"));
     expect(r2.status).toBe(503);

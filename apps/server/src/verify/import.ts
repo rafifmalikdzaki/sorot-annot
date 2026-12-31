@@ -97,6 +97,25 @@ export function preparePiiRows(splits: readonly PiiImportSplit[], overlap: numbe
   return out;
 }
 
+export function piiItemFromRow(projectId: string, rowIndex: number, raw: Record<string, unknown>, split: string, slots: number): Item {
+  const content = plain(raw) as Record<string, unknown>;
+  const recordId = typeof content.record_id === "string" ? content.record_id : `row-${rowIndex}`;
+  return {
+    id: createId(),
+    projectId,
+    externalId: recordId,
+    content,
+    hash: `sha256:${hash(JSON.stringify(content))}`,
+    batch: split,
+    group: null,
+    page: null,
+    sourceRef: null,
+    datasetTags: {},
+    inAgreementSet: slots > 1,
+    createdAt: new Date().toISOString()
+  };
+}
+
 export async function importPii(
   db: DbPort,
   splits: readonly PiiImportSplit[],
