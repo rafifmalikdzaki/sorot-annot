@@ -521,6 +521,36 @@ const MIGRATIONS: Migration[] = [
       }
       return stmts;
     }
+  },
+  {
+    version: 10,
+    name: "gold_results",
+    sql(dialect) {
+      const stmts = [
+        `CREATE TABLE IF NOT EXISTS gold_results (
+          project_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          actor_id TEXT NOT NULL,
+          score REAL NOT NULL,
+          ok INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (project_id, item_id, actor_id)
+        )`
+      ];
+      if (dialect === "postgres") {
+        stmts.push("ALTER TABLE gold_results ENABLE ROW LEVEL SECURITY");
+        stmts.push(
+          `DO $$ DECLARE r TEXT; BEGIN
+            FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+              IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE ALL ON TABLE %I FROM %I', 'gold_results', r);
+              END IF;
+            END LOOP;
+          END $$`
+        );
+      }
+      return stmts;
+    }
   }
 ];
 

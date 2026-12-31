@@ -9,6 +9,7 @@
   "decideApprove": "Setujui",
   "decideRevision": "Minta revisi",
   "decisionReason": "Alasan keputusan",
+  "commentRequired": "Tulis komentar sebelum meminta revisi.",
   "commentKind": {
     "tanya": "Tanya",
     "alasan": "Alasan",

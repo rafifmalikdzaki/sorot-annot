@@ -53,6 +53,8 @@ export interface AppState {
   /** How many rows the open project has. The browser may hold only the current page or queue. */
   itemTotal: number;
   overview: { total: number; answered: number; open: number; partial: number; decision: number; done: number } | null;
+  reviewAfter: number;
+  reviewNext: number | null;
   /** Rows this annotator has already submitted. Used so discussions open after the batch moves on. */
   submittedItemIds: string[];
   revisions: AnnotationRevision[];
@@ -89,7 +91,7 @@ export interface AppState {
   /** Shows what the address asks for, or this person's own starting place. */
   followAddress: () => Promise<void>;
   /** Changes the open project's name, description or archived state. */
-  updateProject: (patch: Partial<Pick<Project, "name" | "description" | "archivedAt">>) => Promise<void>;
+  updateProject: (patch: Partial<Pick<Project, "name" | "description" | "archivedAt" | "annotatorsPerItem" | "blindMode">>) => Promise<void>;
   createProject: (input: {
     name: string;
     description: string;
@@ -107,7 +109,7 @@ export interface AppState {
   /** Loads every row through the chunked job API, for review and export. */
   loadFullProject: () => Promise<void>;
   /** Loads the rows waiting for a reviewer, one page at a time. */
-  loadReviewPage: () => Promise<void>;
+  loadReviewPage: (after?: number) => Promise<void>;
   /** Asks the server for the next reserved labeling batch. */
   claimNextBatch: () => Promise<void>;
   saveThread: (thread: Thread) => Promise<void>;
@@ -188,7 +190,7 @@ function makeHash(text: string): string {
 }
 
 const NO_PROJECT = {
-  people: [], activeProjectId: null, items: [], itemTotal: 0, overview: null, submittedItemIds: [], revisions: [], decisions: [], threads: [], labelSets: [],
+  people: [], activeProjectId: null, items: [], itemTotal: 0, overview: null, submittedItemIds: [], revisions: [], decisions: [], threads: [], labelSets: [], reviewAfter: 0, reviewNext: null,
   guidelines: [], sampleFieldRevisions: [], recipes: [], quarantineRows: [], members: []
 } satisfies Partial<AppState>;
 
@@ -240,6 +242,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   items: [],
   itemTotal: 0,
   overview: null,
+  reviewAfter: 0,
+  reviewNext: null,
   submittedItemIds: [],
   revisions: [],
   decisions: [],
@@ -738,21 +742,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  async loadReviewPage() {
+  async loadReviewPage(after = 0) {
     const { store, activeProjectId, apiBaseUrl } = get();
     if (!store.capabilities.auth || !activeProjectId) return;
-    const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&state=decision`, { credentials: "include" });
+    const res = await fetch(`${apiBaseUrl}/api/store/projects/${activeProjectId}/item-page?limit=50&state=decision&after=${after}`, { credentials: "include" });
     if (!res.ok || get().activeProjectId !== activeProjectId) return;
-    const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[] };
-    const merge = <T extends { id: string }>(known: T[], next: T[]) => {
-      const ids = new Set(next.map((row) => row.id));
-      return [...known.filter((row) => !ids.has(row.id)), ...next];
-    };
-    set((now) => ({
-      items: merge(now.items, page.items),
-      revisions: merge(now.revisions, page.revisions),
-      decisions: merge(now.decisions, page.decisions)
-    }));
+    const page = (await res.json()) as { items: Item[]; revisions: AnnotationRevision[]; decisions: Decision[]; next: number | null };
+    set({
+      items: page.items,
+      revisions: page.revisions,
+      decisions: page.decisions,
+      reviewAfter: after,
+      reviewNext: page.next
+    });
   },
 
   async claimNextBatch() {

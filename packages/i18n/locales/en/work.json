@@ -1,5 +1,7 @@
 {
   "title": "Workbench",
+  "suggestions": "Agent suggestions",
+  "ignoreSuggestions": "Ignore suggestions",
   "progress": "Item {index} of {total}",
   "prev": "Previous",
   "submitNext": "Submit and next",

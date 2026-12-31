@@ -11,11 +11,14 @@ import { ReviewQueue } from "./ReviewQueue";
 export function ReviewScreen() {
   const { t } = useTranslation();
   const loadReviewPage = useAppStore((s) => s.loadReviewPage);
+  const overview = useAppStore((s) => s.overview);
+  const reviewAfter = useAppStore((s) => s.reviewAfter);
+  const reviewNext = useAppStore((s) => s.reviewNext);
   useEffect(() => {
-    void loadReviewPage();
+    void loadReviewPage(0);
   }, [loadReviewPage]);
   useLiveRefresh();
-  const waiting = useRows().filter((r) => r.state === "decision").length;
+  const waiting = overview?.decision ?? useRows().filter((r) => r.state === "decision").length;
   const [tab, setTab] = useState<ReviewTab>(reviewStart.tab);
   const open = (next: ReviewTab, itemId: string | null = null) => {
     openReviewAt(next, itemId);
@@ -33,7 +36,19 @@ export function ReviewScreen() {
           { key: "discuss" as const, name: t("discuss:tab") }
         ]}
       />
-      {tab === "queue" && <ReviewQueue startId={reviewStart.itemId} />}
+      {tab === "queue" && (
+        <>
+          <ReviewQueue startId={reviewStart.itemId} />
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button type="button" className="sorot-btn" disabled={reviewAfter <= 0} onClick={() => void loadReviewPage(Math.max(0, reviewAfter - 50))}>
+              {t("common:previous")}
+            </button>
+            <button type="button" className="sorot-btn" disabled={reviewNext == null} onClick={() => reviewNext != null && void loadReviewPage(reviewNext)}>
+              {t("common:next")}
+            </button>
+          </div>
+        </>
+      )}
       {tab === "feed" && <ActivityFeed onReview={(id) => open("queue", id)} />}
       {tab === "discuss" && <DiscussionList />}
     </div>

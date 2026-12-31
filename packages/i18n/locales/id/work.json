@@ -1,5 +1,7 @@
 {
   "title": "Meja kerja",
+  "suggestions": "Saran agen",
+  "ignoreSuggestions": "Abaikan saran",
   "progress": "Sampel {index} dari {total}",
   "prev": "Sebelumnya",
   "submitNext": "Kirim dan lanjut",

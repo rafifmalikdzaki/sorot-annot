@@ -9,6 +9,7 @@
   "decideApprove": "Approve",
   "decideRevision": "Request revision",
   "decisionReason": "Decision reason",
+  "commentRequired": "Write a comment before requesting a revision.",
   "commentKind": {
     "tanya": "Question",
     "alasan": "Reason",

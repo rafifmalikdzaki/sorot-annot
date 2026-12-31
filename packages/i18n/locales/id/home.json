@@ -2,6 +2,8 @@
   "annotatorHeading": "Tinggal {remaining} sampel lagi",
   "annotatorSummary": "{project}. Kamu sudah mengerjakan {done} dari {total}.",
   "annotatorCta": "Lanjut melabeli",
+  "nextTwenty": "20 berikutnya",
+  "holdHint": "Baris yang belum selesai tetap dipesan selama empat jam.",
   "reviewerHeading": "{waiting} sampel menunggu keputusanmu",
   "reviewerSummary": "Annotator menjawab berbeda. Yang sudah sepakat tidak perlu kamu buka.",
   "reviewerCta": "Mulai review",

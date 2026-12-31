@@ -20,7 +20,7 @@ import {
   type Role,
   type Thread
 } from "@sorot/core";
-import { forBrowser, plant } from "@sorot/quality";
+import { forBrowser, grade, plant } from "@sorot/quality";
 import type { Welcome } from "./welcome.js";
 import { validateTemplate } from "@sorot/template";
 import type { AsyncTxQuery, DbPort, SqlParam } from "./db/port.js";
@@ -42,7 +42,7 @@ import { registerProjectSummary } from "./project-summary.js";
 import { registerVerifyRoutes } from "./verify/routes.js";
 import { registerScaleRoutes } from "./scale.js";
 import { refreshItemState } from "./row-state.js";
-import { signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
+import { dispatchPendingWebhooks, enqueueWebhookTx, signWebhookBody, validateWebhookUrl, type WebhookEvent } from "./webhooks.js";
 
 export interface SorotAppOptions {
   db: DbPort;
@@ -1110,6 +1110,15 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
   });
 
   // ---- Admin Agent Token Management (requires admin + recent auth)
+  app.get("/api/admin/users", async (c) => {
+    const guard = await enforceNeed(c, "user.manage", { kind: "workspace" });
+    if (!guard.ok) return guard.response;
+    const rows = await db.all<{ id: string; username: string | null; email: string | null; role: string; active: number }>(
+      "SELECT id, username, email, role, active FROM users ORDER BY username, id"
+    );
+    return c.json({ users: rows.map((row) => ({ id: row.id, username: row.username, email: row.email, role: row.role, active: row.active === 1 })) });
+  });
+
   app.get("/api/admin/agent-tokens", async (c) => {
     const guard = await enforceNeed(c, "agent.token_manage", { kind: "workspace" });
     if (!guard.ok) return guard.response;
@@ -1665,6 +1674,17 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
     return c.json({ ok: true });
   });
 
+  app.get("/api/store/items/:id/suggestions", async (c) => {
+    const authRes = await requireAuth(c);
+    if (!authRes.ok) return authRes.response;
+    const item = await db.get<{ project_id: string }>("SELECT project_id FROM items WHERE id = ?", [c.req.param("id")]);
+    if (!item) return c.json({ suggestions: [] });
+    const guard = await enforceNeed(c, "annotation.read_own", { kind: "project", projectId: item.project_id });
+    if (!guard.ok) return guard.response;
+    const rows = await db.all<{ data_json: string }>("SELECT data_json FROM agent_suggestions WHERE item_id = ?", [c.req.param("id")]);
+    return c.json({ suggestions: rows.map((row) => JSON.parse(row.data_json)) });
+  });
+
   app.get("/api/store/items/:id", async (c) => {
     const authRes = await requireAuth(c);
     if (!authRes.ok) return authRes.response;
@@ -1803,6 +1823,29 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         );
       });
       await refreshItemState(db, rev.projectId, rev.itemId);
+      if (rev.submittedAt) {
+        const gold = await db.get<{ data_json: string }>("SELECT data_json FROM gold_keys WHERE project_id = ? AND item_id = ?", [rev.projectId, rev.itemId]);
+        if (gold) {
+          try {
+            const key = JSON.parse(gold.data_json) as { answer?: unknown };
+            const payload = Array.isArray(rev.payload) ? rev.payload : [];
+            const first = payload[0] as { type?: string; label?: string } | undefined;
+            const type = first?.type === "span" ? "highlight" : first?.type === "bbox" ? "box" : "choice";
+            const given = type === "choice" ? (first?.label ?? payload) : payload;
+            const result = grade({ type, answer: key.answer ?? given }, given);
+            await db.run(
+              `INSERT INTO gold_results (project_id, item_id, actor_id, score, ok, created_at) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (project_id, item_id, actor_id) DO UPDATE SET score = excluded.score, ok = excluded.ok, created_at = excluded.created_at`,
+              [rev.projectId, rev.itemId, rev.actorId, result.score, result.ok ? 1 : 0, new Date().toISOString()]
+            );
+          } catch {
+            // Ungradable gold answers stay unscored rather than blocking submit.
+          }
+        }
+        await db.tx(function* (q) {
+          yield* enqueueWebhookTx(q, rev.projectId, "item.final", { item_id: rev.itemId });
+        });
+      }
       if (guard.user) {
         await recordActivity(
           db,
@@ -1920,6 +1963,9 @@ export function createSorotApp(opts: SorotAppOptions): Hono {
         );
       });
       await refreshItemState(db, dec.projectId, dec.itemId);
+      await db.tx(function* (q) {
+        yield* enqueueWebhookTx(q, dec.projectId, dec.action === "request_revision" ? "item.returned" : "item.final", { item_id: dec.itemId });
+      });
       return c.json({ ok: true });
     } catch (err) {
       if (err instanceof SelfReviewError) {

@@ -81,6 +81,7 @@ export function TextWorkbench() {
   const activeTemplate = activeProjectId ? templates[activeProjectId] : undefined;
 
   const [itemIndex, setItemIndex] = useState(0);
+  const [suggestions, setSuggestions] = useState<unknown[]>([]);
   const [activeLabelId, setActiveLabelId] = useState("");
   const [anchorWordIdx, setAnchorWordIdx] = useState<number | null>(null);
   const [selectedSpanIds, setSelectedSpanIds] = useState<string[]>([]);
@@ -136,6 +137,17 @@ export function TextWorkbench() {
   useEffect(() => {
     if (!activeLabelId && labels[0]) setActiveLabelId(labels[0].id);
   }, [activeLabelId, labels]);
+
+  useEffect(() => {
+    if (!item || !useAppStore.getState().store.capabilities.auth) {
+      setSuggestions([]);
+      return;
+    }
+    void fetch(`/api/store/items/${item.id}/suggestions`, { credentials: "include" })
+      .then((res) => (res.ok ? res.json() : { suggestions: [] }))
+      .then((body: { suggestions?: unknown[] }) => setSuggestions(body.suggestions ?? []))
+      .catch(() => setSuggestions([]));
+  }, [item]);
 
   useEffect(() => {
     if (!item) return;
@@ -700,6 +712,12 @@ export function TextWorkbench() {
         </div>
       </div>
       {project.blindMode && <div style={{ fontSize: "13px", fontWeight: 600 }}>{t("work:blindNotice")}</div>}
+      {suggestions.length > 0 && (
+        <Card>
+          <strong>{t("work:suggestions")}</strong>
+          <Button onClick={() => setSuggestions([])}>{t("work:ignoreSuggestions")}</Button>
+        </Card>
+      )}
       {warningMsg && <Card role="alert">{warningMsg}</Card>}
 
       {advanced ? (

@@ -1,5 +1,6 @@
 {
   "title": "Settings",
+  "overlapWarning": "Changing overlap or blind mode does not rewrite rows that are already assigned.",
   "tabLabels": "Labels",
   "tabGuideline": "Guideline",
   "tabTags": "Sample tags",

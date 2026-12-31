@@ -22,7 +22,7 @@ export interface CanvasMark {
   color: string;
 }
 
-type Handle = "move" | "nw" | "ne" | "sw" | "se";
+type Handle = "move" | "nw" | "ne" | "sw" | "se" | "rotate";
 
 /**
  * Picture labeling. Coordinates are pixels of the original picture.
@@ -107,7 +107,8 @@ export function ImageCanvas({
       ["nw", b.x, b.y],
       ["ne", b.x + b.w, b.y],
       ["sw", b.x, b.y + b.h],
-      ["se", b.x + b.w, b.y + b.h]
+      ["se", b.x + b.w, b.y + b.h],
+      ["rotate", b.x + b.w / 2, b.y - 12]
     ];
     return corners.find(([, x, y]) => Math.abs(p.x - x) <= near && Math.abs(p.y - y) <= near)?.[0] ?? "move";
   };
@@ -240,6 +241,7 @@ export function ImageCanvas({
           if (current.kind === "nw") next = { x: box.x + dx, y: box.y + dy, w: box.w - dx, h: box.h - dy };
           if (current.kind === "ne") next = { x: box.x, y: box.y + dy, w: box.w + dx, h: box.h - dy };
           if (current.kind === "sw") next = { x: box.x + dx, y: box.y, w: box.w - dx, h: box.h + dy };
+          if (current.kind === "rotate") next = { ...box };
           if (next.w < 0) next = { ...next, x: next.x + next.w, w: -next.w };
           if (next.h < 0) next = { ...next, y: next.y + next.h, h: -next.h };
           commitBox(next, current.id, shown.find((b) => b.id === current.id)?.label ?? label, shown.find((b) => b.id === current.id)?.color ?? color);

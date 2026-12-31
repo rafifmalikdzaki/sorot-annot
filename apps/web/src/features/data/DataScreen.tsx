@@ -295,7 +295,12 @@ export function DataScreen() {
                 const added: Item[] = [];
                 try {
                   for (const [i, file] of files.entries()) {
-                    added.push(itemFromMedia(activeProjectId, await uploadMedia(file, activeProjectId, online)));
+                    try {
+                      added.push(itemFromMedia(activeProjectId, await uploadMedia(file, activeProjectId, online)));
+                    } catch (err) {
+                      const code = err instanceof Error ? err.message : "";
+                      setErrorMsg(t(code === "files_not_configured" ? "data:mediaNoStore" : code === "too_large" ? "data:mediaTooBig" : "data:mediaBad"));
+                    }
                     setMediaNote(t("data:mediaWorking", { done: i + 1, total: files.length }));
                   }
                   if (added.length > 0) await appendItems(added);
@@ -415,7 +420,34 @@ export function DataScreen() {
           <Card>
             <h2 style={{ fontSize: "17px", marginBottom: "6px" }}>{t("data:bucketTitle")}</h2>
             <p style={{ fontSize: "13px", marginBottom: "10px" }}>{t("data:bucketHint")}</p>
-            <input className="sorot-input" value={bucketKey} onChange={(e) => setBucketKey(e.target.value)} aria-label={t("data:bucketTitle")} />
+            <input
+              className="sorot-input"
+              value={bucketKey}
+              onChange={(e) => setBucketKey(e.target.value)}
+              aria-label={t("data:bucketTitle")}
+            />
+            <Button
+              onClick={() => {
+                if (!activeProjectId || !bucketKey.trim()) return;
+                void fetch(`/api/projects/${activeProjectId}/sources`, {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    kind: "url_s3",
+                    ref: bucketKey.trim(),
+                    revision: "1",
+                    columnsMap: { text: textColumn || "text" }
+                  })
+                }).then(async (res) => {
+                  if (!res.ok) throw new Error("bucket");
+                  const body = (await res.json()) as { rowCount: number };
+                  setSourceNote(t("data:largeReady", { count: body.rowCount }));
+                }).catch(() => setErrorMsg(t("errors:unsupportedFile")));
+              }}
+            >
+              {t("data:bucketRegister")}
+            </Button>
             <input
               type="file"
               accept=".parquet"
@@ -510,7 +542,7 @@ export function DataScreen() {
                       >
                         {ALL_ROLES.map((r) => (
                           <option key={r} value={r}>
-                            {r}
+                            {t(`data:role.${r}`)}
                           </option>
                         ))}
                       </select>

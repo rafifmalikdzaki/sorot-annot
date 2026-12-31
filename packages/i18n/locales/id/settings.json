@@ -1,5 +1,6 @@
 {
   "title": "Pengaturan",
+  "overlapWarning": "Mengubah tumpang tindih atau mode buta tidak menulis ulang baris yang sudah ditugaskan.",
   "tabLabels": "Label",
   "tabGuideline": "Guideline",
   "tabTags": "Tag sampel",

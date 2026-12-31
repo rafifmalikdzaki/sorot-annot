@@ -278,7 +278,18 @@ export function RowsBrowser({ onTag }: { onTag: (items: Item[], fieldId: string,
               </thead>
               <tbody>
                 {shown.map((r) => (
-                  <tr key={r.item.id} aria-selected={picked === r.item.id} onClick={() => setPicked(r.item.id)}>
+                  <tr
+                    key={r.item.id}
+                    aria-selected={picked === r.item.id}
+                    tabIndex={0}
+                    onClick={() => setPicked(r.item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setPicked(r.item.id);
+                      }
+                    }}
+                  >
                     <td>
                       <button type="button" className="sorot-link" aria-label={t("overview:openRow", { number: r.number })}>
                         {num(r.number)}

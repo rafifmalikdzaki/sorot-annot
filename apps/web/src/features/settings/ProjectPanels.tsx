@@ -11,6 +11,8 @@ export function ProjectDetails() {
   const project = projects.find((p) => p.id === activeProjectId);
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
+  const [perItem, setPerItem] = useState(project?.annotatorsPerItem ?? 2);
+  const [blindMode, setBlindMode] = useState(project?.blindMode !== false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!project) return null;
@@ -40,12 +42,21 @@ export function ProjectDetails() {
             {t("home:wizard.projectDesc")}
             <input className="sorot-input" value={description} maxLength={400} onChange={(e) => setDescription(e.target.value)} />
           </label>
+          <label>
+            {t("home:wizard.perItem")}
+            <input type="number" min={1} max={10} className="sorot-input" value={perItem} onChange={(e) => setPerItem(Math.min(10, Math.max(1, Number(e.target.value) || 1)))} />
+          </label>
+          <label className="sorot-check">
+            <input type="checkbox" checked={blindMode} onChange={(e) => setBlindMode(e.target.checked)} />
+            {t("home:wizard.blindMode")}
+          </label>
+          <p style={{ fontSize: "13px" }}>{t("settings:overlapWarning")}</p>
         </div>
         <div style={{ marginTop: "14px" }}>
           <Button
             variant="primary"
-            disabled={busy || same || !name.trim()}
-            onClick={() => void save({ name: name.trim(), description: description.trim() }, "settings:projectSaved")}
+            disabled={busy || !name.trim()}
+            onClick={() => void save({ name: name.trim(), description: description.trim(), annotatorsPerItem: perItem, blindMode }, "settings:projectSaved")}
           >
             {t("common:save")}
           </Button>

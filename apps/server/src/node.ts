@@ -10,6 +10,7 @@ import { createDiskFileStore } from "./files/disk.js";
 import { createS3FileStore } from "./files/s3.js";
 import { createAuthService, createNodemailerSender } from "./auth/service.js";
 import { createSorotApp } from "./app.js";
+import { dispatchPendingWebhooks } from "./webhooks.js";
 
 export function requireServerSecret(secret: string): string {
   if (secret.length < 32) {
@@ -141,6 +142,7 @@ export async function startNodeServer() {
           headers: { "x-sorot-job": secret, origin: new URL(publicUrl).origin }
         });
       }
+      void dispatchPendingWebhooks(db).catch((err: unknown) => console.error("Webhook dispatch failed:", err));
     }).catch((err: unknown) => console.error("Job pump failed:", err));
   }, 1500);
   const shutdown = async () => {

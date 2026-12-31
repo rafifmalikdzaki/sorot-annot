@@ -24,13 +24,10 @@ export const READY_TEMPLATES = [
   "conversation",
   "instruction",
   "keypoints",
-  "mask",
   "pdf_doc",
-  "label_tree",
   "audio_transcript",
   "video_tracks",
-  "signal",
-  "medical_slices"
+  "signal"
 ] as const satisfies readonly BuiltinTemplateId[];
 
 export function NewProjectScreen() {

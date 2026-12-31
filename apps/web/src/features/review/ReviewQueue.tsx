@@ -86,6 +86,10 @@ export function ReviewQueue({ startId }: { startId: string | null }) {
       setErrorMsg(t("review:selfReviewBlocked"));
       return;
     }
+    if (action === "request_revision" && !reason.trim()) {
+      setErrorMsg(t("review:commentRequired"));
+      return;
+    }
     try {
       await appendDecision({
         id: createId(),

@@ -279,6 +279,44 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
     });
   });
 
+  app.get("/api/projects/:id/gold-scores", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "label.manage_project", projectId);
+    if (!g.ok) return g.response;
+    const rows = await db.all<{ actor_id: string; n: number; ok: number }>(
+      "SELECT actor_id, COUNT(*) AS n, SUM(ok) AS ok FROM gold_results WHERE project_id = ? GROUP BY actor_id",
+      [projectId]
+    );
+    return c.json({ people: rows.map((row) => ({ actorId: row.actor_id, n: Number(row.n), ok: Number(row.ok) })) });
+  });
+
+  app.post("/api/projects/:id/assign", async (c) => {
+    const projectId = c.req.param("id");
+    const g = await guard(c, "item.upload", projectId);
+    if (!g.ok) return g.response;
+    const body = (await c.req.json()) as { userId?: string; itemIds?: string[] };
+    if (!body.userId || !Array.isArray(body.itemIds)) return c.json({ error: "invalid_request" }, 400);
+    const now = new Date().toISOString();
+    for (const itemId of body.itemIds) {
+      const assignmentId = createId();
+      await db.run(
+        "INSERT INTO assignments (id, project_id, item_id, annotator_id, data_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (item_id, annotator_id) DO NOTHING",
+        [assignmentId, projectId, itemId, body.userId, JSON.stringify({ id: assignmentId, projectId, itemId, annotatorId: body.userId, createdAt: now })]
+      );
+    }
+    return c.json({ ok: true, assigned: body.itemIds.length });
+  });
+
+  app.get("/api/catalog", async (c) => {
+    const g = await signedInManager(c);
+    if (!g.ok) return g.response;
+    const sources = await db.all<{ data_json: string }>("SELECT data_json FROM dataset_sources ORDER BY created_at DESC");
+    return c.json({ sources: sources.map((row) => {
+      const source = parse<{ id: string; projectId: string; ref: string; rowCount: number; kind: string }>(row);
+      return { id: source.id, projectId: source.projectId, ref: source.ref, rowCount: source.rowCount, kind: source.kind };
+    }) });
+  });
+
   app.get("/api/projects/:id/overview", async (c) => {
     const projectId = c.req.param("id");
     const g = await guard(c, "annotation.read_own", projectId);
@@ -837,6 +875,12 @@ export function registerScaleRoutes(app: Hono, { db, guard, signedInManager, add
       } catch {
         return c.json({ error: "huggingface_unavailable" }, 502);
       }
+    } else if (body.kind === "url_s3") {
+      if (/[\\/\0]|\.\./.test(body.ref) && !body.ref.startsWith("d_")) return c.json({ error: "invalid_request" }, 400);
+      key = body.ref;
+      const stored = await files.get(key);
+      if (!stored) return c.json({ error: "not_found" }, 404);
+      byteSize = stored.totalSize;
     } else {
       const stored = await files.get(key);
       if (!stored) return c.json({ error: "not_found" }, 404);

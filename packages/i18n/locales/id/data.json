@@ -54,5 +54,19 @@
   "largeStart": "Mulai melabeli",
   "largeReady": "{count} baris siap. Pencarian mati sampai indeks selesai.",
   "searchWaiting": "Pencarian mati sampai indeks dataset selesai. Baris tetap bisa dibuka per halaman.",
-  "searchBuilding": "Indeks pencarian masih dibuat. Baris sudah bisa dibuka per halaman."
+  "searchBuilding": "Indeks pencarian masih dibuat. Baris sudah bisa dibuka per halaman.",
+  "bucketRegister": "Daftarkan objek yang sudah ada di bucket",
+  "role.main_text": "Teks utama",
+  "role.pair_text": "Teks pasangan",
+  "role.image": "Gambar",
+  "role.question": "Pertanyaan",
+  "role.legacy_label": "Label yang sudah ada",
+  "role.rater_label": "Label penilai",
+  "role.sample_tag": "Tag sampel",
+  "role.id": "ID",
+  "role.split": "Bagian",
+  "role.keep": "Simpan",
+  "role.do_not_import": "Jangan diimpor",
+  "searchMiss": "Tidak ada baris yang cocok dengan pencarian ini.",
+  "filterEmpty": "Tidak ada baris yang cocok dengan filter ini."
 }

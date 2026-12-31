@@ -2,6 +2,8 @@
   "annotatorHeading": "{remaining} items left",
   "annotatorSummary": "{project}. You finished {done} of {total}.",
   "annotatorCta": "Continue labeling",
+  "nextTwenty": "Next 20",
+  "holdHint": "Unfinished rows stay reserved for four hours.",
   "reviewerHeading": "{waiting} items waiting for review",
   "reviewerSummary": "Annotators disagreed. Agreed items stay out of your queue.",
   "reviewerCta": "Start review",
